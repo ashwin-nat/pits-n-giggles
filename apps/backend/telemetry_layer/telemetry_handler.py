@@ -937,11 +937,11 @@ class F1TelemetryHandler:
                 "tyre-delta-messages": [message.toJSON() for message in messages]
             })
 
-    async def _processToggleHud(self, oid: Optional[str] = '') -> None:
+    async def _processToggleHud(self, oid: Optional[OverlayId] = None) -> None:
         """Send the toggle HUD notification to the HUD manager.
 
         Args:
-            oid (Optional[str]): The overlay ID to toggle.
+            oid (Optional[OverlayId]): The overlay to toggle, or None for every overlay.
         """
         self._notifyHud("hud-toggle-notification", {"oid": oid})
 

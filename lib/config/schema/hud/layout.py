@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 import copy
-from enum import Enum
+from enum import StrEnum
 from typing import Dict, Optional
 
 from pydantic import BaseModel, Field
@@ -32,7 +32,7 @@ from ..diff import ConfigDiffMixin
 
 # ------------------------------------- CONSTANTS ----------------------------------------------------------------------
 
-class OverlayId(str, Enum):
+class OverlayId(StrEnum):
     LAP_TIMER        = "lap_timer"
     TIMING_TOWER     = "timing_tower"
     MFD              = "mfd"
@@ -116,7 +116,7 @@ class OverlayPosition(ConfigDiffMixin, BaseModel):
 
 # -------------------------------------- DEFAULTS ----------------------------------------------------------------------
 
-DEFAULT_OVERLAY_LAYOUT: Dict[str, OverlayPosition] = {
+DEFAULT_OVERLAY_LAYOUT: Dict[OverlayId, OverlayPosition] = {
     OverlayId.LAP_TIMER: OverlayPosition(
         x=600,
         y=60,
@@ -167,8 +167,8 @@ DEFAULT_OVERLAY_LAYOUT: Dict[str, OverlayPosition] = {
 # -------------------------------------- HELPERS -----------------------------------------------------------------------
 
 def merge_overlay_layout(
-    user_layout: Optional[Dict[str, OverlayPosition]],
-) -> Dict[str, OverlayPosition]:
+    user_layout: Optional[Dict[OverlayId, OverlayPosition]],
+) -> Dict[OverlayId, OverlayPosition]:
     layout = copy.deepcopy(DEFAULT_OVERLAY_LAYOUT)
 
     if user_layout:

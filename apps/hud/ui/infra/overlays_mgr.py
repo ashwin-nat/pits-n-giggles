@@ -25,7 +25,7 @@
 from typing import Any, Callable, Dict, List, Optional, Type
 
 from lib.assets_loader import load_fonts
-from lib.config import OverlayPosition, PngSettings
+from lib.config import OverlayId, OverlayPosition, PngSettings
 from lib.logger import PngLogger
 from lib.rate_limiter import RateLimiter
 from lib.wdt import WatchDogTimerSync
@@ -93,12 +93,14 @@ class OverlaysMgr:
         enabled = settings.HUD.enabled_overlays_by_id()
 
         for cls in self.OVERLAY_CLASSES:
+            assert cls.OVERLAY_ID is not None, f"{cls.__name__} must define OVERLAY_ID"
             if cls.OVERLAY_ID in enabled:
                 self.window_manager.register_overlay(cls.OVERLAY_ID, cls(settings, self.logger))
             else:
                 self.logger.debug("%s overlay is disabled", cls.OVERLAY_ID)
 
         for page_cls in self.STANDALONE_PAGE_CLASSES:
+            assert page_cls.OVERLAY_ID is not None, f"{page_cls.__name__} must define OVERLAY_ID"
             if page_cls.OVERLAY_ID in enabled:
                 page = page_cls.from_settings(settings, self.logger)
                 host = StandalonePageHost(
@@ -134,11 +136,11 @@ class OverlaysMgr:
 
     # ------------------------------------- CONTROL REQUESTS -----------------------------------------------------------
 
-    def get_overlay_stats(self) -> Dict[str, Any]:
+    def get_overlay_stats(self) -> Dict[OverlayId, Optional[Dict[str, Any]]]:
         """Get current stats for all overlays
 
         Returns:
-            Dict[str, Any]: A dictionary containing stats for each overlay
+            Dict[OverlayId, Optional[Dict[str, Any]]]: Stats for each overlay, None for one that did not reply
         """
         return {
             overlay_id: self._get_overlay_stats(overlay_id)
@@ -174,11 +176,11 @@ class OverlaysMgr:
 
     # -------------------------------------- CONTROL EVENTS ------------------------------------------------------------
 
-    def toggle_overlays_visibility(self, oid: Optional[str] = ''):
-        """Toggle overlays visibility"""
+    def toggle_overlays_visibility(self, oid: Optional[OverlayId] = None):
+        """Toggle one overlay's visibility, or every overlay's if oid is None"""
 
         self.logger.silent("Toggling overlays visibility. oid=%s", oid or "(all)")
-        if oid:
+        if oid is not None:
             self.window_manager.unicast_event(oid, '__toggle_visibility__', {}, high_prio=True)
         else:
             self.window_manager.emit_event('__toggle_visibility__', {}, high_prio=True)
@@ -274,11 +276,11 @@ class OverlaysMgr:
         self.logger.silent("MFD interaction requested")
         self.window_manager.emit_event('mfd_interact', {})
 
-    def set_overlays_layout(self, layout: Dict[str, Dict[str, int]]) -> Dict[str, Any]:
+    def set_overlays_layout(self, layout: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         """Apply overlays layout to specified overlays
 
         Args:
-            layout (Dict[str, Dict[str, int]]): A dictionary mapping overlay IDs to their
+            layout (Dict[str, Dict[str, Any]]): A dictionary mapping overlay IDs to their
                 new layout parameters (x, y, scale_factor)
 
         Returns:
@@ -291,10 +293,21 @@ class OverlaysMgr:
 
         if not isinstance(layout, dict):
             rsp["status"] = "error"
+            rsp["message"] = "Failed to apply overlays layout."
             rsp["error"] = "Invalid layout payload (expected dict)"
             return rsp
 
-        for overlay_id, overlay_layout in layout.items():
+        # Convert every key before applying any, so a bad one leaves all overlays untouched
+        try:
+            parsed_layout = {OverlayId(key): value for key, value in layout.items()}
+        except ValueError as e:
+            self.logger.error("Not applying overlays layout: %s", e)
+            rsp["status"] = "error"
+            rsp["message"] = "Failed to apply overlays layout."
+            rsp["error"] = str(e)
+            return rsp
+
+        for overlay_id, overlay_layout in parsed_layout.items():
             try:
                 self.window_manager.unicast_event(
                     overlay_id,
@@ -308,6 +321,7 @@ class OverlaysMgr:
                     overlay_id,
                 )
                 rsp["status"] = "error"
+                rsp["message"] = "Failed to apply overlays layout."
                 rsp["error"] = f"{overlay_id}: {e}"
                 return rsp
 
@@ -315,15 +329,9 @@ class OverlaysMgr:
         self._set_overlays_visibility(True)
         return rsp
 
-    def set_scale_factor(self, oid: str, scale_factor: float):
-        """Set overlays scale factor to specified overlay"""
-
-        self.logger.debug("Setting overlay %s scale factor to %s", oid, scale_factor)
-        self.window_manager.unicast_event(oid, '__set_scale_factor__', {'scale_factor': scale_factor})
-
     # -------------------------------------- HELPERS -------------------------------------------------------------------
 
-    def _get_window_info(self, overlay_id: str, timeout_ms: int = 5000) -> Optional[OverlayPosition]:
+    def _get_window_info(self, overlay_id: OverlayId, timeout_ms: int = 5000) -> Optional[OverlayPosition]:
         """Thread-safe query for specific window info."""
         self.logger.debug("Requesting window info for %s", overlay_id)
         ret = self.window_manager.request(overlay_id, "get_window_info", timeout_ms=timeout_ms)
@@ -331,7 +339,7 @@ class OverlaysMgr:
             return None
         return OverlayPosition.fromJSON(ret)
 
-    def _get_overlay_stats(self, overlay_id: str, timeout_ms: int = 5000) -> Optional[Dict[str, Any]]:
+    def _get_overlay_stats(self, overlay_id: OverlayId, timeout_ms: int = 5000) -> Optional[Dict[str, Any]]:
         """Thread-safe query for specific window info."""
         self.logger.debug("Requesting window stats for %s", overlay_id)
         return self.window_manager.request(overlay_id, "get_window_stats", timeout_ms=timeout_ms)

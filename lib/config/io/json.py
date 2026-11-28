@@ -185,6 +185,9 @@ def _reset_paths(error: ValidationError) -> Iterator[_ResetPath]:
     """The raw-data paths to reset for each error: the fields a ConflictError names, else the error's own loc."""
     for err in error.errors():
         loc = tuple(err["loc"])
+        # "[key]" (bad dict key) is undocumented pydantic output; test_bad_layout_key_drops_only_that_entry pins it
+        if loc and loc[-1] == "[key]":
+            loc = loc[:-1]
         exc = err.get("ctx", {}).get("error")
         if isinstance(exc, ConflictError):
             for field in exc.fields:

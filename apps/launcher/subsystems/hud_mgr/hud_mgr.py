@@ -34,7 +34,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMenu, QMessageBox, QPushButton
 
 from lib.button_debouncer import ButtonDebouncer
-from lib.config import HudSettings, OverlayPosition, PngSettings
+from lib.config import HudSettings, OverlayId, OverlayPosition, PngSettings
 from lib.ipc import IpcClientSync
 
 from ..base_mgr import AppState, PngAppMgrBase, PngAppMgrConfig
@@ -297,7 +297,7 @@ class HudAppMgr(PngAppMgrBase):
 
         self._reset_overlays()
 
-    def _reset_overlays(self, overlay_ids: Optional[List[str]] = None):
+    def _reset_overlays(self, overlay_ids: Optional[List[OverlayId]] = None):
         """Reset HUD overlay positions, scales and opacity overrides to defaults.
 
         Args:
@@ -310,7 +310,7 @@ class HudAppMgr(PngAppMgrBase):
         else:
             reset_ids = overlay_ids
 
-        self.debug_log(f"Sending reset overlays command to HUD for: {reset_ids}")
+        self.debug_log(f"Sending reset overlays command to HUD for: {', '.join(reset_ids)}")
 
         # Send only the defaults for the overlays being reset
         default_layout_json = HudSettings.get_default_layout_json()
@@ -334,7 +334,7 @@ class HudAppMgr(PngAppMgrBase):
         # IPC success - persist the reset overlays' defaults, keeping the rest untouched
         try:
             if self._save_overlay_changes({oid: default_layout_dict[oid] for oid in reset_ids}, {}):
-                self.info_log(f"HUD overlays reset to defaults and saved successfully: {reset_ids}")
+                self.info_log(f"HUD overlays reset to defaults and saved successfully: {', '.join(reset_ids)}")
         except Exception as e:  # pylint: disable=broad-except
             self.error_log(f"Failed to persist default HUD layout: {e}")
 
@@ -653,7 +653,7 @@ class HudAppMgr(PngAppMgrBase):
 
     def _save_layout_if_changed(self, rsp: dict[str, Any]) -> None:
         """Save the layout and the overlays' own settings (edited in their popovers) if either changed."""
-        layout: Optional[Dict[str, Dict[str, int]]] = rsp.get("layout")
+        layout: Optional[Dict[str, Dict[str, Any]]] = rsp.get("layout")
         if not layout:
             self.error_log(f"HUD layout not found in lock-widgets response: {json.dumps(rsp, indent=2)}")
             return
@@ -683,7 +683,7 @@ class HudAppMgr(PngAppMgrBase):
         else:
             self.debug_log("Overlay layout and settings have not changed. Not saving to disk...")
 
-    def _save_overlay_changes(self, layout: Dict[str, OverlayPosition], overlay_settings: Dict[str, Any]) -> bool:
+    def _save_overlay_changes(self, layout: Dict[OverlayId, OverlayPosition], overlay_settings: Dict[str, Any]) -> bool:
         """Validate, save and propagate these layout entries and overlay-owned HUD fields; others are kept.
 
         Returns:

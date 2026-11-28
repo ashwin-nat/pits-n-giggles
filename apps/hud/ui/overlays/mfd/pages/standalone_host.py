@@ -63,7 +63,7 @@ class StandalonePageHost(BaseOverlay):
         self._page = page
         self._show_title_bar = show_title_bar
         # Identity comes from the hosted page (instance attribute shadows the
-        # empty class attribute; set before super().__init__ asserts on it).
+        # unset class attribute; set before super().__init__ asserts on it).
         self.OVERLAY_ID = page.OVERLAY_ID
         super().__init__(settings, logger)
 

@@ -26,12 +26,13 @@ import os
 from time import perf_counter_ns
 from typing import Any, Callable, Dict, Optional, Tuple, Type
 
-from PySide6.QtCore import (QMetaObject, QMutex, QMutexLocker, QObject, QPoint,
-                            Qt, QTimer, QtMsgType, QWaitCondition, Signal,
-                            Slot, qInstallMessageHandler)
+from PySide6.QtCore import (QDeadlineTimer, QMetaObject, QMutex, QMutexLocker,
+                            QObject, QPoint, Qt, QTimer, QtMsgType,
+                            QWaitCondition, Signal, Slot,
+                            qInstallMessageHandler)
 from PySide6.QtWidgets import QApplication
 
-from lib.config import PngSettings
+from lib.config import OverlayId, PngSettings
 from lib.event_counter import EventCounter
 from lib.logger import PngLogger
 from lib.mailbox import LatestSlot
@@ -56,13 +57,14 @@ class _TopicSignal(QObject):
     """Per-topic command signal proxy. One instance per event type; only overlays that
     actually handle that event type are connected, instead of every command fanning out
     to every registered overlay."""
-    signal = Signal(str, bool, str, object)  # recipient (empty = broadcast), priority, event, data
+    # object, not str: a str signal would hand the slot a plain str instead of the OverlayId
+    signal = Signal(object, bool, str, object)  # recipient (None = broadcast), priority, event, data
 
 
 class WindowManager(QObject):
 
-    mgmt_request_signal = Signal(str, str, object)  # recipient, request_type, request_data
-    mgmt_response_signal = Signal(str, object)     # request_type, response_data
+    mgmt_request_signal = Signal(object, int, str, object)  # recipient, request_id, request_type, request_data
+    mgmt_response_signal = Signal(int, str, object)         # request_id, request_type, response_data
 
     def __init__(self,
                  logger: PngLogger,
@@ -95,14 +97,14 @@ class WindowManager(QObject):
         self.logger.silent("Using %s Qt Quick backend",
                            "software (CPU)" if software_backend else "hardware (GPU)")
         self.logger.silent("QSG_RENDER_LOOP = %s", os.environ.get("QSG_RENDER_LOOP", "(not set)"))
-        self.overlays: Dict[str, BaseOverlay] = {}
+        self.overlays: Dict[OverlayId, BaseOverlay] = {}
         self._hf_slots: Dict[str, LatestSlot[HighFreqBase]] = {}  # hf_type -> mailbox; only created for subscribed types
         self._hf_last_seq: Dict[str, int] = {}                    # write-site seq/loss accounting
         self.stats = EventCounter()
         self._state_slots: Dict[str, LatestSlot[Dict[str, Any]]] = {
             topic: LatestSlot(topic, self.stats) for topic in STATE_TOPICS
         }
-        self._state_cursors: Dict[Tuple[str, str], int] = {}  # (overlay_id, topic) -> last-read seq
+        self._state_cursors: Dict[Tuple[OverlayId, str], int] = {}  # (overlay_id, topic) -> last-read seq
         self._topic_signals: Dict[str, _TopicSignal] = {}  # cmd -> proxy; only created for handled topics
         self._overlay_popover: Optional[OverlayPopover] = None  # one shared instance, built on first use
 
@@ -111,11 +113,11 @@ class WindowManager(QObject):
         # Request/response infrastructure
         self._response_mutex = QMutex()
         self._response_condition = QWaitCondition()
+        self._request_id = 0  # id of the latest request; only its reply is accepted
         self._response_data: Optional[Any] = None
         self._response_received = False
 
         # Connect signals
-        self.mgmt_request_signal.connect(self._handle_request)
         self.mgmt_response_signal.connect(self._store_response)
 
         if post_init_cb:
@@ -138,7 +140,7 @@ class WindowManager(QObject):
         else:
             self.logger.debug("[Qt] %s", message)
 
-    def register_overlay(self, overlay_id: str, overlay: BaseOverlay):
+    def register_overlay(self, overlay_id: OverlayId, overlay: BaseOverlay):
         """Register an overlay and connect signals to its slots."""
         assert overlay_id not in self.overlays, f"Overlay ID {overlay_id} is already registered"
         self.logger.debug("Registering overlay %s", overlay_id)
@@ -183,32 +185,26 @@ class WindowManager(QObject):
             self.logger.debug("Closing overlay popover on lock")
             self._overlay_popover.hide()
 
-    # pylint: disable=useless-return
-    @Slot(str, str, dict)
-    def _handle_request(self, recipient: str, _request_type: str, _request_data: str):
-        """Handle requests on GUI thread - manager-level requests only."""
-        if recipient:
-            return  # Overlay-specific requests handled by overlay
-
-        # No manager-level requests currently needed
-        # All requests go directly to overlays
-
-    @Slot(str, object)
-    def _store_response(self, request_type: str, response_data: Any):
-        """Store response and wake waiting thread."""
+    @Slot(int, str, object)
+    def _store_response(self, request_id: int, request_type: str, response_data: Any):
+        """Store response and wake waiting thread. A reply to an earlier request is dropped."""
         with QMutexLocker(self._response_mutex):
+            if request_id != self._request_id:
+                self.logger.warning("Dropping late reply: %s", request_type)
+                self.stats.track_event("__REQUEST_STALE_REPLY__", request_type)
+                return
             self._response_data = response_data
             self._response_received = True
             self.logger.debug("Received response: %s. Reponse=%s", request_type, response_data)
             self._response_condition.wakeAll()
 
-    def request(self, recipient: str, request_type: str,
+    def request(self, recipient: OverlayId, request_type: str,
                 request_data: Dict[str, Any] = None, timeout_ms: int = 5000) -> Dict[str, Any]:
         """
-        Make a blocking request and wait for response.
+        Make a blocking request and wait for response. Call from one thread only.
 
         Args:
-            recipient: Target overlay ID (empty string for manager-level request)
+            recipient: Target overlay ID
             request_type: Type of request (e.g., "get_window_info")
             request_data: Optional request parameters
             timeout_ms: Maximum time to wait for response
@@ -218,17 +214,23 @@ class WindowManager(QObject):
         """
         with QMutexLocker(self._response_mutex):
             # Reset response state
+            self._request_id += 1
             self._response_data = None
             self._response_received = False
 
             # Emit request
-            self.mgmt_request_signal.emit(recipient, request_type, request_data)
+            self.mgmt_request_signal.emit(recipient, self._request_id, request_type, request_data)
 
-            # Wait for response
-            if self._response_condition.wait(self._response_mutex, timeout_ms):
+            # Wait for response. One deadline, so another wake-up cannot extend the timeout
+            deadline = QDeadlineTimer(timeout_ms)
+            while not self._response_received:
+                if not self._response_condition.wait(self._response_mutex, deadline):
+                    break
+
+            if self._response_received:
                 self.stats.track_event("__REQUEST_OK__", request_type)
                 return self._response_data
-            self.logger.warning("Request timeout: %s to %s", request_type, recipient or 'manager')
+            self.logger.warning("Request timeout: %s to %s", request_type, recipient)
             self.stats.track_event("__REQUEST_TIMEOUT__", request_type)
             return None
 
@@ -259,11 +261,11 @@ class WindowManager(QObject):
         slot = self._state_slots.get(cmd)
         if slot is not None:
             slot.publish(self._marshal_data(data))
-            proxy.signal.emit("", high_prio, cmd, None)
+            proxy.signal.emit(None, high_prio, cmd, None)
         else:
-            proxy.signal.emit("", high_prio, cmd, self._marshal_data(data))
+            proxy.signal.emit(None, high_prio, cmd, self._marshal_data(data))
 
-    def take_state_topic(self, overlay_id: str, cmd: str) -> Optional[Dict[str, Any]]:
+    def take_state_topic(self, overlay_id: OverlayId, cmd: str) -> Optional[Dict[str, Any]]:
         """Pull cmd's mailbox slot for overlay_id, coalescing anything that overlay has
         already seen. Tracks each overlay's read position internally; the caller never
         deals with sequence numbers.
@@ -286,7 +288,7 @@ class WindowManager(QObject):
         self._state_cursors[key] = seq
         return marshaled
 
-    def replay_state_topic(self, overlay_id: str, cmd: str) -> Optional[Dict[str, Any]]:
+    def replay_state_topic(self, overlay_id: OverlayId, cmd: str) -> Optional[Dict[str, Any]]:
         """Unconditionally read cmd's mailbox slot for overlay_id and update its read
         position to match, regardless of what it has already seen.
 
@@ -308,11 +310,11 @@ class WindowManager(QObject):
         self._state_cursors[(overlay_id, cmd)] = seq
         return marshaled
 
-    def unicast_event(self, overlay_id: str, event: str, data: Dict[str, Any], high_prio: bool = False):
+    def unicast_event(self, overlay_id: OverlayId, event: str, data: Dict[str, Any], high_prio: bool = False):
         """Unicast event data to a specific overlay using signal.
 
         Args:
-            overlay_id (str): Overlay ID
+            overlay_id (OverlayId): Overlay ID
             event (str): Command
             data (Dict[str, Any]): Command data
             high_prio (bool): If True, command is high-priority and should be processed even if overlay is not visible

@@ -40,7 +40,7 @@ from lib.logger import PngLogger
 class LapTimerOverlay(BaseOverlay):
     """QML-based overlay displaying lap timing information for racing sessions."""
 
-    OVERLAY_ID: str = OverlayId.LAP_TIMER
+    OVERLAY_ID = OverlayId.LAP_TIMER
     QML_FILE: Path = Path(__file__).parent / "lap_timer_overlay.qml"
 
     # Display constants
