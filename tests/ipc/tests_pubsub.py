@@ -37,8 +37,9 @@ from .base import TestIPC
 
 from lib.ipc import IpcContentType, IpcPubSubBroker, IpcPublisherAsync, IpcSubscriberSync, IpcSubscriberAsync
 
+import allure
 import pytest
-pytestmark = pytest.mark.serial
+pytestmark = [pytest.mark.serial, allure.epic("IPC"), allure.feature("Pub/sub")]
 
 if sys.platform == 'win32':
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
