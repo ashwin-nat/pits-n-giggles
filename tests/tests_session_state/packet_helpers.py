@@ -281,13 +281,17 @@ class Packets:
             self.header(F1PacketType.CAR_DAMAGE, session_uid, **header_kwargs), entries)
 
     def tyre_sets(self, *, car_idx: int, fitted_idx: int, session_uid: int,
+                  lap_deltas_ms: Optional[Dict[VisualTyreCompound, int]] = None,
                   **header_kwargs: Optional[int]) -> PacketTyreSetsData:
-        """A TYRE_SETS packet for one car, with the TYRE_SET_ALLOCATION sets. Everything but the compounds and
+        """A TYRE_SETS packet for one car, with the TYRE_SET_ALLOCATION sets. lap_deltas_ms gives every set of a
+        visual compound the same lap delta (0 for any compound left out). Everything else but the compounds and
         the fitted flag is zero."""
+        lap_deltas_ms = lap_deltas_ms or {}
         sets = [TyreSetData.from_values(
             self.packet_format, actual_tyre_compound=actual, visual_tyre_compound=visual, wear=0, available=True,
-            recommended_session=self._session_type("RACE"), life_span=0, usable_life=0, lap_delta_time=0,
-            fitted=index == fitted_idx) for index, (actual, visual) in enumerate(TYRE_SET_ALLOCATION)]
+            recommended_session=self._session_type("RACE"), life_span=0, usable_life=0,
+            lap_delta_time=lap_deltas_ms.get(visual, 0), fitted=index == fitted_idx)
+            for index, (actual, visual) in enumerate(TYRE_SET_ALLOCATION)]
         return PacketTyreSetsData.from_values(
             self.header(F1PacketType.TYRE_SETS, session_uid, **header_kwargs), car_idx, sets, fitted_idx)
 
@@ -339,6 +343,14 @@ class Packets:
         """An EVENT packet. Build details with the event type's own from_values."""
         return PacketEventData.from_values(
             self.header(F1PacketType.EVENT, session_uid, **header_kwargs), event_type, details)
+
+    def buttons(self, *codes: int, session_uid: int, **header_kwargs: Optional[int]) -> PacketEventData:
+        """A BUTTON_STATUS event with the UDP action buttons for codes (1-12) pressed, and nothing else."""
+        status = 0
+        for code in codes:
+            status |= PacketEventData.Buttons.udp_action_flag(code)
+        return self.event(PacketEventData.EventPacketType.BUTTON_STATUS, PacketEventData.Buttons.from_status(status),
+                          session_uid=session_uid, **header_kwargs)
 
     def _car_status(self, spec: StatusSpec) -> CarStatusData:
         return CarStatusData.from_values(
