@@ -189,7 +189,7 @@ class F1TelemetryHandler:
             "pu_toggle_udp_action_code": UdpAction(
                 "Toggle PU overlay", partial(self._processToggleHud, OverlayId.PU)),
         }
-        # Keyed by config field name, as udp-action-code-change sends it
+        # Keyed by config field name, as udp-action-codes-change sends it
         self.m_udp_action_by_field: Dict[str, UdpAction] = {**network_actions, **hud_actions}
         self.m_udp_action_code_by_field: Dict[str, Optional[int]] = {
             **{field: getattr(settings.Network, field) for field in network_actions},
@@ -225,36 +225,29 @@ class F1TelemetryHandler:
         subsys.add_task(self.getWatchdogTask(), name="Watchdog Timer Task")
         subsys.add_task(self.getMenuWatchdogTask(), name="Menu Silence WDT Task")
 
-    def updateUdpActionCode(self, key: str, val: int) -> None:
+    def updateUdpActionCodes(self, changes: Dict[str, Optional[int]]) -> None:
         """
-        Update UDP action code.
+        Apply UDP action code changes together. Nothing is applied if any field is unknown.
 
         Args:
-            key (str): Action code config field name
-            val (Optional[int]): Action code value, or None to unbind
+            changes (Dict[str, Optional[int]]): Action code config field name -> code, or None to unbind
 
         Raises:
-            KeyError: If the key is not found
+            KeyError: If a field is not found
         """
-        if key not in self.m_udp_action_code_by_field:
-            raise KeyError(key)
-        self.m_udp_action_code_by_field[key] = val
+        if unknown := changes.keys() - self.m_udp_action_code_by_field.keys():
+            raise KeyError(", ".join(sorted(unknown)))
+        self.m_udp_action_code_by_field.update(changes)
         self._rebuildUdpActions()
-        self.m_logger.debug("Updated UDP action code %s to %s", key, val)
+        self.m_logger.debug("Updated UDP action codes %s", changes)
 
     def _rebuildUdpActions(self) -> None:
         """Rebuild the code -> action table from the per-field codes."""
-        actions: Dict[int, UdpAction] = {}
-        for field, code in self.m_udp_action_code_by_field.items():
-            if code is None:
-                continue
-            action = self.m_udp_action_by_field[field]
-            if existing := actions.get(code):
-                # A swap arrives as one change per field, so two can briefly share a code
-                self.m_logger.warning("UDP action code %d bound to both '%s' and '%s'. Using '%s'",
-                                      code, existing.name, action.name, action.name)
-            actions[code] = action
-        self.m_udp_actions = actions
+        self.m_udp_actions = {
+            code: self.m_udp_action_by_field[field]
+            for field, code in self.m_udp_action_code_by_field.items()
+            if code is not None
+        }
 
     def updateCaptureSettings(self, settings: CaptureSettings) -> None:
         """

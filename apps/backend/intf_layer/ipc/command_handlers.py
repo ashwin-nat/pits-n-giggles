@@ -60,20 +60,19 @@ async def handleForwardingConfigChange(
         return {'status': 'failure', 'message': str(e)}
     return {'status': 'success'}
 
-async def handleUdpActionCodeChange(
+async def handleUdpActionCodesChange(
         msg: dict,
         logger: PngLogger,
         telemetry_handler: F1TelemetryHandler) -> dict:
-    """Handle udp action code change command"""
+    """Handle udp-action-codes-change: {"changes": {field: code or None}}, applied together"""
 
-    field = msg['action_code_field']
-    action_code = msg['value']
-    logger.info("Received udp action code change command. Field: %s, Action Code: %s", field, action_code)
+    changes = msg['changes']
+    logger.info("Received udp action codes change command. Changes: %s", changes)
     try:
-        telemetry_handler.updateUdpActionCode(field, action_code)
-    except KeyError:
-        logger.error("Invalid udp action code field: %s", field)
-        return {'status': 'failure', 'message': f"Invalid udp action code field: {field}"}
+        telemetry_handler.updateUdpActionCodes(changes)
+    except KeyError as e:
+        logger.error("Invalid udp action code field(s): %s", e)
+        return {'status': 'failure', 'message': f"Invalid udp action code field(s): {e}"}
     except Exception as e: # pylint: disable=broad-exception-caught
         logger.exception("Error updating udp action code: %s", e)
         return {'status': 'failure', 'message': f"Error updating udp action code: {e}"}

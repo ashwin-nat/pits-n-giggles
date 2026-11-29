@@ -37,10 +37,12 @@ from typing import Any, Dict, Tuple
 import allure
 import pytest
 
+from apps.backend.intf_layer.ipc import handleUdpActionCodesChange
 from apps.backend.telemetry_layer.telemetry_handler import F1TelemetryHandler
 from lib import button_debouncer
 from lib.config import PngSettings
 from lib.f1_types import TrackID, VisualTyreCompound
+from lib.logger import PngLogger
 
 from .harness import FakeSubsystem, InjectingTelemetryManager
 from .packet_helpers import ALL_FORMATS, FIRST_SOFT_IDX, Packets, player
@@ -213,17 +215,44 @@ async def test_debounce_window(manager: InjectingTelemetryManager, packets: Pack
 
 
 @allure.story("Live rebind")
-@allure.title("Tyre delta rebound to code 9 fires on code 9 (format {packet_format})")
+@allure.title("Tyre delta rebound to code 9 fires on code 9 and no longer on code 3 (format {packet_format})")
 @FORMAT_SWEEP
-async def test_live_rebind_takes_effect(manager: InjectingTelemetryManager, packets: Packets,
+async def test_live_rebind_takes_effect(manager: InjectingTelemetryManager, packets: Packets, logger: PngLogger,
                                         handler: F1TelemetryHandler, fake_subsystem: FakeSubsystem) -> None:
-    """Tyre delta starts on code 3 and is rebound to code 9 through updateUdpActionCode, as the launcher does
-    on a settings change. Then code 9 is pressed.
+    """Tyre delta starts on code 3 and is rebound to code 9 by a udp-action-codes-change command, as the launcher
+    sends on a settings change. Then code 3 and code 9 are pressed, in separate packets.
 
-    Expected: one tyre delta fire to the web app, without a restart.
+    Expected: a success reply. Code 3 is released, so its press sends nothing, and code 9 then sends one tyre delta
+    to the web app, without a restart.
     """
     await _player_on_softs(manager, packets)
-    handler.updateUdpActionCode("udp_tyre_delta_action_code", 9)
-    await _press(manager, packets, 9)
+    rsp = await handleUdpActionCodesChange({"changes": {"udp_tyre_delta_action_code": 9}}, logger, handler)
+    assert rsp == {"status": "success"}
 
+    await _press(manager, packets, TYRE_DELTA_CODE)
+    assert not fake_subsystem.dealer.fires
+    await _press(manager, packets, 9)
+    assert fake_subsystem.dealer.fires == [TYRE_DELTA_FIRE]
+
+
+@allure.story("Live rebind")
+@allure.title("A rebind naming an unknown field is refused and changes nothing (format {packet_format})")
+@FORMAT_SWEEP
+async def test_rebind_with_unknown_field_changes_nothing(manager: InjectingTelemetryManager, packets: Packets,
+                                                         logger: PngLogger, handler: F1TelemetryHandler,
+                                                         fake_subsystem: FakeSubsystem) -> None:
+    """A udp-action-codes-change command moves tyre delta to code 9 and also names a field the backend does not
+    have. Then code 3 and code 9 are pressed, in separate packets.
+
+    Expected: a failure reply, and tyre delta still on code 3. Its press sends one tyre delta, and code 9 then sends
+    nothing.
+    """
+    await _player_on_softs(manager, packets)
+    rsp = await handleUdpActionCodesChange(
+        {"changes": {"udp_tyre_delta_action_code": 9, "no_such_udp_action_code": 5}}, logger, handler)
+    assert rsp["status"] == "failure"
+
+    await _press(manager, packets, TYRE_DELTA_CODE)
+    assert fake_subsystem.dealer.fires == [TYRE_DELTA_FIRE]
+    await _press(manager, packets, 9)
     assert fake_subsystem.dealer.fires == [TYRE_DELTA_FIRE]

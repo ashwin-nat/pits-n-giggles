@@ -1004,6 +1004,10 @@ class PngAppMgrBase(QObject):
         """Log debug message"""
         self.window.debug_log(message)
 
+    def silent_log(self, message: str):
+        """Log a message to the log file only (also the console in debug mode)"""
+        self.window.silent_log(message)
+
     def warning_log(self, message: str):
         """Log warning message"""
         self.window.warning_log(message)

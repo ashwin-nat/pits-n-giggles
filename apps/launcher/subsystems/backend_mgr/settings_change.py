@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 import json
-from typing import List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from lib.config import CaptureSettings, PngSettings
 from lib.ipc import IpcClientSync
@@ -69,10 +69,14 @@ class BackendSettingsChangeBase(PngAppMgrBase):
                 "pu_toggle_udp_action_code",
             ],
         }):
-            for fields_in_category in udp_action_codes_diff.values():
-                for field, diff in fields_in_category.items():
-                    new_value = diff["new_value"]
-                    self.send_udp_action_code_change(field, new_value)
+            udp_action_code_changes = {
+                field: diff["new_value"]
+                for fields_in_category in udp_action_codes_diff.values()
+                for field, diff in fields_in_category.items()
+            }
+            self.silent_log(f"{self.DISPLAY_NAME} UDP action codes change: {udp_action_code_changes}")
+            # One message, so a swap never leaves two fields on one code in between
+            self.send_udp_action_codes_change(udp_action_code_changes)
         else:
             self.debug_log(f"{self.DISPLAY_NAME} UDP action codes NO CHANGE")
 
@@ -133,13 +137,13 @@ class BackendSettingsChangeBase(PngAppMgrBase):
         # Restart if diff is not empty
         return bool(restart_required_fields_diff)
 
-    def send_udp_action_code_change(self, action_code_field: str, value: int) -> None:
-        """Send a UDP action code change command to the backend."""
-        self.debug_log(f"Sending UDP action code change for {action_code_field} to backend...")
+    def send_udp_action_codes_change(self, changes: Dict[str, Optional[int]]) -> None:
+        """Send the changed UDP action codes (config field name -> code, or None) to the backend in one command."""
+        self.debug_log(f"Sending UDP action codes change for {sorted(changes)} to backend...")
         ipc_client = IpcClientSync(self.ipc_port)
-        rsp = ipc_client.request("udp-action-code-change", {"action_code_field": action_code_field, "value": value})
+        rsp = ipc_client.request("udp-action-codes-change", {"changes": changes})
         if not rsp or rsp.get("status") != "success":
-            self.error_log(f"Failed to change UDP action code: {rsp}")
+            self.error_log(f"Failed to change UDP action codes: {rsp}")
 
     def send_forwarding_config_change(self, targets: List[Tuple[str, int]]) -> None:
         """Send updated forwarding targets to the backend without restarting it."""
