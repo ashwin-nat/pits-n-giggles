@@ -25,12 +25,13 @@
 import argparse
 import socket
 import struct
+from typing import List
 
 from lib.f1_types import F1PacketType, PacketEventData, PacketHeader
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
 
-def get_button_event_obj(button_code: int) -> PacketEventData:
+def get_button_event_obj(button_code: int, session_uid: int) -> PacketEventData:
     return PacketEventData.from_values(
         header=PacketHeader.from_values(
             packet_format=2025,
@@ -39,7 +40,7 @@ def get_button_event_obj(button_code: int) -> PacketEventData:
             game_minor_version=1,
             packet_version=1,
             packet_type=F1PacketType.EVENT,
-            session_uid=1,
+            session_uid=session_uid,
             session_time=1.0,
             frame_identifier=0,
             overall_frame_identifier=0,
@@ -51,8 +52,11 @@ def get_button_event_obj(button_code: int) -> PacketEventData:
             button_status=button_code
         ))
 
-def get_udp_action_code_obj(udp_action_code: int) -> PacketEventData:
-    return get_button_event_obj(button_code=PacketEventData.Buttons.udp_action_flag(udp_action_code))
+def get_udp_action_codes_obj(udp_action_codes: List[int], session_uid: int) -> PacketEventData:
+    button_status = 0
+    for code in udp_action_codes:
+        button_status |= PacketEventData.Buttons.udp_action_flag(code)
+    return get_button_event_obj(button_code=button_status, session_uid=session_uid)
 
 def send_bytes_udp(data: bytes, udp_ip: str, udp_port: int) -> int:
     """Send the given list of bytes to the specified destination over UDP
@@ -93,15 +97,19 @@ def send_bytes_tcp(
 # -------------------------------------- CLASS DEFINITIONS -------------------------------------------------------------
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Send UDP action code packet over TCP/UDP")
-    parser.add_argument("--action-code", required=True, type=int, help="UDP action code number")
+    parser = argparse.ArgumentParser(description="Send one UDP action code packet over TCP/UDP")
+    parser.add_argument("--action-code", required=True, type=int, nargs="+", choices=range(1, 13), metavar="CODE",
+                        help="UDP action code numbers (1-12), all pressed in the one packet")
+    parser.add_argument("--session-uid", type=int, default=0,
+                        help="Header session UID. A nonzero value that differs from the backend's current one "
+                             "clears its session data (default: 0, which never does)")
     parser.add_argument("--ip-addr", default="127.0.0.1", help="Server IP address (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=20777, help="Server port number (default: 20777)")
     parser.add_argument('--udp-mode', action='store_true', default=False,
                         help="Send telemetry over UDP considering timestamps as well")
     args = parser.parse_args()
 
-    pkt_obj = get_udp_action_code_obj(args.action_code)
+    pkt_obj = get_udp_action_codes_obj(args.action_code, args.session_uid)
     test_obj = PacketEventData(pkt_obj.m_header, pkt_obj.to_bytes(include_header=False))
     assert test_obj == pkt_obj
 
