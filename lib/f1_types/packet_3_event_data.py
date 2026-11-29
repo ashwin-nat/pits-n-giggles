@@ -1252,22 +1252,6 @@ class PacketEventData(F1PacketBase):
                 if self.buttonStatus & self.udp_action_flag(code):
                     yield code
 
-        def isUDPActionPressed(self, udp_action_code: int) -> bool:
-            """
-            Checks if a specific UDP custom action code is pressed.
-
-            Args:
-                udp_action_code (int): The UDP custom action code to check (from 1 to 12).
-
-            Returns:
-                bool: True if the UDP custom action code is pressed, False otherwise.
-
-            Example:
-                is_udp_action_pressed = button_packet.isUDPActionPressed(5)
-            """
-
-            return (self.buttonStatus & self.udp_action_flag(udp_action_code)) != 0
-
         def __str__(self) -> str:
             """
             Returns a string representation of the buttons pressed in the packet.

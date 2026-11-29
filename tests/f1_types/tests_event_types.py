@@ -384,7 +384,7 @@ def test_buttons_from_status_roundtrip(game_year):
 
     assert parsed.m_eventCode == PacketEventData.EventPacketType.BUTTON_STATUS
     assert parsed.mEventDetails == generated.mEventDetails
-    assert parsed.mEventDetails.isUDPActionPressed(5)
+    assert list(parsed.mEventDetails.pressed_udp_actions()) == [5]
 
 
 @allure.story("Buttons")
@@ -439,11 +439,9 @@ def test_udp_action_flag_matches_enum(code):
 @allure.title("UDP action code {code} is out of range")
 @pytest.mark.parametrize("code", [-1, 0, 13])
 def test_udp_action_code_out_of_range(code):
-    """A code outside 1-12 is turned into a flag and checked for a press.
+    """A code outside 1-12 is turned into a flag.
 
-    Expected: ValueError from both.
+    Expected: ValueError.
     """
     with pytest.raises(ValueError):
         Buttons.udp_action_flag(code)
-    with pytest.raises(ValueError):
-        Buttons.from_status(ALL_UDP_STATUS).isUDPActionPressed(code)
