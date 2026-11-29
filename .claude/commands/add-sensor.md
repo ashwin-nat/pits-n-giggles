@@ -27,6 +27,7 @@ Ask the user (use `AskUserQuestion` for the enumerable ones, plain questions for
 | Manifest key | `SensorConfig(key=...)` | dotted keys form groups in the frontend tree (`tyre_wear.fl` -> Tyre Wear > FL). **On-disk format: never rename once shipped** |
 | Unit | `SensorConfig(unit=...)` | `""` for unitless |
 | Type | `SensorType` | `CONTINUOUS` (interpolated) or `DISCRETE` (stepped: gear, modes, flags) |
+| Encoding | `SensorConfig(encoding=SensorEncoding(scale=..., order=...))` | Proposed by you, not asked for: see **Choosing the encoding** below. Only once `SensorConfig` has an `encoding` field (`.pngt` v2); before that, record it in the plan and report only |
 
 **Optional**
 
@@ -43,11 +44,27 @@ If the user wants it wired, resolve the source in this order and put the chosen 
 2. **Otherwise, in `self.m_packet_copies`.** Read it off the stored packet (`m_packet_car_telemetry`, `m_packet_car_status`, ...), after verifying the field exists in `lib/f1_types/`. Example: throttle reads `car_telemetry_pkt.m_throttle`.
 3. **Neither.** Stop and ask the user explicitly how to handle it: add new tracking, derive it from other values, leave it unwired, or something else. Do not invent tracking or reach into other drivers' or session state on your own.
 
+### Choosing the encoding
+
+`.pngt` v2 stores each sensor as `int32(round(v / scale))`, differenced `order` times. The worst error is `scale / 2`, so the scale is a precision decision, and it is fixed per sensor in code.
+
+**Scale.** If the source is a whole number (an integer packet field, an enum `.value`, a count), use `1`: lossless. Otherwise use the largest power of ten no viewer would notice, given the unit (0.1 for a percentage, 0.01 m for a distance). If a consumer differentiates the value (velocity from position), go finer: world position uses 0.001. Check that `max(|range|) / scale` fits in int32.
+
+**Order.** From the signal's shape: `0` or `1` for values that sit on a level and jump (gear, modes, flags), `1` for steps and ramps (pedals, speed, timers), `2` for smooth physical motion (position, heading, distance).
+
+**Measure it if a recording has the sensor.** The estimator suggests a scale and picks the order that deflates smallest:
+
+```bash
+poetry run python -m apps.dev_tools.pngt_sensor_encoding <recording.pngt> --sensor <manifest-key> --candidates
+```
+
+Its scale is a starting point, from the typical change between samples (`--steps-per-change`, default 20). Use the rules above to accept or override it, and `--scale <key>=<value>` to see the cost of the value you pick. A sensor that is new or not yet wired has no recording, so propose from the rules, mark it **unmeasured** in the plan and report, and suggest re-running the estimator once a recording exists.
+
 ---
 
 ## Step 2 — Present plan for approval
 
-Show one table covering every sensor with all the info above, plus the source expression (or "not wired"). Wait for explicit approval.
+Show one table covering every sensor with all the info above, plus the source expression (or "not wired") and the encoding (scale, order, measured or unmeasured). Wait for explicit approval.
 
 ---
 
@@ -89,7 +106,7 @@ Use `Optional[int]` for discrete/ordered values (store `.value` of an enum, neve
         field="oil_temp"),
 ```
 
-Always use `_label(field)`; never hardcode the label. Pass `should_display=False` only for a sensor the user wants hidden from the UI. `field` names the `TelemetrySnapshot` attribute from 3b; the recorder reads it directly, so a derived value (a unit conversion, a percentage) gets its own snapshot field, computed in 3d.
+Once `SensorConfig` has an `encoding` field, pass the approved one too, e.g. `encoding=SensorEncoding(scale=0.1, order=1)`. Always use `_label(field)`; never hardcode the label. Pass `should_display=False` only for a sensor the user wants hidden from the UI. `field` names the `TelemetrySnapshot` attribute from 3b; the recorder reads it directly, so a derived value (a unit conversion, a percentage) gets its own snapshot field, computed in 3d.
 
 ### 3d. (Optional) Wire the source — `CarData.addTelemetrySnapshot` in `apps/backend/state_mgmt_layer/data_per_driver/data_per_driver.py`
 
@@ -129,7 +146,7 @@ Do not edit `png_config.json`; missing keys are filled with the Pydantic default
 
 ## Step 5 — Report
 
-| Field | Label | Group | Restricted | Presets | Key | Unit | Type | Range | Source |
-|---|---|---|---|---|---|---|---|---|---|
+| Field | Label | Group | Restricted | Presets | Key | Unit | Type | Range | Source | Scale | Order |
+|---|---|---|---|---|---|---|---|---|---|---|---|
 
-List anything left unwired so it is visible as follow-up. Do not commit; present the diff for review.
+List anything left unwired, and any encoding marked unmeasured, so they are visible as follow-up. Do not commit; present the diff for review.

@@ -14,7 +14,29 @@ poetry run python -m apps.dev_tools.pcap_trace <f1pcap-file-path> [--car N ...] 
 poetry run python -m apps.dev_tools.pcap_trace <f1pcap-file-path> --around <session-time> [--window S] [--car N ...]
 poetry run python -m apps.dev_tools.pcap_trace <f1pcap-file-path> --at-lap <lap> --lap-time <seconds> [--window S] [--car N ...]
 poetry run python -m apps.dev_tools.ipc_injector --port <port> <msg.json>
+poetry run python -m apps.dev_tools.pngt_sensor_encoding <pngt-files-dirs-or-globs> [--sensor KEY ...] [--scale KEY=VALUE ...] [--max-laps N] [--candidates]
 ```
+
+## pngt Sensor Encoding Estimator
+
+Suggests a `.pngt` v2 encoding (scale and order) for each array in one or more recordings, and shows what it
+would cost and save. Use it when adding a sensor, or to re-check the encodings against new recordings.
+
+- One row per array, including `lap_distance` and `lap_time_ms`: whether the values are whole numbers, the
+  typical non-zero change between samples, the suggested scale and order, today's size (float32, deflate 6),
+  the encoded size (int32, deflate 1, the writer's level), the worst decoded error, and that error as a share
+  of a typical change
+- **Scale:** 1 for whole-number data (lossless). Otherwise the power of ten that splits a typical change into
+  `--steps-per-change` steps (default 20, so the error is at most 2.5% of a typical change), never finer than
+  float32 holds and coarsened until the data fits in int32. It is a starting point: a sensor that consumers
+  differentiate (world position) may need finer, which `--scale KEY=VALUE` evaluates
+- **Order:** whichever of 0, 1 or 2 deflates smallest at that scale, the lower one on a tie
+- `--candidates` also prints every order's size at the scales one power of ten either side
+- `--sensor KEY` limits the report to that array (repeatable); `--max-laps N` samples N laps evenly across all
+  files, for big recordings
+- Reads through `lib/pngt`'s reader, so it reads every format version the reader does
+- Flags NaN samples and discrete sensors with non-integer values
+- Exits 1 if a file can't be read or no laps are found
 
 ## Recording Trace
 
