@@ -4,7 +4,7 @@ import "../../base"
 
 OverlayWindow {
     id: root
-    visible: true
+    visible: false
     backgroundColor: "black"
     property real scaleFactor: 1.0
     property url  pageSource:  ""

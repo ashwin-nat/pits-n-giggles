@@ -5,7 +5,7 @@ import "../base"
 
 OverlayWindow {
     id: root
-    visible: true
+    visible: false
     backgroundColor: "black"
 
     signal pageLoaded(string pageKey, var item)

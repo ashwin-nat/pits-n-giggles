@@ -6,7 +6,7 @@ import "../base"
 
 OverlayWindow {
     id: root
-    visible: true
+    visible: false
 
     property real scaleFactor: 1.0
     property int numRows: 5  // Set by Python
