@@ -507,6 +507,28 @@ def test_layout_without_opacity_override_upgrades(config_path, read_only):
     assert not _backup_exists(config_path)
 
 
+@allure.story("Schema upgrade")
+@allure.title("A config holding the removed track map keys loads cleanly, and the keys are dropped")
+def test_removed_track_map_keys_are_ignored(config_path):
+    """
+    Writes a config.json as saved before the track map settings were removed: both of its HUD keys, with its UDP
+    action code also bound to the MFD toggle, then loads it.
+
+    Expected: the other values are kept, the removed code reserves nothing, there is no .invalid backup, and the
+    rewritten file holds neither key.
+    """
+    _write_json(config_path, {"HUD": {"show_track_map": True, "track_map_toggle_udp_action_code": 7,
+                                      "mfd_toggle_udp_action_code": 7, "track_radar_range_m": 30}})
+
+    settings = load_config_from_json(str(config_path))
+
+    assert (settings.HUD.mfd_toggle_udp_action_code, settings.HUD.track_radar_range_m) == (7, 30)
+    saved = json.loads(config_path.read_text(encoding="utf-8"))["HUD"]
+    assert "show_track_map" not in saved
+    assert "track_map_toggle_udp_action_code" not in saved
+    assert not _backup_exists(config_path)
+
+
 @allure.story("Bad value isolation")
 @allure.title("A section whose validation raises an unexpected exception is reset, not the whole config")
 def test_unexpected_exception_resets_only_that_section(config_path, caplog, monkeypatch):

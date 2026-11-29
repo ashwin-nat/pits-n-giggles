@@ -423,7 +423,7 @@ FIELDS: Dict[Type[BaseModel], Dict[str, FieldSpec]] = {
     HudSettings: {
         **_flags("enabled", "use_windowed_overlays", "show_lap_timer", "lap_timer_minimal", "show_timing_tower",
                  "timing_tower_relative_best_last_lap", "timing_tower_combined_tl_pens", "show_mfd",
-                 "show_track_map", "show_input_overlay", "show_track_radar_overlay", "show_hud_overlay",
+                 "show_input_overlay", "show_track_radar_overlay", "show_hud_overlay",
                  "show_circuit_info", "circuit_info_minimal", "show_pu_info", "pu_display_harvest_info",
                  "show_fuel_info", "fuel_info_show_title", "show_tyre_info", "tyre_info_show_title",
                  "show_lap_times", "lap_times_show_title", "show_weather", "weather_show_title", "show_pit_rejoin",
@@ -434,7 +434,7 @@ FIELDS: Dict[Type[BaseModel], Dict[str, FieldSpec]] = {
         **dict.fromkeys(("toggle_overlays_udp_action_code", "lap_timer_toggle_udp_action_code",
                          "timing_tower_toggle_udp_action_code", "mfd_toggle_udp_action_code",
                          "mfd_interaction_udp_action_code", "cycle_mfd_udp_action_code",
-                         "prev_mfd_page_udp_action_code", "track_map_toggle_udp_action_code",
+                         "prev_mfd_page_udp_action_code",
                          "input_overlay_toggle_udp_action_code", "track_radar_overlay_toggle_udp_action_code",
                          "hud_overlay_toggle_udp_action_code", "circuit_info_toggle_udp_action_code",
                          "pu_toggle_udp_action_code"), UDP_ACTION_CODE),
