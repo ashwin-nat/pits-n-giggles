@@ -449,6 +449,33 @@ def test_upgrade_default_clash_resets_both(config_path):
     assert (settings.Network.telemetry_port, settings.Display.refresh_interval) == (20800, 300)
 
 
+@allure.story("Bad value isolation")
+@allure.title("A layout entry keyed '{key}' is dropped, and the rest of the HUD section is kept")
+@pytest.mark.parametrize("key", ["bogus", "MFD"])
+def test_bad_layout_key_drops_only_that_entry(config_path, caplog, key):
+    """
+    Writes a config.json with one layout entry whose key is unrecognised or an enum member name, next to a valid
+    entry and a non-default HUD value, then loads it.
+
+    Expected: the bad entry is gone from the settings and the rewritten file, the other values are kept, a
+    warning names the key, and the original is moved to config.json.invalid.
+    """
+    _write_json(config_path, {"HUD": {"track_radar_range_m": 30,
+                                      "layout": {key: {"x": 1, "y": 2}, "mfd": {"x": 7, "y": 8}}}})
+    logger = logging.getLogger("tests_config_io")
+
+    with caplog.at_level(logging.WARNING, logger=logger.name):
+        settings = load_config_from_json(str(config_path), logger=logger)
+
+    saved = json.loads(config_path.read_text(encoding="utf-8"))["HUD"]["layout"]
+    assert key not in settings.HUD.layout
+    assert key not in saved
+    assert (settings.HUD.layout["mfd"].x, settings.HUD.layout["mfd"].y) == (7, 8)
+    assert settings.HUD.track_radar_range_m == 30
+    assert f"HUD.layout.{key}" in caplog.text
+    assert _backup_exists(config_path)
+
+
 @allure.story("Schema upgrade")
 @allure.title("A layout saved before opacity overrides loads with the default override (read_only={read_only})")
 @pytest.mark.parametrize("read_only", [False, True])

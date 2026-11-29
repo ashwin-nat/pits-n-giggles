@@ -45,7 +45,7 @@ from lib.table_differ import TableDiffer
 class TimingTowerOverlay(BaseOverlay):
     """QML-based timing tower overlay."""
 
-    OVERLAY_ID: str = OverlayId.TIMING_TOWER
+    OVERLAY_ID = OverlayId.TIMING_TOWER
     QML_FILE: Path = Path(__file__).parent / "timing_tower.qml"
 
     MAX_SUPPORTED_CARS = 24

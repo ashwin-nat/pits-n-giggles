@@ -42,8 +42,9 @@ class TemplateOverlay(BaseOverlay):
     """
 
     # Remember to update the spec file with the new QML path
-    QML_FILE = Path(__file__).parent / "minimal_overlay.qml"
-    OVERLAY_ID = "minimal_overlay" # Add a new entry to OverlayId in lib/config/schema/hud/layout.py and use it here
+    QML_FILE = Path(__file__).parent / "template_overlay.qml"
+    # Replace with your own OverlayId member (add it in lib/config/schema/hud/layout.py); OverlaysMgr rejects None
+    OVERLAY_ID = None
     ANIMATION_DRIVEN = False  # Set True for a fixed-rate render_frame() tick; False for event-driven rendering
 
     def __init__(self, settings: PngSettings, logger: PngLogger) -> None:

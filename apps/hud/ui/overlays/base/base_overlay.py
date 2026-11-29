@@ -36,7 +36,7 @@ from PySide6.QtQml import QQmlApplicationEngine, QQmlComponent
 from PySide6.QtQuick import QQuickItem, QQuickWindow
 
 from lib.assets_loader import load_icon
-from lib.config import OpacityOverride, OverlayPosition, PngSettings
+from lib.config import OpacityOverride, OverlayId, OverlayPosition, PngSettings
 from lib.logger import PngLogger
 from meta.meta import APP_NAME_SNAKE
 
@@ -101,11 +101,11 @@ class BaseOverlay(QmlBridge, QObject):
 
     """
 
-    response_signal = Signal(str, object)   # request_type, response_data
+    response_signal = Signal(int, str, object)  # request_id, request_type, response_data
     # perf_counter_ns captured on the render thread at frameSwapped emission;
     # object (not int) so the 64-bit value never truncates through Qt's meta-type.
     _present_ts_signal = Signal(object)
-    OVERLAY_ID: str = ""
+    OVERLAY_ID: Optional[OverlayId] = None  # Derived classes MUST set this
     QML_FILE: Path = ""  # Derived classes MUST set this
     ANIMATION_DRIVEN: bool = False  # leaf overlays needing a fixed-rate render tick set True
 
@@ -136,7 +136,7 @@ class BaseOverlay(QmlBridge, QObject):
         assert self.QML_FILE, "Derived classes must define QML_FILE"
         assert isinstance(self.QML_FILE, Path), "QML_FILE must be a pathlib.Path"
         assert self.QML_FILE.is_file(), f"QML_FILE does not exist or is not a file: {self.QML_FILE}"
-        assert self.OVERLAY_ID
+        assert self.OVERLAY_ID is not None, "Derived classes must define OVERLAY_ID"
 
         cfg = settings.HUD.layout[self.OVERLAY_ID]
         refresh_interval_ms = (
@@ -867,9 +867,9 @@ class BaseOverlay(QmlBridge, QObject):
     # ------------------------------------------------------------------
     # IPC - Signals/Slots
     # ------------------------------------------------------------------
-    @Slot(str, bool, str, object)
-    def _handle_cmd(self, recipient: str, high_prio: bool, cmd: str, data: Optional[dict]):
-        if recipient and recipient != self.OVERLAY_ID:
+    @Slot(object, bool, str, object)
+    def _handle_cmd(self, recipient: Optional[OverlayId], high_prio: bool, cmd: str, data: Optional[dict]):
+        if recipient is not None and recipient != self.OVERLAY_ID:
             return
         if not self.get_visibility() and not high_prio:
             return
@@ -894,17 +894,17 @@ class BaseOverlay(QmlBridge, QObject):
         except Exception as e:  # pylint: disable=broad-exception-caught
             self.logger.exception("%s | Error handling command '%s': %s", self.OVERLAY_ID, cmd, e)
 
-    @Slot(str, str, object)
-    def _handle_request(self, recipient: str, request_type: str, request_data: object):
+    @Slot(object, int, str, object)
+    def _handle_request(self, recipient: OverlayId, request_id: int, request_type: str, request_data: object):
         """Internal request dispatcher for overlays."""
-        if recipient and recipient != self.OVERLAY_ID:
+        if recipient != self.OVERLAY_ID:
             return
 
         if handler := self._request_handlers.get(request_type):
             self.logger.debug("%s | Handling request '%s'", self.OVERLAY_ID, request_type)
             try:
                 response = handler(request_data)
-                self.response_signal.emit(request_type, response)
+                self.response_signal.emit(request_id, request_type, response)
             except AssertionError:
                 self.logger.exception("%s | Assertion error handling request '%s'", self.OVERLAY_ID, request_type)
                 raise
@@ -914,7 +914,7 @@ class BaseOverlay(QmlBridge, QObject):
             self.logger.debug("%s | No handler for request '%s'", self.OVERLAY_ID, request_type)
 
 class QmlLogger(QObject):
-    def __init__(self, logger: PngLogger, oid: str):
+    def __init__(self, logger: PngLogger, oid: OverlayId):
         super().__init__()
         self._logger = logger
         self._oid = oid

@@ -619,7 +619,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         }
     )
 
-    layout: Dict[str, OverlayPosition] = Field(
+    layout: Dict[OverlayId, OverlayPosition] = Field(
         default_factory=lambda: copy.deepcopy(DEFAULT_OVERLAY_LAYOUT),
         description="Overlay screen positions (pixels)",
         json_schema_extra={
@@ -716,17 +716,18 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         return [oid for oid, is_on in enabled.items() if is_on]
 
     @classmethod
-    def get_layout_dict_from_json(cls, json_dict: Dict[str, Dict[str, int]]) -> Dict[str, OverlayPosition]:
-        return {k: OverlayPosition.fromJSON(v) for k, v in json_dict.items()}
+    def get_layout_dict_from_json(cls, json_dict: Dict[str, Dict[str, Any]]) -> Dict[OverlayId, OverlayPosition]:
+        """Parse a JSON layout. Raises ValueError for a key that names no overlay."""
+        return {OverlayId(k): OverlayPosition.fromJSON(v) for k, v in json_dict.items()}
 
     @property
-    def layout_config_json(self) -> Dict[str, Dict[str, int]]:
+    def layout_config_json(self) -> Dict[OverlayId, Dict[str, Any]]:
         return {k: v.toJSON() for k, v in self.layout.items()}
 
     @classmethod
-    def get_default_layout_json(cls) -> Dict[str, OverlayPosition]:
+    def get_default_layout_json(cls) -> Dict[OverlayId, Dict[str, Any]]:
         return {k: v.toJSON() for k, v in DEFAULT_OVERLAY_LAYOUT.items()}
 
     @classmethod
-    def get_default_layout_dict(cls) -> Dict[str, OverlayPosition]:
+    def get_default_layout_dict(cls) -> Dict[OverlayId, OverlayPosition]:
         return DEFAULT_OVERLAY_LAYOUT

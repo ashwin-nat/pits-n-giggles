@@ -522,6 +522,47 @@ def test_layout_missing_overlays_filled():
         assert layout[oid] == stored.get(oid, defaults[oid]), oid
 
 
+@allure.story("Overlay IDs")
+@allure.title("{value} renders as its plain string")
+@pytest.mark.parametrize("value", [oid.value for oid in OverlayId])
+def test_overlay_id_renders_as_its_string(value):
+    """
+    Looks up an overlay ID by its string value, then formats it with str() and an f-string.
+
+    Expected: both formats give the plain string, not the member name.
+    """
+    oid = OverlayId(value)
+
+    assert (str(oid), f"{oid}") == (value, value)
+
+
+@allure.story("Layout")
+@allure.title("A JSON layout is parsed into entries keyed by OverlayId")
+def test_layout_dict_from_json_keys_are_overlay_ids():
+    """
+    Parses a JSON layout keyed by plain strings, as received from the HUD on lock.
+
+    Expected: the key is an OverlayId member, not a str.
+    """
+    layout = HudSettings.get_layout_dict_from_json({"mfd": {"x": 7, "y": 8}})
+
+    assert [type(key) for key in layout] == [OverlayId]
+    assert layout[OverlayId.MFD] == OverlayPosition(x=7, y=8)
+
+
+@allure.story("Layout")
+@allure.title("A JSON layout keyed '{key}' is rejected")
+@pytest.mark.parametrize("key", ["bogus", "MFD"])
+def test_layout_dict_from_json_rejects_bad_key(key):
+    """
+    Parses a JSON layout whose key is unrecognised or an enum member name.
+
+    Expected: ValueError.
+    """
+    with pytest.raises(ValueError):
+        HudSettings.get_layout_dict_from_json({key: {"x": 1, "y": 2}})
+
+
 @allure.story("Layout")
 @allure.title("Two layout entries differing only in opacity_override.{field} count as changed")
 @pytest.mark.parametrize("field, value", [("enabled", True), ("value", 40)])

@@ -87,7 +87,7 @@ class HudSubsystem(SyncSubsystem[SubsystemArgs]):
             self.logger, self.settings, on_ready=self.notify_ready, debug=self.args.debug)
 
         register_subscriber_routes(self.subscriber, self.overlays_mgr)
-        register_dealer_routes(self.dealer, self.overlays_mgr)
+        register_dealer_routes(self.dealer, self.logger, self.overlays_mgr)
         register_mgmt_routes(self.mgmt, self.logger, self.overlays_mgr)
 
     @override

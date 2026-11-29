@@ -32,7 +32,7 @@ from .display import DisplaySettings
 from .forwarding import ForwardingSettings, is_loopback_host
 from .https import HttpsSettings
 from .hud.hud import HudSettings
-from .hud.layout import OverlayPosition
+from .hud.layout import OverlayId, OverlayPosition
 from .lap_analyzer import LapAnalyzerSettings
 from .mcp_cfg import McpSettings
 from .network import NetworkSettings
@@ -149,7 +149,7 @@ class PngSettings(ConfigDiffMixin, BaseModel):
 
         return self
 
-    def with_overlay_changes(self, layout: Dict[str, OverlayPosition],
+    def with_overlay_changes(self, layout: Dict[OverlayId, OverlayPosition],
                              overlay_settings: Dict[str, Any]) -> "PngSettings":
         """A validated copy with these overlays' layout entries and these HUD fields replaced.
 

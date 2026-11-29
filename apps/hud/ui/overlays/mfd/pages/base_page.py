@@ -23,11 +23,12 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
+from typing import Optional
 
 from PySide6.QtQuick import QQuickItem
 
 from apps.hud.ui.overlays.base.qml_bridge import QmlBridge
-from lib.config import PngSettings
+from lib.config import OverlayId, PngSettings
 from lib.logger import PngLogger
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
@@ -45,7 +46,7 @@ class MfdPageBase(QmlBridge):
 
     KEY: str = ""
     PAGE_QML_FILE: Path = ""
-    OVERLAY_ID: str = ""  # window identity used when hosted by StandalonePageHost
+    OVERLAY_ID: Optional[OverlayId] = None  # window identity used when hosted by StandalonePageHost
 
     @classmethod
     def from_settings(cls, settings: PngSettings, logger: PngLogger) -> "MfdPageBase":  # pylint: disable=unused-argument
