@@ -1,6 +1,7 @@
 // Root window for every overlay. Children declared in an OverlayWindow go into contentLayer.
 // BaseOverlay writes the overlay's opacity to contentOpacity and uses window opacity only to fade,
 // so the unlock border (a sibling of contentLayer) always draws at full alpha.
+// Declare visible: false. BaseOverlay shows the window after making it frameless, else a stale box shows through.
 import QtQuick
 import QtQuick.Window
 
