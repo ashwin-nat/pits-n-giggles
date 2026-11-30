@@ -25,13 +25,35 @@
 import asyncio
 import logging
 import random
-from typing import Any, Awaitable, Callable
+from abc import ABC, abstractmethod
+from typing import Any, Awaitable, Callable, Optional
+
+# -------------------------------------- CLASSES -----------------------------------------------------------------------
+
+class PeriodicClock(ABC):
+    """Time source for periodic_task: monotonic seconds, and an async sleep."""
+
+    @abstractmethod
+    def time(self) -> float:
+        """Current time in seconds."""
+
+    @abstractmethod
+    async def sleep(self, delay: float) -> None:
+        """Sleep for delay seconds."""
+
+
+class LoopClock(PeriodicClock):
+    """The running event loop's clock and asyncio.sleep. periodic_task's default."""
+
+    def time(self) -> float:
+        """Current loop time in seconds."""
+        return asyncio.get_running_loop().time()
+
+    async def sleep(self, delay: float) -> None:
+        """asyncio.sleep(delay)."""
+        await asyncio.sleep(delay)
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
-
-async def _initial_random_sleep() -> None:
-    """Sleep for a random amount of time to avoid bursty events"""
-    await asyncio.sleep(random.uniform(0, 0.2))
 
 async def periodic_task(
     interval_ms: int,
@@ -39,8 +61,10 @@ async def periodic_task(
     logger: logging.Logger,
     task_coro: Callable[..., Awaitable[Any]],
     *args,
+    clock: Optional[PeriodicClock] = None,
     **kwargs) -> None:
-    """Utility to run a periodic task with deadline scheduling
+    """Utility to run a periodic task with deadline scheduling. Runs start on a fixed grid of interval_ms.
+    A slot that has already passed when the previous run finishes is skipped, not run late.
 
     Args:
         interval_ms (int): Interval in milliseconds
@@ -48,12 +72,13 @@ async def periodic_task(
         logger (logging.Logger): Logger
         task_coro: Coroutine function to run periodically
         *args: Positional arguments to pass to task_coro
+        clock (Optional[PeriodicClock]): Time source. Defaults to LoopClock
         **kwargs: Keyword arguments to pass to task_coro
     """
-    await _initial_random_sleep() # Stagger start times
+    clock = clock or LoopClock()
+    await clock.sleep(random.uniform(0, 0.2)) # Stagger start times
     interval = interval_ms / 1000.0
-    loop = asyncio.get_running_loop()
-    next_tick = loop.time()
+    next_tick = clock.time()
 
     task = asyncio.current_task()
     task_name = task.get_name() if task else "<unknown>"
@@ -67,13 +92,10 @@ async def periodic_task(
         except Exception as e: # pylint: disable=broad-except
             logger.exception("%s: Error running periodic task %s", task_name, e)
 
-        delay = next_tick - loop.time()
-
-        if delay > 0:
-            await asyncio.sleep(delay)
-        else:
-            # Missed deadline — resync without sleeping
-            next_tick = loop.time()
-            await asyncio.sleep(0)
+        now = clock.time()
+        if next_tick <= now:
+            # Skip missed slots rather than run them back to back
+            next_tick += (int((now - next_tick) // interval) + 1) * interval
+        await clock.sleep(next_tick - now)
 
     logger.debug("%s: Shutting down periodic task", task_name)
