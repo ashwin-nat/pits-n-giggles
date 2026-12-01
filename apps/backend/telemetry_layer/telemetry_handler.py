@@ -25,9 +25,9 @@ SOFTWARE.
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 import asyncio
+import time
 from dataclasses import dataclass
 from datetime import datetime
-from functools import partial
 from typing import (Any, Awaitable, Callable, Coroutine, Dict, List, Optional,
                     Tuple)
 
@@ -36,7 +36,7 @@ from apps.backend.state_mgmt_layer import SessionState
 from apps.backend.state_mgmt_layer.intf import ManualSaveRsp
 from lib.button_debouncer import ButtonDebouncer
 from lib.child_proc_mgmt import report_session_save_skipped_from_child
-from lib.config import CaptureSettings, OverlayId
+from lib.config import CaptureSettings
 from lib.event_counter import EventCounter
 from lib.f1_types import (F1PacketBase, F1PacketType, PacketCarDamageData,
                           PacketCarSetupData, PacketCarStatusData,
@@ -76,7 +76,7 @@ def setupTelemetryTask(
     Args:
         ctx (AppCtx): Backend app context (logger, settings, subsystem). The subsystem's
             add_task registers rather than starts the telemetry tasks, and fire_and_forget
-            dispatches frontend/HUD notifications and the dealer.
+            dispatches frontend notifications, forwarded UDP actions and the dealer.
         replay_server (bool): Whether to enable the TCP replay debug server.
         session_state (SessionState): Handle to the session state
         packet_forward_queue (asyncio.Queue): Queue the forwarding task drains - kept as a
@@ -126,7 +126,7 @@ class F1TelemetryHandler:
 
         Parameters:
             - ctx (AppCtx): Backend app context (logger, settings, subsystem). The subsystem
-                is used for fire_and_forget (frontend/HUD notification dispatch) and its dealer.
+                is used for fire_and_forget (frontend notification and UDP action dispatch) and its dealer.
             - session_state (SessionState): Handle to the session state
             - manager (F1TelemetryManagerBase): Telemetry manager to register callbacks on
             - packet_forward_queue (asyncio.Queue): Queue the forwarding task drains
@@ -159,41 +159,13 @@ class F1TelemetryHandler:
             timeout=float(settings.HUD.menu_silence_threshold_sec),
         )
 
-        network_actions: Dict[str, UdpAction] = {
+        # Keyed by config field name, as udp-action-codes-change sends it. Every other code goes to the HUD
+        self.m_udp_action_by_field: Dict[str, UdpAction] = {
             "udp_custom_action_code": UdpAction("Custom Marker", self._processCustomMarkerCreate),
             "udp_tyre_delta_action_code": UdpAction("Tyre Delta", self._processTyreDeltaSound),
         }
-        hud_actions: Dict[str, UdpAction] = {
-            "toggle_overlays_udp_action_code": UdpAction(
-                "Toggle all overlays", self._processToggleHud),
-            "cycle_mfd_udp_action_code": UdpAction(
-                "Cycle MFD", self._processCycleMFD),
-            "prev_mfd_page_udp_action_code": UdpAction(
-                "Previous MFD page", self._processPrevPageMFD),
-            "lap_timer_toggle_udp_action_code": UdpAction(
-                "Toggle lap timer overlay", partial(self._processToggleHud, OverlayId.LAP_TIMER)),
-            "timing_tower_toggle_udp_action_code": UdpAction(
-                "Toggle timing tower overlay", partial(self._processToggleHud, OverlayId.TIMING_TOWER)),
-            "mfd_toggle_udp_action_code": UdpAction(
-                "Toggle MFD overlay", partial(self._processToggleHud, OverlayId.MFD)),
-            "track_radar_overlay_toggle_udp_action_code": UdpAction(
-                "Toggle track radar overlay", partial(self._processToggleHud, OverlayId.TRACK_RADAR)),
-            "input_overlay_toggle_udp_action_code": UdpAction(
-                "Toggle input overlay", partial(self._processToggleHud, OverlayId.INPUT_TELEMETRY)),
-            "mfd_interaction_udp_action_code": UdpAction(
-                "MFD interaction", self._processMFDInteraction),
-            "hud_overlay_toggle_udp_action_code": UdpAction(
-                "Toggle HUD overlay", partial(self._processToggleHud, OverlayId.HUD)),
-            "circuit_info_toggle_udp_action_code": UdpAction(
-                "Toggle circuit info overlay", partial(self._processToggleHud, OverlayId.CIRCUIT_INFO)),
-            "pu_toggle_udp_action_code": UdpAction(
-                "Toggle PU overlay", partial(self._processToggleHud, OverlayId.PU)),
-        }
-        # Keyed by config field name, as udp-action-codes-change sends it
-        self.m_udp_action_by_field: Dict[str, UdpAction] = {**network_actions, **hud_actions}
         self.m_udp_action_code_by_field: Dict[str, Optional[int]] = {
-            **{field: getattr(settings.Network, field) for field in network_actions},
-            **{field: getattr(settings.HUD, field) for field in hud_actions},
+            field: getattr(settings.Network, field) for field in self.m_udp_action_by_field
         }
         self.m_udp_actions: Dict[int, UdpAction] = {}
         self._rebuildUdpActions()
@@ -823,19 +795,6 @@ class F1TelemetryHandler:
                                          {"message-type": message_type, "message": message}),
             name=f"Frontend notify: {message_type}")
 
-    def _notifyHud(self, message_type: str, message: Dict[str, Any]) -> None:
-        """Fire the HUD notification at apps/hud, untracked.
-
-        Args:
-            message_type (str): The dealer topic - apps/hud/ipc/dealer.py routes on this exact
-                string
-            message (Dict[str, Any]): The already-JSON payload
-        """
-        self.m_subsystem.fire_and_forget(
-            self.m_subsystem.dealer.fire(str(PngSubsysId.HUD), message_type,
-                                         {"message-type": message_type, "message": message}),
-            name=f"HUD notify: {message_type}")
-
     async def _processCustomMarkerCreate(self) -> None:
         """Update the data structures with custom marker information
         """
@@ -851,26 +810,6 @@ class F1TelemetryHandler:
                 "tyre-delta-messages": [message.toJSON() for message in messages]
             })
 
-    async def _processToggleHud(self, oid: Optional[OverlayId] = None) -> None:
-        """Send the toggle HUD notification to the HUD manager.
-
-        Args:
-            oid (Optional[OverlayId]): The overlay to toggle, or None for every overlay.
-        """
-        self._notifyHud("hud-toggle-notification", {"oid": oid})
-
-    async def _processCycleMFD(self) -> None:
-        """Send the cycle MFD notification to the HUD manager."""
-        self._notifyHud("hud-cycle-mfd-notification", {})
-
-    async def _processPrevPageMFD(self) -> None:
-        """Send the previous page MFD notification to the HUD manager."""
-        self._notifyHud("hud-prev-page-mfd-notification", {})
-
-    async def _processMFDInteraction(self) -> None:
-        """Send the MFD interaction notification to the HUD manager."""
-        self._notifyHud("hud-mfd-interaction-notification", {})
-
     async def _onUdpAction(self, code: int) -> None:
         """Run the action bound to a debounced UDP action code, or forward the code.
 
@@ -885,7 +824,7 @@ class F1TelemetryHandler:
             await self._forward(code)
 
     async def _forward(self, code: int) -> None:
-        """Hand a code with no local action on to the HUD. Does nothing yet.
+        """Forward a code with no local action to the HUD, which maps it from its own settings.
 
         Args:
             code (int): The pressed UDP action code (1-12).
@@ -894,7 +833,12 @@ class F1TelemetryHandler:
         # pubsub is not used here because a telemetry burst may delay the button press delivery
         # If a new subsystem interested in UDP action codes is added, we can have 2 subscribers
         #   - one for data and one for button presses.
-        self.m_logger.silent('UDP action %d pressed - not bound', code)
+        self.m_logger.silent('UDP action %d pressed - forwarding to HUD', code)
+        # The HUD ages the press against its own perf_counter_ns(), so no other clock works
+        self.m_subsystem.fire_and_forget(
+            self.m_subsystem.dealer.fire(str(PngSubsysId.HUD), "udp-action",
+                                         {"code": code, "sent_ns": time.perf_counter_ns()}),
+            name=f"HUD UDP action: {code}")
 
     def _saveJustInCaseIfNeeded(self, outgoing_session_uid: int) -> None:
         """Save the outgoing session's data before the UID-change gate clears it, if that

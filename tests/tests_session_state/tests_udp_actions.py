@@ -24,7 +24,6 @@
 
 A BUTTON_STATUS event carries the pressed UDP action codes. Tyre delta is bound to a code in the Network
 settings, and a press sends the deltas to the web app. The backend forwards every other pressed code to the HUD.
-The forwarding tests are strict xfails until the backend does so.
 """
 
 # Fixtures that take other fixtures as arguments are how pytest works, not shadowing
@@ -98,11 +97,6 @@ TYRE_DELTA_FIRE: Tuple[str, str, Dict[str, Any]] = ("web", "frontend-update", {
 })
 
 FORMAT_SWEEP = pytest.mark.parametrize("packet_format", ALL_FORMATS, indirect=True)
-
-# raises=AssertionError, so a crash or a missing fixture is still an error
-FORWARDED_LATER = pytest.mark.xfail(
-    strict=True, raises=AssertionError,
-    reason="HUD actions are still mapped in the backend, not forwarded as udp-action codes")
 
 pytestmark = allure.feature("UDP actions")
 
@@ -306,7 +300,6 @@ async def test_rebind_with_unknown_field_changes_nothing(manager: InjectingTelem
     assert _web_fires(fake_subsystem) == [TYRE_DELTA_FIRE]
 
 
-@FORWARDED_LATER
 @allure.story("HUD forward")
 @allure.title("{hud_field} on code 7 is forwarded to the HUD (format {packet_format})")
 @FORMAT_SWEEP
@@ -324,7 +317,6 @@ async def test_hud_code_is_forwarded(manager: InjectingTelemetryManager, packets
     assert fake_subsystem.dealer.fires == [_forwarded(HUD_CODE)]
 
 
-@FORWARDED_LATER
 @allure.story("HUD forward")
 @allure.title("A code bound to nothing is forwarded to the HUD (format {packet_format})")
 @FORMAT_SWEEP
@@ -340,7 +332,6 @@ async def test_unbound_code_is_forwarded(manager: InjectingTelemetryManager, pac
     assert fake_subsystem.dealer.fires == [_forwarded(HUD_CODE)]
 
 
-@FORWARDED_LATER
 @allure.story("HUD forward")
 @allure.title("A forwarded press is timed on perf_counter_ns (format {packet_format})")
 @FORMAT_SWEEP
@@ -356,13 +347,11 @@ async def test_forward_send_time_uses_perf_counter(manager: InjectingTelemetryMa
     await _press(manager, packets, HUD_CODE)
     after = time.perf_counter_ns()
 
-    # Asserted first: unpacking an empty list raises ValueError, which the xfail does not accept
     assert len(fake_subsystem.dealer.fires) == 1
     [(_, _, payload)] = fake_subsystem.dealer.fires
     assert before <= payload["sent_ns"] <= after
 
 
-@FORWARDED_LATER
 @allure.story("Multi-bit")
 @allure.title("Tyre delta and a HUD code in one packet are both handled (format {packet_format})")
 @FORMAT_SWEEP
@@ -379,7 +368,6 @@ async def test_local_and_hud_codes_in_one_packet(manager: InjectingTelemetryMana
     assert fake_subsystem.dealer.fires == [TYRE_DELTA_FIRE, _forwarded(HUD_CODE)]
 
 
-@FORWARDED_LATER
 @allure.story("Live config change")
 @allure.title("The code tyre delta was moved off is forwarded to the HUD (format {packet_format})")
 @FORMAT_SWEEP
@@ -397,7 +385,6 @@ async def test_released_code_is_forwarded(manager: InjectingTelemetryManager, pa
     assert fake_subsystem.dealer.fires == [_forwarded(TYRE_DELTA_CODE)]
 
 
-@FORWARDED_LATER
 @allure.story("Debounce")
 @allure.title("A forwarded code pressed twice inside the debounce window is forwarded once (format {packet_format})")
 @FORMAT_SWEEP
@@ -416,7 +403,6 @@ async def test_forwarded_code_is_debounced(manager: InjectingTelemetryManager, p
     assert fake_subsystem.dealer.fires == [_forwarded(HUD_CODE)]
 
 
-@FORWARDED_LATER
 @allure.story("Debounce")
 @allure.title("The debounce is per code: tyre delta and a HUD code each get through once (format {packet_format})")
 @FORMAT_SWEEP
