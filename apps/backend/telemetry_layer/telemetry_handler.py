@@ -890,6 +890,10 @@ class F1TelemetryHandler:
         Args:
             code (int): The pressed UDP action code (1-12).
         """
+        # Router/dealer to the HUD, since each code has one owner
+        # pubsub is not used here because a telemetry burst may delay the button press delivery
+        # If a new subsystem interested in UDP action codes is added, we can have 2 subscribers
+        #   - one for data and one for button presses.
         self.m_logger.silent('UDP action %d pressed - not bound', code)
 
     def _saveJustInCaseIfNeeded(self, outgoing_session_uid: int) -> None:
