@@ -31,10 +31,8 @@ settings, and a press sends the deltas to the web app. The backend forwards ever
 
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
 
-import time
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
-from unittest.mock import ANY
 
 import allure
 import pytest
@@ -178,8 +176,8 @@ async def _press(manager: InjectingTelemetryManager, packets: Packets, *codes: i
 
 
 def _forwarded(code: int) -> Tuple[str, str, Dict[str, Any]]:
-    """The dealer fire that forwards code to the HUD. sent_ns only has to be present."""
-    return ("hud", "udp-action", {"code": code, "sent_ns": ANY})
+    """The dealer fire that forwards code to the HUD."""
+    return ("hud", "udp-action", {"code": code})
 
 
 def _web_fires(fake_subsystem: FakeSubsystem) -> List[Tuple[str, str, Dict[str, Any]]]:
@@ -308,7 +306,7 @@ async def test_hud_code_is_forwarded(manager: InjectingTelemetryManager, packets
                                      fake_subsystem: FakeSubsystem) -> None:
     """A HUD action is bound to code 7, and code 7 is pressed.
 
-    Expected: exactly one dealer fire, udp-action to the HUD with the code and a send time. No hud-*-notification
+    Expected: exactly one dealer fire, udp-action to the HUD with the code. No hud-*-notification
     fire, since the HUD maps the code to its action.
     """
     await _player_in_session(manager, packets)
@@ -330,26 +328,6 @@ async def test_unbound_code_is_forwarded(manager: InjectingTelemetryManager, pac
     await _press(manager, packets, HUD_CODE)
 
     assert fake_subsystem.dealer.fires == [_forwarded(HUD_CODE)]
-
-
-@allure.story("HUD forward")
-@allure.title("A forwarded press is timed on perf_counter_ns (format {packet_format})")
-@FORMAT_SWEEP
-async def test_forward_send_time_uses_perf_counter(manager: InjectingTelemetryManager, packets: Packets,
-                                                   fake_subsystem: FakeSubsystem) -> None:
-    """Code 7 is pressed between two time.perf_counter_ns() readings.
-
-    Expected: one dealer fire, whose sent_ns lies between the two readings. The HUD subtracts it from its own
-    perf_counter_ns() to drop stale presses, so no other clock will do.
-    """
-    await _player_in_session(manager, packets)
-    before = time.perf_counter_ns()
-    await _press(manager, packets, HUD_CODE)
-    after = time.perf_counter_ns()
-
-    assert len(fake_subsystem.dealer.fires) == 1
-    [(_, _, payload)] = fake_subsystem.dealer.fires
-    assert before <= payload["sent_ns"] <= after
 
 
 @allure.story("Multi-bit")

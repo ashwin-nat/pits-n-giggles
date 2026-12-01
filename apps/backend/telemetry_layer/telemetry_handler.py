@@ -25,7 +25,6 @@ SOFTWARE.
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 import asyncio
-import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import (Any, Awaitable, Callable, Coroutine, Dict, List, Optional,
@@ -834,10 +833,9 @@ class F1TelemetryHandler:
         # If a new subsystem interested in UDP action codes is added, we can have 2 subscribers
         #   - one for data and one for button presses.
         self.m_logger.silent('UDP action %d pressed - forwarding to HUD', code)
-        # The HUD ages the press against its own perf_counter_ns(), so no other clock works
         self.m_subsystem.fire_and_forget(
             self.m_subsystem.dealer.fire(str(PngSubsysId.HUD), "udp-action",
-                                         {"code": code, "sent_ns": time.perf_counter_ns()}),
+                                         {"code": code}),
             name=f"HUD UDP action: {code}")
 
     def _saveJustInCaseIfNeeded(self, outgoing_session_uid: int) -> None:
