@@ -34,6 +34,7 @@ from lib.subsystem import (PngSubsysId, PubSubRole, SubsystemArgs, SyncSubsystem
 from .ipc.dealer import register_dealer_routes
 from .ipc.mgmt import register_mgmt_routes
 from .ipc.pubsub import register_subscriber_routes
+from .udp_action_dispatcher import UdpActionDispatcher
 from .ui.infra import OverlaysMgr
 
 # -------------------------------------- CLASS DEFINITIONS -------------------------------------------------------------
@@ -87,7 +88,8 @@ class HudSubsystem(SyncSubsystem[SubsystemArgs]):
             self.logger, self.settings, on_ready=self.notify_ready, debug=self.args.debug)
 
         register_subscriber_routes(self.subscriber, self.overlays_mgr)
-        register_dealer_routes(self.dealer, self.logger, self.overlays_mgr)
+        self.udp_action_dispatcher = UdpActionDispatcher(self.logger, self.settings.HUD, self.overlays_mgr)
+        register_dealer_routes(self.dealer, self.udp_action_dispatcher)
         register_mgmt_routes(self.mgmt, self.logger, self.overlays_mgr)
 
     @override
@@ -115,7 +117,7 @@ class HudSubsystem(SyncSubsystem[SubsystemArgs]):
 
     @override
     def collect_stats(self) -> Dict[str, Any]:
-        """Return overlay, window manager and ingress stats.
+        """Return overlay, window manager, UDP action and ingress stats.
 
         Returns:
             Dict[str, Any]: Stats body
@@ -124,6 +126,7 @@ class HudSubsystem(SyncSubsystem[SubsystemArgs]):
         return {
             "overlays": self.overlays_mgr.get_overlay_stats(),
             "window_mgr": self.overlays_mgr.get_window_mgr_stats(),
+            "udp_actions": self.udp_action_dispatcher.get_stats(),
             "ingress": {
                 "dealer": self.dealer.get_stats(),
                 "subscriber": self.subscriber.get_stats(),
