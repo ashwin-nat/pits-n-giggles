@@ -32,6 +32,7 @@ The forwarding tests are strict xfails until the backend does so.
 
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
 
+import time
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 from unittest.mock import ANY
@@ -337,6 +338,28 @@ async def test_unbound_code_is_forwarded(manager: InjectingTelemetryManager, pac
     await _press(manager, packets, HUD_CODE)
 
     assert fake_subsystem.dealer.fires == [_forwarded(HUD_CODE)]
+
+
+@FORWARDED_LATER
+@allure.story("HUD forward")
+@allure.title("A forwarded press is timed on perf_counter_ns (format {packet_format})")
+@FORMAT_SWEEP
+async def test_forward_send_time_uses_perf_counter(manager: InjectingTelemetryManager, packets: Packets,
+                                                   fake_subsystem: FakeSubsystem) -> None:
+    """Code 7 is pressed between two time.perf_counter_ns() readings.
+
+    Expected: one dealer fire, whose sent_ns lies between the two readings. The HUD subtracts it from its own
+    perf_counter_ns() to drop stale presses, so no other clock will do.
+    """
+    await _player_in_session(manager, packets)
+    before = time.perf_counter_ns()
+    await _press(manager, packets, HUD_CODE)
+    after = time.perf_counter_ns()
+
+    # Asserted first: unpacking an empty list raises ValueError, which the xfail does not accept
+    assert len(fake_subsystem.dealer.fires) == 1
+    [(_, _, payload)] = fake_subsystem.dealer.fires
+    assert before <= payload["sent_ns"] <= after
 
 
 @FORWARDED_LATER
