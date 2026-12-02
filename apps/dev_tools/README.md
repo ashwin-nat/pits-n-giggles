@@ -46,8 +46,18 @@ The same checks run automatically after every replay in `tests/integration_test/
 
 ## UDP Action Code Injector
 
-Crafts a synthetic `BUTTON_STATUS` event packet carrying the given UDP action code and sends it to the backend — useful for triggering UDP-action-bound features (e.g. custom markers) without the game running.
+Crafts one synthetic `BUTTON_STATUS` event packet carrying the given UDP action codes and sends it to the backend — useful for triggering UDP-action-bound features (e.g. custom markers) without the game running.
 
-- `--action-code <int>` (required) — the UDP action code to inject
+- `--action-code <int> [<int> ...]` (required) — the UDP action codes (1-12) to inject, all pressed in the one packet
+- `--session-uid <int>` (default 0) — header session UID. With 0 the backend keeps its session data, so presses can be injected alongside a replay. A nonzero UID that differs from the current one clears it
 - `--ip-addr` (default `127.0.0.1`) and `--port` (default `20777`) — destination server
-- Sends over TCP with length-prefix framing by default; pass `--udp-mode` to send as a plain UDP datagram instead
+- Sends over TCP with length-prefix framing by default; pass `--udp-mode` to send as a plain UDP datagram instead. The backend's TCP replay server serves one connection at a time, so to inject while the replayer is running, use `--udp-mode` for both, against a backend that is not in replay-server mode
+
+Repeated presses are a shell loop. Call the venv's Python directly (`poetry env info --executable`), since `poetry run` adds about 2 s per call:
+
+```bash
+# one press every 2 s, rotating over 3 codes
+for i in $(seq 300); do
+    for code in 3 7 9; do "$PY" -m apps.dev_tools.udp_action_code_injector --udp-mode --action-code $code; sleep 2; done
+done
+```

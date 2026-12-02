@@ -184,6 +184,7 @@ class PngLauncherWindow(QMainWindow):
         # Log colors
         self.log_colors = {
             'INFO': '#4ec9b0',      # Teal
+            'SILENT': '#4ec9b0',    # Teal, as INFO
             'DEBUG': '#808080',     # Gray
             'WARNING': '#d7ba7d',   # Yellow
             'ERROR': '#f48771',     # Red
@@ -610,6 +611,10 @@ class PngLauncherWindow(QMainWindow):
             return
         self.log_signals.log_message.emit(message, 'DEBUG', '')
 
+    def silent_log(self, message: str):
+        """Thread-safe logging to the log file only. In debug mode it also reaches the console, as INFO"""
+        self.log_signals.log_message.emit(message, 'INFO' if self.debug_mode else 'SILENT', '')
+
     def warning_log(self, message: str):
         """Thread-safe warning logging"""
         self.log_signals.log_message.emit(message, 'WARNING', '')
@@ -694,13 +699,14 @@ class PngLauncherWindow(QMainWindow):
         log_msg = self.format_log_message_plain_self(timestamp, message, level)
 
         # Write to console widget
-        if self.console:
+        if self.console and level not in _CONSOLE_SUPPRESSED_LEVELS:
             self.console.append_log(console_msg)
 
         # Map levels to logger methods
         log_map = {
             "DEBUG": self.logger.debug,
             "INFO": self.logger.info,
+            "SILENT": self.logger.info,
             "WARNING": self.logger.warning,
             "ERROR": self.logger.error,
         }

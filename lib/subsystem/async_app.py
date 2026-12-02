@@ -25,6 +25,7 @@
 import asyncio
 import sys
 from abc import abstractmethod
+from functools import partial
 from typing import Any, Awaitable, Callable, Dict, Generic, List, Optional
 
 from lib.ipc import (IpcDealerAsync, IpcPublisherAsync, IpcServerAsync,
@@ -227,8 +228,9 @@ class AsyncSubsystem(PngSubsystem[ArgsT], Generic[ArgsT]):
             SubsystemTask: Handle to the registered task
         """
 
+        # Bound here, so a task keyword can never be taken for one of periodic_task's own (e.g. clock)
         return self.add_task(
-            periodic_task(interval_ms, self.shutdown_event, self.logger, task_coro, *args, **kwargs),
+            periodic_task(interval_ms, self.shutdown_event, self.logger, partial(task_coro, *args, **kwargs)),
             name=name)
 
     def fire_and_forget(self, coro: Awaitable[Any], name: str) -> None:

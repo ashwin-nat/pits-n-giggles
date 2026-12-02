@@ -23,7 +23,8 @@
 
 import struct
 from abc import ABC
-from typing import Any, Dict, Optional, Union
+from enum import Enum
+from typing import Any, Dict, Iterator, Optional, Union
 
 from .base_pkt import (F1BaseEnum, F1PacketBase, F1RawValueEnum,
                        F1SubPacketBase)
@@ -1167,39 +1168,41 @@ class PacketEventData(F1PacketBase):
         COMPILED_PACKET_STRUCT = struct.Struct("<I")
         PACKET_LEN = COMPILED_PACKET_STRUCT.size
 
-        # Bit mappings
-        CROSS_A = 0x00000001
-        TRIANGLE_Y = 0x00000002
-        CIRCLE_B = 0x00000004
-        SQUARE_X = 0x00000008
-        DPAD_LEFT = 0x00000010
-        DPAD_RIGHT = 0x00000020
-        DPAD_UP = 0x00000040
-        DPAD_DOWN = 0x00000080
-        OPTIONS_MENU = 0x00000100
-        L1_LB = 0x00000200
-        R1_RB = 0x00000400
-        L2_LT = 0x00000800
-        R2_RT = 0x00001000
-        LEFT_STICK_CLICK = 0x00002000
-        RIGHT_STICK_CLICK = 0x00004000
-        RIGHT_STICK_LEFT = 0x00008000
-        RIGHT_STICK_RIGHT = 0x00010000
-        RIGHT_STICK_UP = 0x00020000
-        RIGHT_STICK_DOWN = 0x00040000
-        SPECIAL = 0x00080000
-        UDP_ACTION_1 = 0x00100000
-        UDP_ACTION_2 = 0x00200000
-        UDP_ACTION_3 = 0x00400000
-        UDP_ACTION_4 = 0x00800000
-        UDP_ACTION_5 = 0x01000000
-        UDP_ACTION_6 = 0x02000000
-        UDP_ACTION_7 = 0x04000000
-        UDP_ACTION_8 = 0x08000000
-        UDP_ACTION_9 = 0x10000000
-        UDP_ACTION_10 = 0x20000000
-        UDP_ACTION_11 = 0x40000000
-        UDP_ACTION_12 = 0x80000000
+        class ButtonFlag(Enum):
+            """One button's bit in buttonStatus. A status is any combination of these."""
+
+            CROSS_A = 0x00000001
+            TRIANGLE_Y = 0x00000002
+            CIRCLE_B = 0x00000004
+            SQUARE_X = 0x00000008
+            DPAD_LEFT = 0x00000010
+            DPAD_RIGHT = 0x00000020
+            DPAD_UP = 0x00000040
+            DPAD_DOWN = 0x00000080
+            OPTIONS_MENU = 0x00000100
+            L1_LB = 0x00000200
+            R1_RB = 0x00000400
+            L2_LT = 0x00000800
+            R2_RT = 0x00001000
+            LEFT_STICK_CLICK = 0x00002000
+            RIGHT_STICK_CLICK = 0x00004000
+            RIGHT_STICK_LEFT = 0x00008000
+            RIGHT_STICK_RIGHT = 0x00010000
+            RIGHT_STICK_UP = 0x00020000
+            RIGHT_STICK_DOWN = 0x00040000
+            SPECIAL = 0x00080000
+            UDP_ACTION_1 = 0x00100000
+            UDP_ACTION_2 = 0x00200000
+            UDP_ACTION_3 = 0x00400000
+            UDP_ACTION_4 = 0x00800000
+            UDP_ACTION_5 = 0x01000000
+            UDP_ACTION_6 = 0x02000000
+            UDP_ACTION_7 = 0x04000000
+            UDP_ACTION_8 = 0x08000000
+            UDP_ACTION_9 = 0x10000000
+            UDP_ACTION_10 = 0x20000000
+            UDP_ACTION_11 = 0x40000000
+            UDP_ACTION_12 = 0x80000000
 
         __slots__ = (
             "buttonStatus",
@@ -1218,52 +1221,43 @@ class PacketEventData(F1PacketBase):
             """
             self.buttonStatus = self.COMPILED_PACKET_STRUCT.unpack(data[:self.PACKET_LEN])[0]
 
-        def isButtonPressed(self, button_flag: int) -> bool:
+        def isButtonPressed(self, button: ButtonFlag) -> bool:
             """
-            Checks if a specific button is pressed based on the given button flag.
+            Checks if a specific button is pressed.
 
             Args:
-                button_flag (int): The button flag representing the button to check.
+                button (ButtonFlag): The button to check.
 
             Returns:
                 bool: True if the button is pressed, False otherwise.
 
             Example:
-                is_cross_pressed = button_packet.isButtonPressed(Buttons.CROSS_A)
+                is_cross_pressed = button_packet.isButtonPressed(Buttons.ButtonFlag.CROSS_A)
             """
-            return (self.buttonStatus & button_flag) != 0
+            return (self.buttonStatus & button.value) != 0
 
-        def isUDPActionPressed(self, udp_action_code: int) -> bool:
+        def pressed_buttons(self) -> Iterator[ButtonFlag]:
             """
-            Checks if a specific UDP custom action code is pressed.
-
-            Args:
-                udp_action_code (int): The UDP custom action code to check (from 1 to 12).
-
-            Returns:
-                bool: True if the UDP custom action code is pressed, False otherwise.
-
-            Example:
-                is_udp_action_pressed = button_packet.isUDPActionPressed(5)
+            Yields each pressed button, lowest bit first.
             """
+            for button in self.ButtonFlag:
+                if self.isButtonPressed(button):
+                    yield button
 
-            if 1 <= udp_action_code <= 12:
-                # Calculate the UDP custom action code flag position in buttonStatus
-                # UDP action codes start from the 19th bit, so we add 19 to the action code
-                udp_flag = 1 << (udp_action_code + 19)
-                return self.isButtonPressed(udp_flag)
-            raise ValueError("UDP action code must be in the range 1 to 12.")
+        def pressed_udp_actions(self) -> Iterator[int]:
+            """
+            Yields each pressed UDP action code (1-12), lowest first. Other buttons are ignored.
+            """
+            for code in range(1, 13):
+                if self.buttonStatus & self.udp_action_flag(code):
+                    yield code
 
         def __str__(self) -> str:
             """
             Returns a string representation of the buttons pressed in the packet.
             """
 
-            pressed_buttons = [
-                name
-                for name, value in vars(self.__class__).items()
-                if name.isupper() and isinstance(value, int) and self.isButtonPressed(value)
-            ]
+            pressed_buttons = [button.name for button in self.pressed_buttons()]
 
             # 32-bit output: 0x + 8 hex digits
             return f"Pressed Buttons: [{', '.join(pressed_buttons)}] Raw = (0x{self.buttonStatus:08X})"

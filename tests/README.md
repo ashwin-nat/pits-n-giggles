@@ -237,6 +237,10 @@ Each injected packet is a report step, nested under the scenario step that sent 
 `Race.flashback`, ...). A test that does not pass also gets every packet it injected attached as one JSON file,
 "injected packets".
 
+`tests_udp_actions.py` covers UDP action buttons: tyre delta sent to the web app, debounce, live code changes, and every
+other pressed code forwarded to the HUD as a `udp-action` dealer fire, asserted on `fake_subsystem.dealer.fires`. The
+HUD side (code -> overlay action, live rebinds) is outside this harness, in `tests_hud_udp_actions.py`.
+
 ## Config Field Constraints
 
 `tests_config/tests_config_properties.py` checks every settings field against a table of what it should accept.

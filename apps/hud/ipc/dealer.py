@@ -20,49 +20,24 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Router/dealer routes - button-press notifications pushed by the backend."""
+"""Router/dealer routes - UDP action presses forwarded by the backend."""
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
-from lib.config import OverlayId
 from lib.ipc import IpcDealerClient
-from lib.logger import PngLogger
 
-from ..ui.infra import OverlaysMgr
+from ..udp_action_dispatcher import UdpActionDispatcher
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
 
-def register_dealer_routes(
-        dealer: IpcDealerClient,
-        logger: PngLogger,
-        overlays_mgr: OverlaysMgr) -> None:
-    """Register the notifications the backend fires when a mapped button is pressed.
+def register_dealer_routes(dealer: IpcDealerClient, dispatcher: UdpActionDispatcher) -> None:
+    """Register the UDP action route.
 
     Args:
         dealer (IpcDealerClient): Router/dealer client, built by the subsystem base
-        logger (PngLogger): Logger object
-        overlays_mgr (OverlaysMgr): Overlays manager
+        dispatcher (UdpActionDispatcher): Runs the action for each pressed code
     """
 
-    @dealer.route("hud-toggle-notification")
-    def _toggle_notification(data: dict, _sender: str) -> None:
-        raw_oid = data.get("message", {}).get("oid") if isinstance(data, dict) else None
-        try:
-            # An empty or missing oid means every overlay
-            oid = OverlayId(raw_oid) if raw_oid else None
-        except ValueError:
-            logger.warning("Ignoring toggle request for unknown overlay %r", raw_oid)
-            return
-        overlays_mgr.toggle_overlays_visibility(oid)
-
-    @dealer.route("hud-cycle-mfd-notification")
-    def _cycle_mfd_notification(_data: dict, _sender: str) -> None:
-        overlays_mgr.next_page()
-
-    @dealer.route("hud-prev-page-mfd-notification")
-    def _prev_page_notification(_data: dict, _sender: str) -> None:
-        overlays_mgr.prev_page()
-
-    @dealer.route("hud-mfd-interaction-notification")
-    def _mfd_interaction_notification(_data: dict, _sender: str) -> None:
-        overlays_mgr.mfd_interact()
+    @dealer.route("udp-action")
+    def _udp_action(data: dict, _sender: str) -> None:
+        dispatcher.dispatch(data["code"])

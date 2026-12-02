@@ -292,13 +292,6 @@ class HudSettings(ConfigDiffMixin, BaseModel):
     prev_mfd_page_udp_action_code: Optional[int] = udp_action_field(
         "Previous MFD page UDP action code", group="MFD")
 
-    # ============== TRACK MAP OVERLAY ==============
-    show_track_map: bool = overlay_enable_field(description="Enable track map overlay",
-                                                default=False, visible=False, group="Track Map",
-                                                preview_image="assets/overlay-previews/track-map.png")
-    track_map_toggle_udp_action_code: Optional[int] = udp_action_field(
-        description="Toggle track map overlay UDP action code", visible=False, group="Track Map")
-
     # ============== INPUT TELEMETRY OVERLAY ==============
     show_input_overlay: bool = overlay_enable_field(description="Enable input telemetry overlay",
                                                     group="Input Telemetry",

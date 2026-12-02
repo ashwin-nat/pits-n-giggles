@@ -24,6 +24,7 @@ import logging
 import random
 from typing import Union
 
+import allure
 import pytest
 
 from lib.f1_types import (F1PacketBase, F1PacketType, PacketEventData,
@@ -32,6 +33,9 @@ from lib.f1_types.base_pkt import F1SubPacketBase
 from lib.telemetry_manager.factory import PacketParserFactory
 from tests.f1_types.tests_parser_base import F1TypesTest, assert_all_slots_set
 
+pytestmark = [allure.epic("F1 types"), allure.feature("Event packet")]
+
+Buttons = PacketEventData.Buttons
 Collision = PacketEventData.Collision
 CollisionSeverity = PacketEventData.Collision.CollisionSeverity
 
@@ -53,8 +57,13 @@ def _roundtrip(header: PacketHeader, collision: Collision) -> PacketEventData:
 
 # -------------------------------------- COLLISION (COLL) --------------------------------------------------------------
 
+@allure.story("Collision")
+@allure.title("A pre-2026 collision round-trips without a severity")
 def test_collision_pre2026_roundtrip():
-    """Collision event round-trip for pre-2026 format — no severity field."""
+    """A 2025 collision is serialised and parsed back.
+
+    Expected: both vehicle indices survive and the severity is None.
+    """
     header = _make_event_header(game_year=25)
     v1 = random.randint(0, 21)
     v2 = random.randint(0, 21)
@@ -77,9 +86,15 @@ def test_collision_pre2026_roundtrip():
     assert not hasattr(parsed, "__dict__")
 
 
-@pytest.mark.parametrize("severity", list(CollisionSeverity))
-def test_collision_2026_roundtrip(severity: CollisionSeverity):
-    """Collision event round-trip for F1 2026 — severity field included."""
+@allure.story("Collision")
+@allure.title("A 2026 collision round-trips with severity {severity}")
+@pytest.mark.parametrize("severity_name", [s.name for s in CollisionSeverity])
+def test_collision_2026_roundtrip(severity_name: str):
+    """A 2026 collision is serialised and parsed back.
+
+    Expected: both vehicle indices and the severity survive.
+    """
+    severity = CollisionSeverity[severity_name]
     header = _make_event_header(game_year=26)
     v1 = random.randint(0, 23)
     v2 = random.randint(0, 23)
@@ -111,16 +126,28 @@ def _parse_event_code(code: bytes, game_year: int = 25) -> PacketEventData:
 
 
 # str params: allure-pytest shows every bytes value as "<class 'bytes'>", so Allure 3 merges the cases as retries
+@allure.story("Event codes")
+@allure.title("Undeclared event code {code} is rejected")
 @pytest.mark.parametrize("code", ["ZZZZ", "XYZW", "1234"])
 def test_unknown_event_code_is_rejected(code):
+    """An event packet carries an undeclared code.
+
+    Expected: UnsupportedValueError, so no object is constructed.
+    """
     # A PacketEventData is only meaningful if it identifies an event. An undeclared code
     # leaves nothing to act on, so the object must not be constructed at all
     with pytest.raises(UnsupportedValueError):
         _parse_event_code(code.encode("ascii"))
 
 
+@allure.story("Event codes")
+@allure.title("The rejection of event code {code} names the code")
 @pytest.mark.parametrize("code", ["ZZZZ", "XYZW"])
 def test_unknown_event_code_is_named_in_the_error(code):
+    """An event packet carries an undeclared code.
+
+    Expected: the error carries the code.
+    """
     # The offending code has to reach the log, otherwise a newly added game event is
     # indistinguishable from silence
     with pytest.raises(UnsupportedValueError) as exc_info:
@@ -130,14 +157,26 @@ def test_unknown_event_code_is_named_in_the_error(code):
     assert code in str(exc_info.value)
 
 
+@allure.story("Event codes")
+@allure.title("A non-ASCII event code is rejected as unknown")
 def test_non_ascii_event_code_is_rejected():
+    """An event packet carries a corrupt, non-ASCII code.
+
+    Expected: UnsupportedValueError, not UnicodeDecodeError.
+    """
     # Decoded with errors='replace', so a corrupt code arrives as an ordinary unknown code
     # and is rejected the same way, rather than as a UnicodeDecodeError
     with pytest.raises(UnsupportedValueError):
         _parse_event_code(b"\xff\xfe\xfd\xfc")
 
 
+@allure.story("Event codes")
+@allure.title("The parser factory drops an unknown event code")
 def test_unknown_event_code_does_not_pass_the_parser_factory():
+    """An unknown event code is fed to the parser factory.
+
+    Expected: None, with the code in the failure reason and nothing raised.
+    """
     # The factory has to swallow it: an exception escaping here would kill the receive loop
     logger = logging.getLogger("tests_event_types")
     logger.addHandler(logging.NullHandler())
@@ -150,7 +189,13 @@ def test_unknown_event_code_does_not_pass_the_parser_factory():
     assert "XYZW" in factory.last_failure_reason
 
 
+@allure.story("Event codes")
+@allure.title("A declared event code parses")
 def test_known_event_codes_are_unaffected():
+    """An SSTA event is parsed.
+
+    Expected: the session-started event type.
+    """
     parsed = _parse_event_code(b"SSTA")
 
     assert parsed.m_eventCode == PacketEventData.EventPacketType.SESSION_STARTED
@@ -173,12 +218,15 @@ def _roundtrip_partial_aero_mode(header: PacketHeader, reason_byte: int) -> Pack
     return PacketEventData(parsed_header, raw[PacketHeader.PACKET_LEN:])
 
 
-@pytest.mark.parametrize("reason", [
-    PartialAeroModeReason.WET_TRACK,
-    PartialAeroModeReason.SAFETY_CAR_DEPLOYED,
-    PartialAeroModeReason.RED_FLAG,
-])
-def test_partial_aero_mode_enabled_roundtrip(reason):
+@allure.story("Partial aero mode")
+@allure.title("Partial aero mode reason {reason_name} round-trips")
+@pytest.mark.parametrize("reason_name", ["WET_TRACK", "SAFETY_CAR_DEPLOYED", "RED_FLAG"])
+def test_partial_aero_mode_enabled_roundtrip(reason_name):
+    """A partial aero mode event is serialised and parsed back.
+
+    Expected: the declared reason survives.
+    """
+    reason = PartialAeroModeReason[reason_name]
     parsed = _roundtrip_partial_aero_mode(_make_event_header(game_year=25), reason.value)
 
     assert parsed.m_eventCode == PacketEventData.EventPacketType.PARTIAL_AERO_MODE_ENABLED
@@ -191,8 +239,14 @@ def test_partial_aero_mode_enabled_roundtrip(reason):
     assert not hasattr(parsed, "__dict__")
 
 
+@allure.story("Partial aero mode")
+@allure.title("Undeclared partial aero mode reason {reason_byte} round-trips")
 @pytest.mark.parametrize("reason_byte", [3, 9, 200])
 def test_partial_aero_mode_enabled_unknown_reason_roundtrips(reason_byte):
+    """A partial aero mode event carries an undeclared reason.
+
+    Expected: UNKNOWN, which serialises back to the original byte.
+    """
     # An undeclared reason must survive the round trip as the byte that arrived, not
     # collapse onto the UNKNOWN sentinel's own value
     parsed = _roundtrip_partial_aero_mode(_make_event_header(game_year=25), reason_byte)
@@ -203,12 +257,19 @@ def test_partial_aero_mode_enabled_unknown_reason_roundtrips(reason_byte):
     assert parsed.mEventDetails.to_bytes(2025) == bytes([reason_byte])
 
 
-@pytest.mark.parametrize("code, event_type", [
-    ("PMDI", PacketEventData.EventPacketType.PARTIAL_AERO_MODE_DISABLED),
-    ("OVEN", PacketEventData.EventPacketType.OVERTAKE_MODE_ENABLED),
-    ("OVDI", PacketEventData.EventPacketType.OVERTAKE_MODE_DISABLED),
+@allure.story("Event codes")
+@allure.title("Event {code} parses with no payload")
+@pytest.mark.parametrize("code, event_type_name", [
+    ("PMDI", "PARTIAL_AERO_MODE_DISABLED"),
+    ("OVEN", "OVERTAKE_MODE_ENABLED"),
+    ("OVDI", "OVERTAKE_MODE_DISABLED"),
 ])
-def test_new_no_payload_events_parse(code, event_type):
+def test_new_no_payload_events_parse(code, event_type_name):
+    """An event without a payload is parsed.
+
+    Expected: its event type, with no details.
+    """
+    event_type = PacketEventData.EventPacketType[event_type_name]
     header = _make_event_header(game_year=25)
     parsed = PacketEventData(header, code.encode("ascii") + b"\x00" * 32)
 
@@ -225,7 +286,13 @@ def _assert_fully_built(obj: Union[F1SubPacketBase, F1PacketBase]):
     obj.toJSON()
 
 
+@allure.story("from_values")
+@allure.title("Flashback.from_values builds a complete object")
 def test_flashback_from_values():
+    """A flashback is built from a frame identifier.
+
+    Expected: every slot set, with session time 0.
+    """
     flashback = PacketEventData.Flashback.from_values(frame_identifier=4321)
 
     assert flashback.flashbackFrameIdentifier == 4321
@@ -233,14 +300,26 @@ def test_flashback_from_values():
     _assert_fully_built(flashback)
 
 
+@allure.story("from_values")
+@allure.title("Overtake.from_values builds a complete object")
 def test_overtake_from_values():
+    """An overtake is built from two vehicle indices.
+
+    Expected: every slot set, with the given indices.
+    """
     overtake = PacketEventData.Overtake.from_values(overtaking_vehicle_idx=3, being_overtaken_vehicle_idx=7)
 
     assert (overtake.overtakingVehicleIdx, overtake.beingOvertakenVehicleIdx) == (3, 7)
     _assert_fully_built(overtake)
 
 
+@allure.story("from_values")
+@allure.title("SpeedTrap.from_values builds a complete object")
 def test_speed_trap_from_values():
+    """A speed trap is built from a vehicle index and a speed.
+
+    Expected: every slot set, with neutral defaults.
+    """
     speed_trap = PacketEventData.SpeedTrap.from_values(vehicle_idx=5, speed=321.5)
 
     assert (speed_trap.vehicleIdx, speed_trap.speed) == (5, 321.5)
@@ -250,7 +329,13 @@ def test_speed_trap_from_values():
     _assert_fully_built(speed_trap)
 
 
+@allure.story("from_values")
+@allure.title("SpeedTrap.from_values stores the speed as float32")
 def test_speed_trap_from_values_reads_speed_back_as_float32():
+    """A speed with no exact float32 form is used.
+
+    Expected: the object equals one parsed from the same wire bytes.
+    """
     # The same value a parsed packet carries, so from_values objects compare equal to parsed ones
     speed_trap = PacketEventData.SpeedTrap.from_values(vehicle_idx=5, speed=321.7)
 
@@ -259,8 +344,14 @@ def test_speed_trap_from_values_reads_speed_back_as_float32():
     assert speed_trap.speed != 321.7
 
 
+@allure.story("from_values")
+@allure.title("Retirement.from_values builds a complete object for format {packet_format}")
 @pytest.mark.parametrize("packet_format", [2024, 2025])
 def test_retirement_from_values(packet_format):
+    """A retirement is built from a vehicle index.
+
+    Expected: every slot set, with reason INVALID.
+    """
     retirement = PacketEventData.Retirement.from_values(vehicle_idx=9, packet_format=packet_format)
 
     assert retirement.vehicleIdx == 9
@@ -268,16 +359,88 @@ def test_retirement_from_values(packet_format):
     _assert_fully_built(retirement)
 
 
+# -------------------------------------- BUTTONS (BUTN) ----------------------------------------------------------------
+
+ALL_UDP_STATUS = 0xFFF00000
+NON_UDP_STATUS = 0x000FFFFF
+
+
+@allure.story("Buttons")
+@allure.title("A button status round-trips for game year {game_year}")
 @pytest.mark.parametrize("game_year", [23, 24, 25, 26])
 def test_buttons_from_status_roundtrip(game_year):
+    """A status with a UDP action bit and a pad button is serialised and parsed back.
+
+    Expected: the same status.
+    """
     header = _make_event_header(game_year)
-    status = PacketEventData.Buttons.udp_action_flag(5) | PacketEventData.Buttons.CROSS_A
+    status = Buttons.udp_action_flag(5) | Buttons.ButtonFlag.CROSS_A.value
     generated = PacketEventData.from_values(header, PacketEventData.EventPacketType.BUTTON_STATUS,
-                                            PacketEventData.Buttons.from_status(status))
+                                            Buttons.from_status(status))
 
     raw = generated.to_bytes(include_header=True)
     parsed = PacketEventData(PacketHeader(raw[:PacketHeader.PACKET_LEN]), raw[PacketHeader.PACKET_LEN:])
 
     assert parsed.m_eventCode == PacketEventData.EventPacketType.BUTTON_STATUS
     assert parsed.mEventDetails == generated.mEventDetails
-    assert parsed.mEventDetails.isUDPActionPressed(5)
+    assert list(parsed.mEventDetails.pressed_udp_actions()) == [5]
+
+
+@allure.story("Buttons")
+@allure.title("Status {status} presses UDP actions {expected}")
+@pytest.mark.parametrize("status, expected", [
+    (0, []),
+    (0x01000000, [5]),
+    (0x80100001, [1, 12]),
+    (0x12400000, [3, 6, 9]),
+    (ALL_UDP_STATUS, list(range(1, 13))),
+    (NON_UDP_STATUS, []),
+])
+def test_pressed_udp_actions(status, expected):
+    """The UDP action codes are read from a button status.
+
+    Expected: only the codes whose bits are set, lowest first.
+    """
+    assert list(Buttons.from_status(status).pressed_udp_actions()) == expected
+
+
+@allure.story("Buttons")
+@allure.title("Status {status} lists pressed buttons {expected}")
+@pytest.mark.parametrize("status, expected", [
+    (0, []),
+    (0x00000004, ["CIRCLE_B"]),
+    (0x01000001, ["CROSS_A", "UDP_ACTION_5"]),
+    (0x80080000, ["SPECIAL", "UDP_ACTION_12"]),
+])
+def test_pressed_matches_str(status, expected):
+    """The pressed buttons are listed and printed.
+
+    Expected: pressed_buttons() yields them lowest bit first, and str() names exactly those.
+    """
+    buttons = Buttons.from_status(status)
+
+    assert [button.name for button in buttons.pressed_buttons()] == expected
+    assert str(buttons) == f"Pressed Buttons: [{', '.join(expected)}] Raw = (0x{status:08X})"
+
+
+@allure.story("Buttons")
+@allure.title("UDP action {code} has the same bit in udp_action_flag and ButtonFlag")
+@pytest.mark.parametrize("code", list(range(1, 13)))
+def test_udp_action_flag_matches_enum(code):
+    """The computed UDP action bit is compared with the declared one.
+
+    Expected: they are equal.
+    """
+    assert Buttons.udp_action_flag(code) == Buttons.ButtonFlag[f"UDP_ACTION_{code}"].value
+
+
+@allure.story("Buttons")
+@allure.title("UDP action code {code} is out of range")
+@pytest.mark.parametrize("code", [-1, 0, 13])
+def test_udp_action_code_out_of_range(code):
+    """A code outside 1-12 is turned into a flag.
+
+    Expected: ValueError.
+    """
+    with pytest.raises(ValueError):
+        Buttons.udp_action_flag(code)

@@ -32,6 +32,7 @@ import logging
 
 from lib.ipc import IpcServerSync
 
+from ..udp_action_dispatcher import UdpActionDispatcher
 from ..ui.infra import OverlaysMgr
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
@@ -39,14 +40,29 @@ from ..ui.infra import OverlaysMgr
 def register_mgmt_routes(
         mgmt: IpcServerSync,
         logger: logging.Logger,
-        overlays_mgr: OverlaysMgr) -> None:
+        overlays_mgr: OverlaysMgr,
+        dispatcher: UdpActionDispatcher) -> None:
     """Register the overlay control commands the launcher sends.
 
     Args:
         mgmt (IpcServerSync): The subsystem's management IPC server
         logger (logging.Logger): Logger
         overlays_mgr (OverlaysMgr): Overlays manager
+        dispatcher (UdpActionDispatcher): Takes the keybind changes
     """
+
+    @mgmt.on("udp-action-codes-change")
+    def _udp_action_codes_change(args: dict) -> dict:
+        changes = args.get("changes")
+        logger.info("Received udp-action-codes-change command. Changes: %s", changes)
+        if not isinstance(changes, dict):
+            return {"status": "failure", "message": "Missing changes in udp-action-codes-change command."}
+        try:
+            dispatcher.update_codes(changes)
+        except KeyError as e:
+            logger.error("Invalid udp action code field(s): %s", e)
+            return {"status": "failure", "message": f"Invalid udp action code field(s): {e}"}
+        return {"status": "success"}
 
     @mgmt.on("lock-widgets")
     def _lock_widgets(args: dict) -> dict:

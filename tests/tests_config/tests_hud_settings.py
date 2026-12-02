@@ -84,8 +84,6 @@ _DEFAULTS = {
     "mfd_interaction_udp_action_code": None,
     "cycle_mfd_udp_action_code": None,
     "prev_mfd_page_udp_action_code": None,
-    "show_track_map": False,
-    "track_map_toggle_udp_action_code": None,
     "show_input_overlay": True,
     "input_overlay_toggle_udp_action_code": None,
     "input_overlay_buffer_duration_sec": 5.0,

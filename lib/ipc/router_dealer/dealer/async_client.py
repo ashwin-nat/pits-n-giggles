@@ -48,7 +48,7 @@ class IpcDealerAsync:
 
     **Fire-and-forget** — send and return immediately::
 
-        await dealer.fire("hud", "hud-toggle-notification", {"oid": "mfd"})
+        await dealer.fire("hud", "udp-action", {"code": 3})
 
     **Request-response** — send and await reply::
 
@@ -83,7 +83,7 @@ class IpcDealerAsync:
 
         task = asyncio.create_task(dealer.start(), name="Dealer Recv")
 
-        await dealer.fire("hud", "hud-toggle-notification", {"oid": "mfd"})
+        await dealer.fire("hud", "udp-action", {"code": 3})
         stats = await dealer.request("hud", "get-stats", {})
 
         await dealer.close()

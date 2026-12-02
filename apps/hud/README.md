@@ -12,7 +12,7 @@ Only **response signals** flow upward, and these paths are shown as **dotted arr
 These threads act as the entry point for all data and control events:
 
 - **IPC Server Thread** (`IpcServerSync`) — receives control commands and req/rep requests from the launcher (lock, opacity, layout, heartbeat, shutdown).
-- **HUD Dealer Thread** (`IpcDealerClient`) — receives button-press commands routed from the backend via the ZeroMQ broker (toggle visibility, next/prev MFD page, MFD interact).
+- **HUD Dealer Thread** (`IpcDealerClient`) — receives the UDP action codes the backend forwards (`udp-action {code}`) via the ZeroMQ broker. `UdpActionDispatcher` maps each code to its overlay action (toggle visibility, next/prev MFD page, MFD interact) from the HUD's own settings.
 - **IPC Subscriber Thread** (`IpcSubscriberSync`) — receives real-time data updates from the backend (race-table-update, stream-overlay-update).
 
 ---

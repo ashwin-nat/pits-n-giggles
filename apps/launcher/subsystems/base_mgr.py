@@ -847,7 +847,8 @@ class PngAppMgrBase(QObject):
                 self.debug_log(f"{self.DISPLAY_NAME}: No IPC port yet, missed heartbeat count={failed_count}")
             else:
                 try:
-                    rsp = IpcClientSync(port, self.heartbeat_timeout_ms).heartbeat()
+                    with IpcClientSync(port, self.heartbeat_timeout_ms) as client:
+                        rsp = client.heartbeat()
                     if rsp.get("status") == "success":
                         if failed_count:
                             self.debug_log(
@@ -909,15 +910,15 @@ class PngAppMgrBase(QObject):
             return False
 
         try:
-            ipc_client = IpcClientSync(run.ipc_port)
-            stats_rsp = ipc_client.get_stats()
-            if stats_rsp.get("status") == "success":
-                self._stats = stats_rsp.get("stats")
-            else:
-                self.debug_log(f"IPC get-stats failed: {stats_rsp}")
-                self._stats = None
+            with IpcClientSync(run.ipc_port) as ipc_client:
+                stats_rsp = ipc_client.get_stats()
+                if stats_rsp.get("status") == "success":
+                    self._stats = stats_rsp.get("stats")
+                else:
+                    self.debug_log(f"IPC get-stats failed: {stats_rsp}")
+                    self._stats = None
 
-            rsp = ipc_client.shutdown_child(reason)
+                rsp = ipc_client.shutdown_child(reason)
             ok = rsp.get("status") == "success"
             self._lifecycle_stats.track_event("ipc", "shutdown_ok" if ok else "shutdown_fail")
             return ok
@@ -1003,6 +1004,62 @@ class PngAppMgrBase(QObject):
     def debug_log(self, message: str):
         """Log debug message"""
         self.window.debug_log(message)
+
+    def mgmt_request(self, command: str, args: Optional[dict] = None) -> dict:
+        """Send a command to the child's mgmt IPC server.
+
+        Returns:
+            dict: The child's reply, {'status': 'ipc-error', ...} on any IPC failure, or
+                {'status': 'not-running', ...} if the child has not reported its IPC port. Never raises.
+        """
+        port = self.ipc_port
+        if port is None:
+            return {"status": "not-running", "message": f"{self.DISPLAY_NAME} is not running"}
+        try:
+            with IpcClientSync(port) as client:
+                return client.request(command, args)
+        except Exception as e: # pylint: disable=broad-exception-caught
+            # Callers are Qt slots: an escaping exception is lost and can leave a button disabled
+            self.error_log(f"{self.DISPLAY_NAME} mgmt request {command} failed: {e}")
+            return {"status": "ipc-error", "message": str(e)}
+
+    def push_udp_action_codes_change(self, new_settings: PngSettings, section: str, fields: List[str]) -> bool:
+        """Send the child the UDP action codes that changed in one section, in one command.
+
+        One message, so a swap never leaves two fields on one code in between. Nothing is sent
+        when no code changed, or when the child is not running (it loads the saved config at start).
+
+        Args:
+            new_settings (PngSettings): The settings being applied
+            section (str): Settings section holding the fields
+            fields (List[str]): UDP action code fields of that section this child owns
+
+        Returns:
+            bool: False if the child is running and did not apply the change (restart it)
+        """
+        diff = self.curr_settings.diff(new_settings, {section: fields}).get(section, {})
+        if not diff:
+            self.debug_log(f"{self.DISPLAY_NAME} UDP action codes NO CHANGE")
+            return True
+        if not self.is_running:
+            self.debug_log(f"{self.DISPLAY_NAME} is not running, UDP action codes change not sent")
+            return True
+        if self.ipc_port is None:
+            # Still starting: it may have loaded the config before the save
+            self.debug_log(f"{self.DISPLAY_NAME} IPC port not known yet, UDP action codes change not sent")
+            return False
+
+        changes = {field: change["new_value"] for field, change in diff.items()}
+        self.silent_log(f"{self.DISPLAY_NAME} UDP action codes change: {changes}")
+        rsp = self.mgmt_request("udp-action-codes-change", {"changes": changes})
+        if rsp.get("status") != "success":
+            self.error_log(f"Failed to change {self.DISPLAY_NAME} UDP action codes: {rsp}")
+            return False
+        return True
+
+    def silent_log(self, message: str):
+        """Log a message to the log file only (also the console in debug mode)"""
+        self.window.silent_log(message)
 
     def warning_log(self, message: str):
         """Log warning message"""
