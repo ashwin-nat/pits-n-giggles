@@ -36,7 +36,7 @@ from lib.ipc import IpcPublisherAsync
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
-pytestmark = [allure.epic("IPC"), allure.feature("Pub/sub publisher")]
+pytestmark = [pytest.mark.serial, allure.epic("IPC"), allure.feature("Pub/sub publisher")]
 
 # Large messages fill the TCP buffers too, so a non-reading peer reaches the HWM on every machine
 _PAYLOAD_SIZE = 64 * 1024

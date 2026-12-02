@@ -66,8 +66,10 @@ async def handleUdpActionCodesChange(
         telemetry_handler: F1TelemetryHandler) -> dict:
     """Handle udp-action-codes-change: {"changes": {field: code or None}}, applied together"""
 
-    changes = msg['changes']
+    changes = msg.get('changes')
     logger.info("Received udp action codes change command. Changes: %s", changes)
+    if not isinstance(changes, dict):
+        return {'status': 'failure', 'message': f"Invalid udp action codes change: {changes}"}
     try:
         telemetry_handler.updateUdpActionCodes(changes)
     except KeyError as e:

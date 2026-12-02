@@ -88,12 +88,13 @@ def test_collision_pre2026_roundtrip():
 
 @allure.story("Collision")
 @allure.title("A 2026 collision round-trips with severity {severity}")
-@pytest.mark.parametrize("severity", list(CollisionSeverity))
-def test_collision_2026_roundtrip(severity: CollisionSeverity):
+@pytest.mark.parametrize("severity_name", [s.name for s in CollisionSeverity])
+def test_collision_2026_roundtrip(severity_name: str):
     """A 2026 collision is serialised and parsed back.
 
     Expected: both vehicle indices and the severity survive.
     """
+    severity = CollisionSeverity[severity_name]
     header = _make_event_header(game_year=26)
     v1 = random.randint(0, 23)
     v2 = random.randint(0, 23)
@@ -218,17 +219,14 @@ def _roundtrip_partial_aero_mode(header: PacketHeader, reason_byte: int) -> Pack
 
 
 @allure.story("Partial aero mode")
-@allure.title("Partial aero mode reason {reason} round-trips")
-@pytest.mark.parametrize("reason", [
-    PartialAeroModeReason.WET_TRACK,
-    PartialAeroModeReason.SAFETY_CAR_DEPLOYED,
-    PartialAeroModeReason.RED_FLAG,
-])
-def test_partial_aero_mode_enabled_roundtrip(reason):
+@allure.title("Partial aero mode reason {reason_name} round-trips")
+@pytest.mark.parametrize("reason_name", ["WET_TRACK", "SAFETY_CAR_DEPLOYED", "RED_FLAG"])
+def test_partial_aero_mode_enabled_roundtrip(reason_name):
     """A partial aero mode event is serialised and parsed back.
 
     Expected: the declared reason survives.
     """
+    reason = PartialAeroModeReason[reason_name]
     parsed = _roundtrip_partial_aero_mode(_make_event_header(game_year=25), reason.value)
 
     assert parsed.m_eventCode == PacketEventData.EventPacketType.PARTIAL_AERO_MODE_ENABLED
@@ -261,16 +259,17 @@ def test_partial_aero_mode_enabled_unknown_reason_roundtrips(reason_byte):
 
 @allure.story("Event codes")
 @allure.title("Event {code} parses with no payload")
-@pytest.mark.parametrize("code, event_type", [
-    ("PMDI", PacketEventData.EventPacketType.PARTIAL_AERO_MODE_DISABLED),
-    ("OVEN", PacketEventData.EventPacketType.OVERTAKE_MODE_ENABLED),
-    ("OVDI", PacketEventData.EventPacketType.OVERTAKE_MODE_DISABLED),
+@pytest.mark.parametrize("code, event_type_name", [
+    ("PMDI", "PARTIAL_AERO_MODE_DISABLED"),
+    ("OVEN", "OVERTAKE_MODE_ENABLED"),
+    ("OVDI", "OVERTAKE_MODE_DISABLED"),
 ])
-def test_new_no_payload_events_parse(code, event_type):
+def test_new_no_payload_events_parse(code, event_type_name):
     """An event without a payload is parsed.
 
     Expected: its event type, with no details.
     """
+    event_type = PacketEventData.EventPacketType[event_type_name]
     header = _make_event_header(game_year=25)
     parsed = PacketEventData(header, code.encode("ascii") + b"\x00" * 32)
 

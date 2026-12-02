@@ -50,7 +50,7 @@ class BackendSettingsChangeBase(PngAppMgrBase):
 
         # Update UDP action codes if required
         # The HUD's keybinds are the HUD manager's: the backend only owns the Network ones
-        self.push_udp_action_codes_change(new_settings, "Network", [
+        udp_action_codes_applied = self.push_udp_action_codes_change(new_settings, "Network", [
             "udp_tyre_delta_action_code",
             "udp_custom_action_code",
         ])
@@ -109,8 +109,8 @@ class BackendSettingsChangeBase(PngAppMgrBase):
         else:
             self.debug_log(f"{self.DISPLAY_NAME} Restart required fields NO CHANGE")
 
-        # Restart if diff is not empty
-        return bool(restart_required_fields_diff)
+        # Restart if diff is not empty, or the live UDP action codes push failed
+        return bool(restart_required_fields_diff) or not udp_action_codes_applied
 
     def send_forwarding_config_change(self, targets: List[Tuple[str, int]]) -> None:
         """Send updated forwarding targets to the backend without restarting it."""

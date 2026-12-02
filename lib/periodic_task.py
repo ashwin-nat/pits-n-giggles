@@ -93,8 +93,8 @@ async def periodic_task(
             logger.exception("%s: Error running periodic task %s", task_name, e)
 
         now = clock.time()
-        if next_tick <= now:
-            # Skip missed slots rather than run them back to back
+        if interval and next_tick < now:
+            # Skip missed slots rather than run them back to back. A 0 interval just runs back to back
             next_tick += (int((now - next_tick) // interval) + 1) * interval
         await clock.sleep(next_tick - now)
 

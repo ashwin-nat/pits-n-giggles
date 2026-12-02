@@ -1016,15 +1016,19 @@ class PngAppMgrBase(QObject):
             fields (List[str]): UDP action code fields of that section this child owns
 
         Returns:
-            bool: False only if the child was sent the change and did not apply it
+            bool: False if the child is running and did not apply the change (restart it)
         """
         diff = self.curr_settings.diff(new_settings, {section: fields}).get(section, {})
         if not diff:
             self.debug_log(f"{self.DISPLAY_NAME} UDP action codes NO CHANGE")
             return True
-        if not self.is_running or self.ipc_port is None:
+        if not self.is_running:
             self.debug_log(f"{self.DISPLAY_NAME} is not running, UDP action codes change not sent")
             return True
+        if self.ipc_port is None:
+            # Still starting: it may have loaded the config before the save
+            self.debug_log(f"{self.DISPLAY_NAME} IPC port not known yet, UDP action codes change not sent")
+            return False
 
         changes = {field: change["new_value"] for field, change in diff.items()}
         self.silent_log(f"{self.DISPLAY_NAME} UDP action codes change: {changes}")

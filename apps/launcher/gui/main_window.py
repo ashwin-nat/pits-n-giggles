@@ -184,6 +184,7 @@ class PngLauncherWindow(QMainWindow):
         # Log colors
         self.log_colors = {
             'INFO': '#4ec9b0',      # Teal
+            'SILENT': '#4ec9b0',    # Teal, as INFO
             'DEBUG': '#808080',     # Gray
             'WARNING': '#d7ba7d',   # Yellow
             'ERROR': '#f48771',     # Red
