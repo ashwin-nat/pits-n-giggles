@@ -117,7 +117,7 @@ class HudSubsystem(SyncSubsystem[SubsystemArgs]):
 
     @override
     def collect_stats(self) -> Dict[str, Any]:
-        """Return overlay, window manager, UDP action and ingress stats.
+        """Return overlay, window manager and ingress stats.
 
         Returns:
             Dict[str, Any]: Stats body
@@ -126,7 +126,6 @@ class HudSubsystem(SyncSubsystem[SubsystemArgs]):
         return {
             "overlays": self.overlays_mgr.get_overlay_stats(),
             "window_mgr": self.overlays_mgr.get_window_mgr_stats(),
-            "udp_actions": self.udp_action_dispatcher.get_stats(),
             "ingress": {
                 "dealer": self.dealer.get_stats(),
                 "subscriber": self.subscriber.get_stats(),

@@ -23,10 +23,9 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from functools import partial
-from typing import Any, Callable, Dict, Optional
+from typing import Callable, Dict, Optional
 
 from lib.config import HudSettings, OverlayId
-from lib.event_counter import EventCounter
 from lib.logger import PngLogger
 
 from .ui.infra import OverlaysMgr
@@ -48,7 +47,6 @@ class UdpActionDispatcher:
             overlays_mgr (OverlaysMgr): Overlays manager that the actions run on
         """
         self._logger = logger
-        self._stats = EventCounter()
 
         toggle = overlays_mgr.toggle_overlays_visibility
         # Keyed by config field name
@@ -110,15 +108,9 @@ class UdpActionDispatcher:
         Args:
             code (int): The pressed UDP action code
         """
-        self._stats.track_event("__UDP_ACTION__", str(code))
-
         action = self._actions.get(code)
         if action is None:
             self._logger.debug("Ignoring unbound UDP action code %s", code)
             return
         self._logger.debug("Running action for UDP action code %s", code)
         action()
-
-    def get_stats(self) -> Dict[str, Any]:
-        """Press counts by UDP action code, unbound codes included."""
-        return self._stats.get_stats()
