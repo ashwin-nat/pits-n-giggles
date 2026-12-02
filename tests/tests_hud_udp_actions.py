@@ -33,6 +33,7 @@ import allure
 import pytest
 
 from apps.hud.ipc.dealer import register_dealer_routes
+from apps.hud.ipc.mgmt import register_mgmt_routes
 from apps.hud.udp_action_dispatcher import UdpActionDispatcher
 from lib.config import HudSettings, OverlayId
 from lib.logger import get_null_logger
@@ -165,4 +166,92 @@ def test_dealer_route_dispatches_the_press() -> None:
 
     dealer.routes["udp-action"]({"code": CODE}, "backend")
 
+    assert overlays_mgr.calls == [("next_page",)]
+
+
+class FakeMgmt:
+    """Records the registered management routes so a test can send a command to one."""
+
+    def __init__(self) -> None:
+        self.routes: Dict[str, Callable[[dict], dict]] = {}
+
+    def on(self, command: str):
+        def decorator(func):
+            self.routes[command] = func
+            return func
+        return decorator
+
+
+def mgmt_for(dispatcher: UdpActionDispatcher) -> FakeMgmt:
+    """Register the HUD management routes on a fake server."""
+    mgmt = FakeMgmt()
+    register_mgmt_routes(mgmt, get_null_logger(), RecordingOverlaysMgr(), dispatcher)
+    return mgmt
+
+
+@allure.story("Live config change")
+@allure.title("A rebound code runs the action and the old code does nothing")
+def test_rebind_moves_the_action_to_the_new_code() -> None:
+    """A bound field is rebound to a new code through the mgmt route.
+
+    Expected: the new code runs the action, and the old code does nothing.
+    """
+    dispatcher, overlays_mgr = hud(cycle_mfd_udp_action_code=CODE)
+    mgmt = mgmt_for(dispatcher)
+
+    reply = mgmt.routes["udp-action-codes-change"]({"changes": {"cycle_mfd_udp_action_code": CODE + 1}})
+    dispatcher.dispatch(CODE)
+    dispatcher.dispatch(CODE + 1)
+
+    assert reply["status"] == "success"
+    assert overlays_mgr.calls == [("next_page",)]
+
+
+@allure.story("Live config change")
+@allure.title("An unbound field leaves its code doing nothing")
+def test_unbinding_a_field_stops_its_code() -> None:
+    """A bound field is changed to None.
+
+    Expected: its former code does nothing.
+    """
+    dispatcher, overlays_mgr = hud(cycle_mfd_udp_action_code=CODE)
+
+    dispatcher.update_codes({"cycle_mfd_udp_action_code": None})
+    dispatcher.dispatch(CODE)
+
+    assert not overlays_mgr.calls
+
+
+@allure.story("Live config change")
+@allure.title("Swapping two codes in one change swaps the actions")
+def test_swap_in_one_change() -> None:
+    """Two fields exchange their codes in a single change.
+
+    Expected: each code runs the other field's action.
+    """
+    dispatcher, overlays_mgr = hud(cycle_mfd_udp_action_code=CODE, prev_mfd_page_udp_action_code=CODE + 1)
+
+    dispatcher.update_codes({"cycle_mfd_udp_action_code": CODE + 1, "prev_mfd_page_udp_action_code": CODE})
+    dispatcher.dispatch(CODE)
+    dispatcher.dispatch(CODE + 1)
+
+    assert overlays_mgr.calls == [("prev_page",), ("next_page",)]
+
+
+@allure.story("Live config change")
+@allure.title("An unknown field is refused and nothing is applied")
+def test_unknown_field_applies_nothing() -> None:
+    """A change names a valid field and an unknown one, through the mgmt route.
+
+    Expected: a failure reply, and the valid entry is not applied either.
+    """
+    dispatcher, overlays_mgr = hud(cycle_mfd_udp_action_code=CODE)
+    mgmt = mgmt_for(dispatcher)
+
+    reply = mgmt.routes["udp-action-codes-change"](
+        {"changes": {"cycle_mfd_udp_action_code": CODE + 1, "no_such_udp_action_code": 3}})
+    dispatcher.dispatch(CODE)
+    dispatcher.dispatch(CODE + 1)
+
+    assert reply["status"] == "failure"
     assert overlays_mgr.calls == [("next_page",)]

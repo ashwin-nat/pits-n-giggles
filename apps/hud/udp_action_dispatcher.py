@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from functools import partial
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Optional
 
 from lib.config import HudSettings, OverlayId
 from lib.event_counter import EventCounter
@@ -40,7 +40,7 @@ class UdpActionDispatcher:
                  logger: PngLogger,
                  settings: HudSettings,
                  overlays_mgr: OverlaysMgr) -> None:
-        """Bind each configured code to its action. A keybind change needs a new object.
+        """Bind each configured code to its action. update_codes() rebinds them later.
 
         Args:
             logger (PngLogger): Logger object
@@ -52,7 +52,7 @@ class UdpActionDispatcher:
 
         toggle = overlays_mgr.toggle_overlays_visibility
         # Keyed by config field name
-        actions_by_field: Dict[str, Callable[[], None]] = {
+        self._action_by_field: Dict[str, Callable[[], None]] = {
             "toggle_overlays_udp_action_code": partial(toggle, None),
             "cycle_mfd_udp_action_code": overlays_mgr.next_page,
             "prev_mfd_page_udp_action_code": overlays_mgr.prev_page,
@@ -67,12 +67,39 @@ class UdpActionDispatcher:
             "pu_toggle_udp_action_code": partial(toggle, OverlayId.PU),
         }
 
+        self._code_by_field: Dict[str, Optional[int]] = {
+            field: getattr(settings, field) for field in self._action_by_field
+        }
+        self._actions: Dict[int, Callable[[], None]] = {}
+        self._rebuild()
+
+    def update_codes(self, changes: Dict[str, Optional[int]]) -> None:
+        """Rebind UDP action codes. All changes apply together, or none if a field is unknown.
+
+        Call from the mgmt thread only; dispatch() runs on the dealer thread.
+
+        Args:
+            changes (Dict[str, Optional[int]]): Config field name -> code, or None to unbind
+
+        Raises:
+            KeyError: If a field is not a HUD UDP action field
+        """
+        if unknown := changes.keys() - self._action_by_field.keys():
+            raise KeyError(", ".join(sorted(unknown)))
+        self._code_by_field.update(changes)
+        self._rebuild()
+        self._logger.debug("UDP action codes now %s", {code: field for field, code in self._code_by_field.items()
+                                                       if code is not None})
+
+    def _rebuild(self) -> None:
+        """Rebuild the code -> action table from the per-field codes."""
         # ASSUMPTION: The UDP action codes are unique across all fields.
         # Config currently enforces this
-        self._actions: Dict[int, Callable[[], None]] = {
-            code: action
-            for field, action in actions_by_field.items()
-            if (code := getattr(settings, field)) is not None
+        # Built aside and assigned in one statement: dispatch() reads it from another thread
+        self._actions = {
+            code: self._action_by_field[field]
+            for field, code in self._code_by_field.items()
+            if code is not None
         }
 
     def dispatch(self, code: int) -> None:
@@ -89,6 +116,7 @@ class UdpActionDispatcher:
         if action is None:
             self._logger.debug("Ignoring unbound UDP action code %s", code)
             return
+        self._logger.debug("Running action for UDP action code %s", code)
         action()
 
     def get_stats(self) -> Dict[str, Any]:

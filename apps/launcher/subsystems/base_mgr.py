@@ -1004,6 +1004,31 @@ class PngAppMgrBase(QObject):
         """Log debug message"""
         self.window.debug_log(message)
 
+    def push_udp_action_codes_change(self, new_settings: PngSettings, section: str, fields: List[str]) -> None:
+        """Send the child the UDP action codes that changed in one section, in one command.
+
+        One message, so a swap never leaves two fields on one code in between. Nothing is sent
+        when no code changed, or when the child is not running (it loads the saved config at start).
+
+        Args:
+            new_settings (PngSettings): The settings being applied
+            section (str): Settings section holding the fields
+            fields (List[str]): UDP action code fields of that section this child owns
+        """
+        diff = self.curr_settings.diff(new_settings, {section: fields}).get(section, {})
+        if not diff:
+            self.debug_log(f"{self.DISPLAY_NAME} UDP action codes NO CHANGE")
+            return
+        if not self.is_running or self.ipc_port is None:
+            self.debug_log(f"{self.DISPLAY_NAME} is not running, UDP action codes change not sent")
+            return
+
+        changes = {field: change["new_value"] for field, change in diff.items()}
+        self.silent_log(f"{self.DISPLAY_NAME} UDP action codes change: {changes}")
+        rsp = IpcClientSync(self.ipc_port).request("udp-action-codes-change", {"changes": changes})
+        if not rsp or rsp.get("status") != "success":
+            self.error_log(f"Failed to change {self.DISPLAY_NAME} UDP action codes: {rsp}")
+
     def silent_log(self, message: str):
         """Log a message to the log file only (also the console in debug mode)"""
         self.window.silent_log(message)

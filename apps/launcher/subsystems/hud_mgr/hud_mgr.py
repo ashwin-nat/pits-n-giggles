@@ -559,6 +559,22 @@ class HudAppMgr(PngAppMgrBase):
             self.enabled = new_settings.HUD.enabled
             return True
 
+        # Keybinds are applied live. A restart above needs no push: the config is saved before
+        # the managers are notified, so the new process loads the new codes.
+        self.push_udp_action_codes_change(new_settings, "HUD", [
+            "toggle_overlays_udp_action_code",
+            "lap_timer_toggle_udp_action_code",
+            "timing_tower_toggle_udp_action_code",
+            "mfd_toggle_udp_action_code",
+            "cycle_mfd_udp_action_code",
+            "prev_mfd_page_udp_action_code",
+            "input_overlay_toggle_udp_action_code",
+            "track_radar_overlay_toggle_udp_action_code",
+            "mfd_interaction_udp_action_code",
+            "hud_overlay_toggle_udp_action_code",
+            "circuit_info_toggle_udp_action_code",
+            "pu_toggle_udp_action_code",
+        ])
         return False
 
     def show_overlays_adj_popup(self):

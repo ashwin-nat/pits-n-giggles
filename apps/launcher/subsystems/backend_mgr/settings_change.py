@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 import json
-from typing import Dict, List, Optional, Tuple
+from typing import List, Tuple
 
 from lib.config import CaptureSettings, PngSettings
 from lib.ipc import IpcClientSync
@@ -49,36 +49,11 @@ class BackendSettingsChangeBase(PngAppMgrBase):
         """
 
         # Update UDP action codes if required
-        if udp_action_codes_diff := self.curr_settings.diff(new_settings, {
-            "Network": [
-                "udp_tyre_delta_action_code",
-                "udp_custom_action_code",
-            ],
-            "HUD": [
-                "toggle_overlays_udp_action_code",
-                "lap_timer_toggle_udp_action_code",
-                "timing_tower_toggle_udp_action_code",
-                "mfd_toggle_udp_action_code",
-                "cycle_mfd_udp_action_code",
-                "prev_mfd_page_udp_action_code",
-                "input_overlay_toggle_udp_action_code",
-                "track_radar_overlay_toggle_udp_action_code",
-                "mfd_interaction_udp_action_code",
-                "hud_overlay_toggle_udp_action_code",
-                "circuit_info_toggle_udp_action_code",
-                "pu_toggle_udp_action_code",
-            ],
-        }):
-            udp_action_code_changes = {
-                field: diff["new_value"]
-                for fields_in_category in udp_action_codes_diff.values()
-                for field, diff in fields_in_category.items()
-            }
-            self.silent_log(f"{self.DISPLAY_NAME} UDP action codes change: {udp_action_code_changes}")
-            # One message, so a swap never leaves two fields on one code in between
-            self.send_udp_action_codes_change(udp_action_code_changes)
-        else:
-            self.debug_log(f"{self.DISPLAY_NAME} UDP action codes NO CHANGE")
+        # The HUD's keybinds are the HUD manager's: the backend only owns the Network ones
+        self.push_udp_action_codes_change(new_settings, "Network", [
+            "udp_tyre_delta_action_code",
+            "udp_custom_action_code",
+        ])
 
         # Update forwarding targets if changed - no restart needed
         if self.curr_settings.diff(new_settings, {"Forwarding": []}):
@@ -136,14 +111,6 @@ class BackendSettingsChangeBase(PngAppMgrBase):
 
         # Restart if diff is not empty
         return bool(restart_required_fields_diff)
-
-    def send_udp_action_codes_change(self, changes: Dict[str, Optional[int]]) -> None:
-        """Send the changed UDP action codes (config field name -> code, or None) to the backend in one command."""
-        self.debug_log(f"Sending UDP action codes change for {sorted(changes)} to backend...")
-        ipc_client = IpcClientSync(self.ipc_port)
-        rsp = ipc_client.request("udp-action-codes-change", {"changes": changes})
-        if not rsp or rsp.get("status") != "success":
-            self.error_log(f"Failed to change UDP action codes: {rsp}")
 
     def send_forwarding_config_change(self, targets: List[Tuple[str, int]]) -> None:
         """Send updated forwarding targets to the backend without restarting it."""

@@ -90,7 +90,7 @@ class HudSubsystem(SyncSubsystem[SubsystemArgs]):
         register_subscriber_routes(self.subscriber, self.overlays_mgr)
         self.udp_action_dispatcher = UdpActionDispatcher(self.logger, self.settings.HUD, self.overlays_mgr)
         register_dealer_routes(self.dealer, self.udp_action_dispatcher)
-        register_mgmt_routes(self.mgmt, self.logger, self.overlays_mgr)
+        register_mgmt_routes(self.mgmt, self.logger, self.overlays_mgr, self.udp_action_dispatcher)
 
     @override
     def run_forever(self) -> None:
