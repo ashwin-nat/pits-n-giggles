@@ -74,9 +74,13 @@ Resolve the data source in this order:
 
    **Message Loss Rate** (per topic):
    ```
-   loss_rate = (sent - received) / sent * 100
+   attempted = sent + queue_full
+   loss_rate = (attempted - received) / attempted * 100
    ```
-   - `sent` = `stats["Core"]["egress"]["ipc_pub"]["__OUTGOING__"]["__TOPIC_OUTGOING__"][topic]["count"]`
+   - `sent` = `stats["Core"]["egress"]["ipc_pub"]["__TOPIC_OUTGOING__"][topic]["count"]`
+   - `queue_full` = `stats["Core"]["egress"]["ipc_pub"]["__DROP_HWM_TOPIC__"][topic]["count"]`, 0 if absent.
+     These are publisher queue-full drops, which `sent` excludes. Report them in their own column.
+     Older sessions never have the key, because their `sent` already includes these drops.
    - `received` = `stats["HUD"]["ingress"]["subscriber"][topic]["__PACKETS__"]["count"]`
 
    **Latency** (per topic from `stats["HUD"]["ingress"]["subscriber"][topic]["__LATENCY__"]`):

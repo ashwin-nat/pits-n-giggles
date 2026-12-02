@@ -27,6 +27,7 @@ import threading
 import time
 from unittest.mock import patch
 
+import allure
 import pytest
 import zmq
 
@@ -35,7 +36,7 @@ from lib.ipc import IpcDealerAsync, IpcDealerClient, IpcRouter
 
 from .base import TestIPC
 
-pytestmark = pytest.mark.serial
+pytestmark = [pytest.mark.serial, allure.epic("IPC"), allure.feature("Router/dealer")]
 
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())

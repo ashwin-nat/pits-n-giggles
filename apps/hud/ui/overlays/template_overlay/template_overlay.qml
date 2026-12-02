@@ -6,7 +6,7 @@ OverlayWindow {
     id: root
     width: 200
     height: 100
-    visible: true
+    visible: false
 
     property real scaleFactor: 1.0   // REQUIRED by BaseOverlay
 

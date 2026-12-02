@@ -101,6 +101,8 @@ class IpcPublisherAsync:
         sock: zmq.Socket = self._context.socket(zmq.PUB)
         sock.setsockopt(zmq.LINGER, 0)
         sock.setsockopt(zmq.SNDHWM, self._sndhwm)
+        # Without this a PUB drops silently at the HWM; with it the send raises zmq.Again, so drops get counted
+        sock.setsockopt(zmq.XPUB_NODROP, 1)
         endpoint = f"tcp://{self.host}:{self.port}"
         sock.connect(endpoint)
         self.logger.debug("IpcPublisherAsync configured endpoint %s", endpoint)

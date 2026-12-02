@@ -83,11 +83,8 @@ def main() -> int:
     all_ok = True
     for msg in messages:
         # A REQ socket can't send again after a timeout, hence one client per message
-        client = IpcClientSync(args.port, timeout_ms=int(args.timeout * 1000))
-        try:
+        with IpcClientSync(args.port, timeout_ms=int(args.timeout * 1000)) as client:
             reply = client.request(msg["cmd"], msg.get("args"))
-        finally:
-            client.close()
         print(json.dumps(reply, ensure_ascii=True), flush=True)
         all_ok = all_ok and reply.get("status") == "success"
 

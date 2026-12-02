@@ -30,7 +30,6 @@ from PySide6.QtWidgets import QPushButton
 from lib.child_proc_mgmt import (extract_pngt_save_end_from_line,
                                  extract_pngt_save_start_from_line)
 from lib.error_status import PNG_ERROR_CODE_UDP_TELEMETRY_PORT_IN_USE
-from lib.ipc import IpcClientSync
 
 from ..base_mgr import ExitReason, PngAppMgrConfig
 from .settings_change import BackendSettingsChangeBase
@@ -113,8 +112,7 @@ class BackendAppMgr(BackendSettingsChangeBase):
     def manual_save(self):
         """Send a manual save command to the backend."""
         self.debug_log("Sending manual save command to backend...")
-        ipc_client = IpcClientSync(self.ipc_port)
-        rsp = ipc_client.request("manual-save", {})
+        rsp = self.mgmt_request("manual-save")
 
         status = rsp["status"]
         message = rsp.get("message")

@@ -50,9 +50,10 @@ For each subsystem in the approved plan, read the file and add the field to the 
 
 - **Catastrophic** (needs restart): add field name to the `settings_requiring_restart` diff dict under its section key
 - **Live** (runtime update): add field name to the live-update diff dict and add handling logic
+- **UDP action code** (`udp_action_field`): always live. Add the field name to the `push_udp_action_codes_change(...)` field list of the manager that owns it: `"Network"` in `backend_mgr/settings_change.py`, `"HUD"` in `hud_mgr.on_settings_change`. A HUD one also needs an entry in `_action_by_field` in `apps/hud/udp_action_dispatcher.py` (see `/new-overlay`).
 
 Subsystem manager files:
-- `apps/launcher/subsystems/backend_mgr.py`
+- `apps/launcher/subsystems/backend_mgr/settings_change.py`
 - `apps/launcher/subsystems/hud_mgr/hud_mgr.py`
 - `apps/launcher/subsystems/broker_mgr.py`
 - `apps/launcher/subsystems/web_mgr.py`

@@ -32,7 +32,7 @@ The server itself, and the shutdown / get-stats / heartbeat-missed handlers, are
 from .command_handlers import (handleCaptureConfigChange,
                                handleForwardingConfigChange,
                                handleLapAnalyzerConfigChange, handleManualSave,
-                               handleUdpActionCodeChange)
+                               handleUdpActionCodesChange)
 
 # -------------------------------------- EXPORTS -----------------------------------------------------------------------
 
@@ -41,5 +41,5 @@ __all__ = [
     "handleForwardingConfigChange",
     "handleLapAnalyzerConfigChange",
     "handleManualSave",
-    "handleUdpActionCodeChange",
+    "handleUdpActionCodesChange",
 ]

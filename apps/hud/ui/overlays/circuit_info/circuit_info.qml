@@ -5,7 +5,7 @@ import "../base"
 
 OverlayWindow {
     id: root
-    visible: true
+    visible: false
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
 
     property real scaleFactor: 1.0

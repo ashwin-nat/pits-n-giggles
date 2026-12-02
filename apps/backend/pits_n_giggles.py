@@ -32,7 +32,7 @@ from apps.backend.intf_layer.ipc import (handleCaptureConfigChange,
                                          handleForwardingConfigChange,
                                          handleLapAnalyzerConfigChange,
                                          handleManualSave,
-                                         handleUdpActionCodeChange)
+                                         handleUdpActionCodesChange)
 from apps.backend.intf_layer.request_handlers import handleDriverInfoRequest
 from apps.backend.state_mgmt_layer import (SessionState,
                                            initStateManagementLayer)
@@ -116,9 +116,9 @@ class BackendSubsystem(AsyncSubsystem[BackendArgs]):
             return await handleManualSave(
                 logger=self.logger, session_state=self.session_state, telemetry_handler=self.telemetry_handler)
 
-        @self.mgmt.on("udp-action-code-change")
-        async def _udp_action_code_change(args: dict) -> dict:
-            return await handleUdpActionCodeChange(args, self.logger, self.telemetry_handler)
+        @self.mgmt.on("udp-action-codes-change")
+        async def _udp_action_codes_change(args: dict) -> dict:
+            return await handleUdpActionCodesChange(args, self.logger, self.telemetry_handler)
 
         @self.mgmt.on("forwarding-config-change")
         async def _forwarding_config_change(args: dict) -> dict:

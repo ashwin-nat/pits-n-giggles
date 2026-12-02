@@ -26,7 +26,6 @@ import json
 from typing import List, Tuple
 
 from lib.config import CaptureSettings, LapAnalyzerSettings, PngSettings
-from lib.ipc import IpcClientSync
 
 from ..base_mgr import PngAppMgrBase
 
@@ -49,32 +48,11 @@ class BackendSettingsChangeBase(PngAppMgrBase):
         """
 
         # Update UDP action codes if required
-        if udp_action_codes_diff := self.curr_settings.diff(new_settings, {
-            "Network": [
-                "udp_tyre_delta_action_code",
-                "udp_custom_action_code",
-            ],
-            "HUD": [
-                "toggle_overlays_udp_action_code",
-                "lap_timer_toggle_udp_action_code",
-                "timing_tower_toggle_udp_action_code",
-                "mfd_toggle_udp_action_code",
-                "cycle_mfd_udp_action_code",
-                "prev_mfd_page_udp_action_code",
-                "input_overlay_toggle_udp_action_code",
-                "track_radar_overlay_toggle_udp_action_code",
-                "mfd_interaction_udp_action_code",
-                "hud_overlay_toggle_udp_action_code",
-                "circuit_info_toggle_udp_action_code",
-                "pu_toggle_udp_action_code",
-            ],
-        }):
-            for fields_in_category in udp_action_codes_diff.values():
-                for field, diff in fields_in_category.items():
-                    new_value = diff["new_value"]
-                    self.send_udp_action_code_change(field, new_value)
-        else:
-            self.debug_log(f"{self.DISPLAY_NAME} UDP action codes NO CHANGE")
+        # The HUD's keybinds are the HUD manager's: the backend only owns the Network ones
+        udp_action_codes_applied = self.push_udp_action_codes_change(new_settings, "Network", [
+            "udp_tyre_delta_action_code",
+            "udp_custom_action_code",
+        ])
 
         # Update forwarding targets if changed - no restart needed
         if self.curr_settings.diff(new_settings, {"Forwarding": []}):
@@ -137,23 +115,17 @@ class BackendSettingsChangeBase(PngAppMgrBase):
         else:
             self.debug_log(f"{self.DISPLAY_NAME} Restart required fields NO CHANGE")
 
-        # Restart if diff is not empty. A stopped backend is not started just to apply settings
-        return bool(restart_required_fields_diff) or (lap_analyzer_send_failed and self.is_running)
-
-    def send_udp_action_code_change(self, action_code_field: str, value: int) -> None:
-        """Send a UDP action code change command to the backend."""
-        self.debug_log(f"Sending UDP action code change for {action_code_field} to backend...")
-        ipc_client = IpcClientSync(self.ipc_port)
-        rsp = ipc_client.request("udp-action-code-change", {"action_code_field": action_code_field, "value": value})
-        if not rsp or rsp.get("status") != "success":
-            self.error_log(f"Failed to change UDP action code: {rsp}")
+        # Restart if diff is not empty, or a live push failed. A stopped backend is not started just to apply settings
+        return (bool(restart_required_fields_diff)
+                or not udp_action_codes_applied
+                or (lap_analyzer_send_failed and self.is_running))
 
     def send_forwarding_config_change(self, targets: List[Tuple[str, int]]) -> None:
         """Send updated forwarding targets to the backend without restarting it."""
         self.debug_log(f"Sending forwarding config change to backend. Targets: {targets}")
-        ipc_client = IpcClientSync(self.ipc_port)
-        rsp = ipc_client.request("forwarding-config-change", {"targets": [{"host": h, "port": p} for h, p in targets]})
-        if not rsp or rsp.get("status") != "success":
+        rsp = self.mgmt_request("forwarding-config-change",
+                                {"targets": [{"host": h, "port": p} for h, p in targets]})
+        if rsp.get("status") != "success":
             self.error_log(f"Failed to update forwarding config: {rsp}")
         else:
             self.debug_log(f"Forwarding config change response: {rsp}")
@@ -183,9 +155,8 @@ class BackendSettingsChangeBase(PngAppMgrBase):
         Returns:
             bool: True if the backend reported success
         """
-        ipc_client = IpcClientSync(self.ipc_port)
-        rsp = ipc_client.request(command, value)
-        if not rsp or rsp.get("status") != "success":
+        rsp = self.mgmt_request(command, value)
+        if rsp.get("status") != "success":
             self.error_log(f"Failed to update {command}: {rsp}")
             return False
         self.debug_log(f"{command} change response: {rsp}")
