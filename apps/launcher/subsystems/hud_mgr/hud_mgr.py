@@ -35,7 +35,6 @@ from PySide6.QtWidgets import QMenu, QMessageBox, QPushButton
 
 from lib.button_debouncer import ButtonDebouncer
 from lib.config import HudSettings, OverlayId, OverlayPosition, PngSettings
-from lib.ipc import IpcClientSync
 
 from ..base_mgr import AppState, PngAppMgrBase, PngAppMgrConfig
 from .popup import OverlaysAdjustPopup, SliderItem
@@ -230,9 +229,7 @@ class HudAppMgr(PngAppMgrBase):
     def hide_show_callback(self):
         """Open the dashboard viewer in a web browser."""
         self.debug_log("Sending hide/show command to HUD...")
-        rsp = IpcClientSync(self.ipc_port).request(
-            command="toggle-overlays-visibility", args={}
-        )
+        rsp = self.mgmt_request("toggle-overlays-visibility")
         self.debug_log(str(rsp))
 
     def lock_callback(self):
@@ -315,20 +312,9 @@ class HudAppMgr(PngAppMgrBase):
         # Send only the defaults for the overlays being reset
         default_layout_json = HudSettings.get_default_layout_json()
         layout_payload = {oid: default_layout_json[oid] for oid in reset_ids}
-        try:
-            rsp = IpcClientSync(self.ipc_port).request(
-                command="set-overlays-layout",
-                args={
-                    "layout": layout_payload,
-                },
-            )
-        except Exception as e: # pylint: disable=broad-except
-            self.error_log(f"IPC request failed while resetting overlays: {e}")
-            return
-
-        status = rsp.get("status")
-        if status != "success":
-            self.error_log(f"Failed to reset HUD overlays: {rsp.get("error", "unknown error")}")
+        rsp = self.mgmt_request("set-overlays-layout", {"layout": layout_payload})
+        if rsp.get("status") != "success":
+            self.error_log(f"Failed to reset HUD overlays: {rsp}")
             return
 
         # IPC success - persist the reset overlays' defaults, keeping the rest untouched
@@ -341,25 +327,19 @@ class HudAppMgr(PngAppMgrBase):
     def next_page_callback(self):
         """Cycle to the next page of the HUD."""
         self.debug_log("Sending next page command to HUD...")
-        rsp = IpcClientSync(self.ipc_port).request(
-            command="next-page", args={}
-        )
+        rsp = self.mgmt_request("next-page")
         self.debug_log(str(rsp))
 
     def prev_page_callback(self):
         """Cycle to the previous page of the HUD."""
         self.debug_log("Sending previous page command to HUD...")
-        rsp = IpcClientSync(self.ipc_port).request(
-            command="prev-page", args={}
-        )
+        rsp = self.mgmt_request("prev-page")
         self.debug_log(str(rsp))
 
     def mfd_interact_callback(self):
         """Interact with the MFD."""
         self.debug_log("Sending MFD interact command to HUD...")
-        rsp = IpcClientSync(self.ipc_port).request(
-            command="mfd-interact", args={}
-        )
+        rsp = self.mgmt_request("mfd-interact")
         self.debug_log(str(rsp))
 
     def start(self, reason: str):
@@ -440,11 +420,8 @@ class HudAppMgr(PngAppMgrBase):
             opacity (int): New global opacity
         """
         self.debug_log("Sending set-global-opacity command to HUD...")
-        rsp = IpcClientSync(self.ipc_port).request(command="set-global-opacity", args={
-            "opacity": opacity,
-        })
-        status = rsp.get("status")
-        if status != "success":
+        rsp = self.mgmt_request("set-global-opacity", {"opacity": opacity})
+        if rsp.get("status") != "success":
             self.error_log(f"Failed to set global opacity: {rsp}")
         else:
             self.debug_log("Set global opacity command was successful")
@@ -647,21 +624,9 @@ class HudAppMgr(PngAppMgrBase):
         Returns:
             (success, response)
         """
-        try:
-            rsp = IpcClientSync(self.ipc_port).request(
-                command="lock-widgets",
-                args={
-                    "old-value": old_value,
-                    "new-value": new_value,
-                },
-            )
-        except Exception as e: # pylint: disable=broad-except
-            self.error_log(f"IPC request failed: {e}")
-            return False, None
-
-        status = rsp.get("status")
-        if status != "success":
-            self.error_log(f"Lock-widgets IPC failed: {rsp.get("error", "unknown error")}")
+        rsp = self.mgmt_request("lock-widgets", {"old-value": old_value, "new-value": new_value})
+        if rsp.get("status") != "success":
+            self.error_log(f"Lock-widgets IPC failed: {rsp}")
             return False, rsp
 
         return True, rsp

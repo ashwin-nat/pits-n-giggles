@@ -46,10 +46,16 @@ class IpcClientSync:
         self.sock.setsockopt(zmq.RCVTIMEO, timeout_ms)
         self.sock.setsockopt(zmq.LINGER, 0)
 
+    def __enter__(self) -> "IpcClientSync":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
+
     def request(self, command: str, args: Optional[dict] = None) -> dict:
         """
         Sends a command to the child and waits for response.
-        Returns a dict, or {'error': ...} if timeout or failure occurs.
+        Returns a dict, or {'status': 'ipc-error', ...} if timeout or failure occurs.
         """
         try:
             self.sock.send_json({"cmd": command, "args": args or {}})

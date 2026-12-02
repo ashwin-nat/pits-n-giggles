@@ -26,7 +26,6 @@ import json
 from typing import List, Tuple
 
 from lib.config import CaptureSettings, PngSettings
-from lib.ipc import IpcClientSync
 
 from ..base_mgr import PngAppMgrBase
 
@@ -115,9 +114,9 @@ class BackendSettingsChangeBase(PngAppMgrBase):
     def send_forwarding_config_change(self, targets: List[Tuple[str, int]]) -> None:
         """Send updated forwarding targets to the backend without restarting it."""
         self.debug_log(f"Sending forwarding config change to backend. Targets: {targets}")
-        ipc_client = IpcClientSync(self.ipc_port)
-        rsp = ipc_client.request("forwarding-config-change", {"targets": [{"host": h, "port": p} for h, p in targets]})
-        if not rsp or rsp.get("status") != "success":
+        rsp = self.mgmt_request("forwarding-config-change",
+                                {"targets": [{"host": h, "port": p} for h, p in targets]})
+        if rsp.get("status") != "success":
             self.error_log(f"Failed to update forwarding config: {rsp}")
         else:
             self.debug_log(f"Forwarding config change response: {rsp}")
@@ -133,9 +132,8 @@ class BackendSettingsChangeBase(PngAppMgrBase):
 
     def _send_simple_config_change(self, command: str, value: dict) -> None:
         """Send a simple config change command to the backend without restarting it."""
-        ipc_client = IpcClientSync(self.ipc_port)
-        rsp = ipc_client.request(command, value)
-        if not rsp or rsp.get("status") != "success":
+        rsp = self.mgmt_request(command, value)
+        if rsp.get("status") != "success":
             self.error_log(f"Failed to update {command}: {rsp}")
         else:
             self.debug_log(f"{command} change response: {rsp}")

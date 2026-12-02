@@ -847,7 +847,8 @@ class PngAppMgrBase(QObject):
                 self.debug_log(f"{self.DISPLAY_NAME}: No IPC port yet, missed heartbeat count={failed_count}")
             else:
                 try:
-                    rsp = IpcClientSync(port, self.heartbeat_timeout_ms).heartbeat()
+                    with IpcClientSync(port, self.heartbeat_timeout_ms) as client:
+                        rsp = client.heartbeat()
                     if rsp.get("status") == "success":
                         if failed_count:
                             self.debug_log(
@@ -909,15 +910,15 @@ class PngAppMgrBase(QObject):
             return False
 
         try:
-            ipc_client = IpcClientSync(run.ipc_port)
-            stats_rsp = ipc_client.get_stats()
-            if stats_rsp.get("status") == "success":
-                self._stats = stats_rsp.get("stats")
-            else:
-                self.debug_log(f"IPC get-stats failed: {stats_rsp}")
-                self._stats = None
+            with IpcClientSync(run.ipc_port) as ipc_client:
+                stats_rsp = ipc_client.get_stats()
+                if stats_rsp.get("status") == "success":
+                    self._stats = stats_rsp.get("stats")
+                else:
+                    self.debug_log(f"IPC get-stats failed: {stats_rsp}")
+                    self._stats = None
 
-            rsp = ipc_client.shutdown_child(reason)
+                rsp = ipc_client.shutdown_child(reason)
             ok = rsp.get("status") == "success"
             self._lifecycle_stats.track_event("ipc", "shutdown_ok" if ok else "shutdown_fail")
             return ok
@@ -1004,6 +1005,24 @@ class PngAppMgrBase(QObject):
         """Log debug message"""
         self.window.debug_log(message)
 
+    def mgmt_request(self, command: str, args: Optional[dict] = None) -> dict:
+        """Send a command to the child's mgmt IPC server.
+
+        Returns:
+            dict: The child's reply, {'status': 'ipc-error', ...} on any IPC failure, or
+                {'status': 'not-running', ...} if the child has not reported its IPC port. Never raises.
+        """
+        port = self.ipc_port
+        if port is None:
+            return {"status": "not-running", "message": f"{self.DISPLAY_NAME} is not running"}
+        try:
+            with IpcClientSync(port) as client:
+                return client.request(command, args)
+        except Exception as e: # pylint: disable=broad-exception-caught
+            # Callers are Qt slots: an escaping exception is lost and can leave a button disabled
+            self.error_log(f"{self.DISPLAY_NAME} mgmt request {command} failed: {e}")
+            return {"status": "ipc-error", "message": str(e)}
+
     def push_udp_action_codes_change(self, new_settings: PngSettings, section: str, fields: List[str]) -> bool:
         """Send the child the UDP action codes that changed in one section, in one command.
 
@@ -1032,8 +1051,8 @@ class PngAppMgrBase(QObject):
 
         changes = {field: change["new_value"] for field, change in diff.items()}
         self.silent_log(f"{self.DISPLAY_NAME} UDP action codes change: {changes}")
-        rsp = IpcClientSync(self.ipc_port).request("udp-action-codes-change", {"changes": changes})
-        if not rsp or rsp.get("status") != "success":
+        rsp = self.mgmt_request("udp-action-codes-change", {"changes": changes})
+        if rsp.get("status") != "success":
             self.error_log(f"Failed to change {self.DISPLAY_NAME} UDP action codes: {rsp}")
             return False
         return True
