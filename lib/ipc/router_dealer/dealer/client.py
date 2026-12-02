@@ -84,9 +84,9 @@ class IpcDealerClient:
 
         client = IpcDealerClient(port=53836, identity="hud")
 
-        @client.route("hud-toggle-notification")
-        def on_toggle(data: dict, sender: str):
-            overlays_mgr.toggle(data["oid"])
+        @client.route("udp-action")
+        def on_udp_action(data: dict, sender: str):
+            dispatcher.dispatch(data["code"])
 
         @client.route("get-stats")
         def on_get_stats(data: dict, sender: str) -> dict:

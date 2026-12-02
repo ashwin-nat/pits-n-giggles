@@ -18,10 +18,10 @@ Inputs: snake_case name, PascalCase class name, display title, and the events it
 
 **Use the `/add-config-field` skill** for every config field (plan as one group, one approval; it covers schema, `on_settings_change` wiring and tests). Do not restate its steps here. The fields this skill needs:
 
-- **A:** `show_<name>` via `overlay_enable_field(..., mfd_friendly=True, preview_image="assets/overlay-previews/<name-kebab>.png")` and `<name>_show_title` (check_box, same `group`) - both restart-required (hud_mgr). Optional `<name>_interact_udp_action_code` via `udp_action_field` (live, backend settings_change).
-- **B:** `show_<name>` via `overlay_enable_field` (restart-required) and `<name>_toggle_udp_action_code` via `udp_action_field` (live), plus one `udp_action_field` per extra interaction.
+- **A:** `show_<name>` via `overlay_enable_field(..., mfd_friendly=True, preview_image="assets/overlay-previews/<name-kebab>.png")` and `<name>_show_title` (check_box, same `group`) - both restart-required (hud_mgr). Optional `<name>_interact_udp_action_code` via `udp_action_field` (live, pushed by hud_mgr).
+- **B:** `show_<name>` via `overlay_enable_field` (restart-required) and `<name>_toggle_udp_action_code` via `udp_action_field` (live, pushed by hud_mgr), plus one `udp_action_field` per extra interaction.
 
-Put them under the matching `# ====` section of `lib/config/schema/hud/hud.py`. Pair every `show_*` / `*_show_title` with an entry in the `settings_requiring_restart` HUD list in `apps/launcher/subsystems/hud_mgr/hud_mgr.py`; UDP codes go in the `udp_action_codes_diff` block in `apps/launcher/subsystems/backend_mgr/settings_change.py`.
+Put them under the matching `# ====` section of `lib/config/schema/hud/hud.py`. Pair every `show_*` / `*_show_title` with an entry in the `settings_requiring_restart` HUD list in `apps/launcher/subsystems/hud_mgr/hud_mgr.py`. UDP codes go in the field list of the `push_udp_action_codes_change(new_settings, "HUD", [...])` call in the same `on_settings_change`, which applies them live with no restart. The backend and its manager are not touched: the backend forwards every code it does not own to the HUD.
 
 ## Steps common to both types
 
@@ -45,11 +45,11 @@ Put them under the matching `# ====` section of `lib/config/schema/hud/hud.py`. 
 - Overlay `apps/hud/ui/overlays/<name>/<name>.py` extending `BaseOverlay` with `QML_FILE`, `OVERLAY_ID = OverlayId.X`; high-frequency: `self.subscribe_hf(<Type>)` + `render_frame()`; event-driven: `@self.on_event("<topic>")` in `__init__`. QML `<name>.qml` copied from `overlays/template_overlay/template_overlay.qml`; its root is `OverlayWindow` (import `"../base"`), never a bare `Window`, and any background colour goes in `backgroundColor`, not `color` (see "Overlay window and opacity" in `apps/hud/README.md`). Export it from `apps/hud/ui/overlays/__init__.py`.
 - Add the class to `OverlaysMgr.OVERLAY_CLASSES` in `overlays_mgr.py`; the manager instantiates it when its `OverlayId` is enabled.
 - Overlay-specific knobs (only if requested) go in the overlay's own right-click popover, never the launcher: override `custom_popover_settings()` with `Slider.for_config_field(...)` entries, and return the same config fields from `get_overlay_settings()` so lock saves them. See "Overlay popover" in `apps/hud/README.md`.
-- Toggle UDP code: in `apps/backend/telemetry_layer/telemetry_handler.py` add a `UdpActionCodes` field, its `_MAP` entry (config name -> field), pass it where `UdpActionCodes(...)` is built, and add a `_handle_udp_action(..., lambda: self._processToggleHud(OverlayId.X))` call in `handleButtonStatus`. The HUD side (`hud-toggle-notification`) is already generic.
+- Toggle UDP code: add `"<name>_toggle_udp_action_code": partial(toggle, OverlayId.X)` to `_action_by_field` in `apps/hud/udp_action_dispatcher.py`, and a matching `(field, (TOGGLE, "<oid value>"))` case to `test_bound_code_runs_its_action` in `tests/tests_hud_udp_actions.py`. `test_every_udp_action_field_has_an_action` fails until the table entry exists.
 
 ## Extra interactions (beyond toggle)
 
-Add a `_process<Action>` method to `F1TelemetryHandler` calling `self._notifyHud("hud-<action>-notification", {...})` (the literal string is both the dealer topic and message type; no backend mapping table exists), and a matching `@dealer.route("hud-<action>-notification")` handler in `apps/hud/ipc/dealer.py` with the `(data, sender)` signature that calls into `overlays_mgr`.
+Add an `OverlaysMgr` method for the action in `apps/hud/ui/infra/overlays_mgr.py` (mirror `next_page` / `mfd_interact`), map the new field to it in `UdpActionDispatcher._action_by_field`, and add the method to `RecordingOverlaysMgr` and a case to `test_bound_code_runs_its_action` in `tests/tests_hud_udp_actions.py`. No dealer route or backend change: the HUD's single `udp-action` route hands every code to the dispatcher.
 
 ## Report
 
