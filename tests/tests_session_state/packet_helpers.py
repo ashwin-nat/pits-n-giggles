@@ -361,9 +361,11 @@ class Packets:
         return PacketEventData.from_values(
             self.header(F1PacketType.EVENT, session_uid, **header_kwargs), event_type, details)
 
-    def buttons(self, *codes: int, session_uid: int, **header_kwargs: Optional[int]) -> PacketEventData:
-        """A BUTTON_STATUS event with the UDP action buttons for codes (1-12) pressed, and nothing else."""
-        status = 0
+    def buttons(self, *codes: int, session_uid: int, pad_status: int = 0,
+                **header_kwargs: Optional[int]) -> PacketEventData:
+        """A BUTTON_STATUS event with the UDP action buttons for codes (1-12) pressed, plus the non-UDP
+        bits in pad_status."""
+        status = pad_status
         for code in codes:
             status |= PacketEventData.Buttons.udp_action_flag(code)
         return self.event(PacketEventData.EventPacketType.BUTTON_STATUS, PacketEventData.Buttons.from_status(status),

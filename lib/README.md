@@ -32,7 +32,7 @@ This directory contains shared code used across multiple apps in the Pits N Gigg
 | `rolling_history.py` | Rolling window data history |
 | `rate_limiter.py` | Rate limiting for event emissions |
 | `table_differ.py` | Row-granularity diffing of table data for UI patching |
-| `button_debouncer.py` | Debounce logic for UDP-triggered actions |
+| `button_debouncer.py` | Per-key time debounce (the launcher's HUD lock button) |
 | `event_counter.py` | Event counting utilities |
 | `custom_marker_tracker.py` | User-defined marker tracking |
 | `child_proc_mgmt.py` | Child process lifecycle management |
