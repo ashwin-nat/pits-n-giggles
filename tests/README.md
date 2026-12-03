@@ -204,7 +204,7 @@ parametrize over plain values (`str`, numbers, enums):
 state and session handling tests go there. Its [README](tests_session_state/README.md) covers how to add a test, the
 practices to follow, the fixtures and the report labels.
 
-`tests_udp_actions.py` covers UDP action buttons: tyre delta sent to the web app, debounce, live code changes, and every
+`tests_udp_actions.py` covers UDP action buttons: tyre delta sent to the web app, rising-edge dispatch, live code changes, and every
 other pressed code forwarded to the HUD as a `udp-action` dealer fire, asserted on `fake_subsystem.dealer.fires`. The
 HUD side (code -> overlay action, live rebinds) is outside this harness, in `tests_hud_udp_actions.py`.
 

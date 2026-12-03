@@ -55,7 +55,6 @@ def test_default_values():
     assert settings.udp_custom_action_code is None
     assert settings.wdt_interval_sec == 30
     assert settings.enable_pkt_ordering is False
-    assert settings.udp_action_button_debounce_ms == 100
 
 # -------------------------------------- CROSS-FIELD RULES -------------------------------------------------------------
 
@@ -103,16 +102,3 @@ def test_udp_and_tcp_may_share_port():
     settings = NetworkSettings(telemetry_port=6000, server_port=6000)
 
     assert settings.telemetry_port == settings.server_port == 6000
-
-# -------------------------------------- DERIVED VALUES ----------------------------------------------------------------
-
-@allure.story("Derived values")
-@allure.title("udp_action_debounce_sec is {ms} ms in seconds")
-@pytest.mark.parametrize("ms, sec", [(0, 0.0), (100, 0.1), (500, 0.5)])
-def test_udp_action_debounce_sec(ms, sec):
-    """
-    Sets udp_action_button_debounce_ms and reads udp_action_debounce_sec.
-
-    Expected: the property is the same duration in seconds.
-    """
-    assert NetworkSettings(udp_action_button_debounce_ms=ms).udp_action_debounce_sec == pytest.approx(sec)
