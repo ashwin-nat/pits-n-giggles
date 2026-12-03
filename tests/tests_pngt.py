@@ -1269,3 +1269,24 @@ def test_read_lap_npz_bytes_matches_stored_arrays(tmp_path):
         assert npz["lap_distance"].tolist() == [0.0, 150.0, 300.0]
     with pytest.raises(DriverNotFoundError):
         read_lap_npz_bytes(path, 1, 99)
+
+
+@allure.story("Manifest and lap metadata")
+@allure.title("A lap's valid flag is written as a bool (valid={valid})")
+@pytest.mark.parametrize("valid", [0, 1])
+def test_valid_is_written_as_a_bool(tmp_path, valid):
+    """A lap whose valid flag arrives as an int is written to .pngt.
+
+    Expected: laps.json holds a JSON bool."""
+    lap = CompletedLap(
+        metadata=LapMetadata(lap_number=1, lap_time_ms=95000, valid=valid, tyre_compound="Medium", tyre_laps=1,
+                             pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None),
+        telemetry={"lap_distance": [0.0, 100.0], "lap_time_ms": [0.0, 1000.0]},
+    )
+    dest = tmp_path / "session.pngt"
+    write_session(dest, sample_session(), [], sample_drivers(),
+                  {1: DriverExportData(driver_index=1, completed_laps=[lap], in_progress_lap=None)})
+
+    with zipfile.ZipFile(dest) as zf:
+        written = json.loads(zf.read("drivers/01/laps.json"))["laps"][0]["valid"]
+    assert written is bool(valid)

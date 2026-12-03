@@ -727,6 +727,7 @@ class DataPerDriver:
 
         # skip zeroth lap
         if old_lap_number > 0:
+            pit_in_lap, pit_out_lap = self._getPitLapFlags(old_lap_number)
             self.m_tel_rec.on_lap_change(LapMetadata(
                 lap_number=old_lap_number,
                 # lap_time_ms/valid are not known yet here, will be filled at export time from Session History pkt
@@ -734,8 +735,8 @@ class DataPerDriver:
                 valid=False,
                 tyre_compound=self._getCurrentTyreCompoundStr(),
                 tyre_laps=self._getCurrentTyreAgeLaps(),
-                pit_in_lap=False,
-                pit_out_lap=False,
+                pit_in_lap=pit_in_lap,
+                pit_out_lap=pit_out_lap,
                 ers_harvest_limit_j=self._getMgukHarvLimitPerLapJ(),
             ))
 
@@ -776,6 +777,12 @@ class DataPerDriver:
         self._resetPerLapStats()
         self.m_logger.debug("Driver %s - lap %d added to per_lap_snapshots", str(self), old_lap_number)
 
+    def _getPitLapFlags(self, lap_number: int) -> Tuple[bool, bool]:
+        """(pit_in_lap, pit_out_lap) for lap_number, as it stands now: an in-lap ends in the pits, an out-lap
+        begins in them. Without a snapshot of the previous lap, it isn't an out-lap."""
+        previous = self.m_per_lap_snapshots.get(lap_number - 1)
+        return bool(self.m_lap_info.m_is_pitting), bool(previous and previous.m_in_pits)
+
     def _getMgukHarvLimitPerLapJ(self) -> Optional[float]:
         """The MGU-K harvest limit for the current lap in joules, None outside F1 (no ERS)"""
         formula = self.m_state_ref.m_session_info.m_formula
@@ -801,6 +808,7 @@ class DataPerDriver:
             ers_harv_mguh_j=self.m_car_info.m_curr_lap_ers_harv_mguh_j,
             ers_harv_mguk_j=self.m_car_info.m_curr_lap_ers_harv_mguk_j,
             ers_harv_limit_mguk_j=self._getMgukHarvLimitPerLapJ(),
+            in_pits=bool(self.m_lap_info.m_is_pitting),
         )
 
     def _resetPerLapStats(self) -> None:
@@ -1714,13 +1722,15 @@ class DataPerDriver:
 
         in_progress_lap = export.in_progress_lap
         if in_progress_lap is not None:
+            pit_in_lap, pit_out_lap = self._getPitLapFlags(in_progress_lap.metadata.lap_number)
             in_progress_lap = CompletedLap(
                 metadata=replace(
                     in_progress_lap.metadata,
                     tyre_compound=self._getCurrentTyreCompoundStr(),
                     tyre_laps=self._getCurrentTyreAgeLaps(),
-                    pit_in_lap=False,
-                    pit_out_lap=False,
+                    # Unfinished: one still in the pit lane it began in hasn't ended there
+                    pit_in_lap=pit_in_lap and not pit_out_lap,
+                    pit_out_lap=pit_out_lap,
                     ers_harvest_limit_j=self._getMgukHarvLimitPerLapJ(),
                 ),
                 telemetry=in_progress_lap.telemetry,

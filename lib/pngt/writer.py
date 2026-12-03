@@ -261,7 +261,7 @@ def _lap_dict(lap: CompletedLap, is_good: bool) -> dict:
     return {
         "lap_number": metadata.lap_number,
         "lap_time_ms": metadata.lap_time_ms,
-        "valid": metadata.valid,
+        "valid": bool(metadata.valid),
         "tyre_compound": metadata.tyre_compound,
         "tyre_laps": metadata.tyre_laps,
         "pit_in_lap": metadata.pit_in_lap,

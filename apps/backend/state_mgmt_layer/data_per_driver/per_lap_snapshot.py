@@ -42,6 +42,7 @@ class PerLapSnapshotEntry:
         m_tyre_sets_packet (Optional[PacketTyreSetsData]): The Tyre Sets packet
         m_max_sc_status (PacketSessionData.SafetyCarStatus): The lap's maximum safety car status value
         m_top_speed_kmph (float): The lap's top speed in kmph
+        m_in_pits (bool): Whether the lap ended in the pits
     """
 
     def __init__(self,
@@ -54,7 +55,8 @@ class PerLapSnapshotEntry:
         ers_harv_mguh_j: float,
         ers_harv_mguk_j: float,
         ers_deployed_j: float,
-        ers_harv_limit_mguk_j: Optional[float]
+        ers_harv_limit_mguk_j: Optional[float],
+        in_pits: bool
         ):
         """Init the snapshot entry object
 
@@ -70,6 +72,7 @@ class PerLapSnapshotEntry:
             ers_deployed_j (float): The lap's total ERS energy deployed in joules
             ers_harv_limit_mguk_j (Optional[float]): The lap's MGU-K harvest limit in joules, None outside F1.
                     May change per lap in 2026 regs, fixed in older regs
+            in_pits (bool): Whether the lap ended in the pits
         """
 
         self.m_car_damage_packet: CarDamageData = car_damage
@@ -82,6 +85,7 @@ class PerLapSnapshotEntry:
         self.m_ers_harv_mguk_j: float = ers_harv_mguk_j
         self.m_ers_deployed_j: float = ers_deployed_j
         self.m_ers_harv_limit_mguk_j: Optional[float] = ers_harv_limit_mguk_j
+        self.m_in_pits: bool = in_pits
 
     def toJSON(self, lap_number : int) -> Dict[str, Any]:
         """Dump this object into JSON
