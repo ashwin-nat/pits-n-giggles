@@ -128,19 +128,6 @@ class NetworkSettings(ConfigDiffMixin, BaseModel):
         }
     )
 
-    udp_action_button_debounce_ms: int = Field(
-        default=100,
-        ge=0,
-        le=500,
-        description="UDP Action Button Debounce Time (ms)",
-        json_schema_extra={
-            "ui": {
-                "type" : "text_box",
-                "visible": False
-            }
-        }
-    )
-
     @model_validator(mode="after")
     def check_action_codes(self) -> "NetworkSettings":
         fields_map = type(self).model_fields
@@ -211,7 +198,3 @@ class NetworkSettings(ConfigDiffMixin, BaseModel):
         except ValueError as exc:
             raise ValueError(f"'{v}' is not a valid IPv4 address") from exc
         return v
-
-    @property
-    def udp_action_debounce_sec(self) -> float:
-        return self.udp_action_button_debounce_ms / 1000.0

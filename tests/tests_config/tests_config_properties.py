@@ -386,7 +386,6 @@ FIELDS: Dict[Type[BaseModel], Dict[str, FieldSpec]] = {
         "udp_custom_action_code": UDP_ACTION_CODE,
         "wdt_interval_sec": IntRange(1, 120),
         "enable_pkt_ordering": FLAG,
-        "udp_action_button_debounce_ms": IntRange(0, 500),
     },
     CaptureSettings: _flags("post_race_data_autosave", "post_quali_data_autosave", "post_fp_data_autosave",
                             "post_tt_data_autosave", "save_race_ctrl_msg", "just_in_case_autosave"),

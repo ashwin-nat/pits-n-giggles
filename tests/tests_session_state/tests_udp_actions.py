@@ -31,7 +31,6 @@ settings, and a press sends the deltas to the web app. The backend forwards ever
 
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
 
-from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 import allure
@@ -39,9 +38,8 @@ import pytest
 
 from apps.backend.intf_layer.ipc import handleUdpActionCodesChange
 from apps.backend.telemetry_layer.telemetry_handler import F1TelemetryHandler
-from lib import button_debouncer
 from lib.config import PngSettings
-from lib.f1_types import TrackID, VisualTyreCompound
+from lib.f1_types import PacketEventData, TrackID, VisualTyreCompound
 from lib.logger import PngLogger
 
 from .harness import FakeSubsystem, InjectingTelemetryManager
@@ -49,12 +47,17 @@ from .packet_helpers import ALL_FORMATS, FIRST_SOFT_IDX, Packets, player
 
 # ------------------------- CONSTANTS ----------------------------------------------------------------------------------
 
+Buttons = PacketEventData.Buttons
+
 UID = 100
 TYRE_DELTA_FIELD = "Network.udp_tyre_delta_action_code"
 TYRE_DELTA_CODE = 3
-DEBOUNCE_MS = 100
 
 HUD_CODE = 7
+# F1 25/26 report UDP action 1 as pressed in almost every BUTTON_STATUS event
+STUCK_CODE = 1
+# A face button going down and up, which sends a BUTTON_STATUS event each time
+FACE_CHURN = [0, Buttons.ButtonFlag.CROSS_A.value, 0, Buttons.ButtonFlag.CROSS_A.value]
 TYRE_DELTA_AND_HUD = pytest.param(
     {TYRE_DELTA_FIELD: TYRE_DELTA_CODE, "HUD.mfd_toggle_udp_action_code": HUD_CODE}, id="tyre-delta-and-mfd-toggle")
 
@@ -118,38 +121,13 @@ def bindings(request: pytest.FixtureRequest, hud_field: Optional[str]) -> Dict[s
 
 
 @pytest.fixture
-def debounce_ms(request: pytest.FixtureRequest) -> int:
-    """0 unless a test passes @pytest.mark.parametrize("debounce_ms", [DEBOUNCE_MS], indirect=True)."""
-    return getattr(request, "param", 0)
-
-
-@pytest.fixture
-def settings(bindings: Dict[str, int], debounce_ms: int) -> PngSettings:
-    """Default settings with only the codes in bindings bound, and the button debounce set to debounce_ms."""
-    sections: Dict[str, Dict[str, int]] = {"Network": {"udp_action_button_debounce_ms": debounce_ms}}
+def settings(bindings: Dict[str, int]) -> PngSettings:
+    """Default settings with only the codes in bindings bound."""
+    sections: Dict[str, Dict[str, int]] = {}
     for key, code in bindings.items():
         section, field = key.split(".")
         sections.setdefault(section, {})[field] = code
     return PngSettings(**sections)
-
-
-class Clock:
-    """The debouncer's clock, moved by hand."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # Well above the window: the debouncer treats a code never pressed as last pressed at 0
-        self.now = 1000.0
-        monkeypatch.setattr(button_debouncer, "time", SimpleNamespace(time=lambda: self.now))
-
-    def advance(self, ms: int) -> None:
-        """Move the clock forward by ms."""
-        self.now += ms / 1000.0
-
-
-@pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
-    """Replaces the debouncer's clock for the test."""
-    return Clock(monkeypatch)
 
 # ------------------------- HELPERS ------------------------------------------------------------------------------------
 
@@ -169,15 +147,20 @@ async def _player_on_softs(manager: InjectingTelemetryManager, packets: Packets,
                                            session_uid=UID))
 
 
-async def _press(manager: InjectingTelemetryManager, packets: Packets, *codes: int) -> None:
-    """One BUTTON_STATUS event with codes pressed."""
-    with allure.step(f"press UDP action codes {list(codes)}"):
-        await manager.inject(packets.buttons(*codes, session_uid=UID))
+async def _press(manager: InjectingTelemetryManager, packets: Packets, *codes: int, pad_status: int = 0) -> None:
+    """One BUTTON_STATUS event with codes pressed, plus the non-UDP bits in pad_status."""
+    with allure.step(f"press UDP action codes {list(codes)}, pad status {pad_status:#x}"):
+        await manager.inject(packets.buttons(*codes, session_uid=UID, pad_status=pad_status))
 
 
 def _forwarded(code: int) -> Tuple[str, str, Dict[str, Any]]:
     """The dealer fire that forwards code to the HUD."""
     return ("hud", "udp-action", {"code": code})
+
+
+def _dispatch(code: int) -> Tuple[str, str, Dict[str, Any]]:
+    """The dealer fire one press of code makes: the tyre delta to the web app, anything else to the HUD."""
+    return TYRE_DELTA_FIRE if code == TYRE_DELTA_CODE else _forwarded(code)
 
 
 def _web_fires(fake_subsystem: FakeSubsystem) -> List[Tuple[str, str, Dict[str, Any]]]:
@@ -231,27 +214,6 @@ async def test_tyre_delta_before_tyre_sets_sends_nothing(manager: InjectingTelem
     await _press(manager, packets, TYRE_DELTA_CODE)
 
     assert not fake_subsystem.dealer.fires
-
-
-@allure.story("Debounce")
-@allure.title("Two presses {gap_ms} ms apart, with a 100 ms debounce, send {expected_fires} tyre delta(s) "
-              "(format {packet_format})")
-@FORMAT_SWEEP
-@pytest.mark.parametrize("debounce_ms", [DEBOUNCE_MS], indirect=True)
-@pytest.mark.parametrize(("gap_ms", "expected_fires"), [(50, 1), (150, 2)])
-async def test_debounce_window(manager: InjectingTelemetryManager, packets: Packets,
-                               fake_subsystem: FakeSubsystem, clock: Clock,
-                               gap_ms: int, expected_fires: int) -> None:
-    """The tyre delta code is pressed twice, gap_ms apart, with a 100 ms debounce.
-
-    Expected: inside the window the second press is dropped, so one fire. Past it, both presses fire.
-    """
-    await _player_on_softs(manager, packets)
-    await _press(manager, packets, TYRE_DELTA_CODE)
-    clock.advance(gap_ms)
-    await _press(manager, packets, TYRE_DELTA_CODE)
-
-    assert fake_subsystem.dealer.fires == [TYRE_DELTA_FIRE] * expected_fires
 
 
 @allure.story("Live config change")
@@ -363,42 +325,76 @@ async def test_released_code_is_forwarded(manager: InjectingTelemetryManager, pa
     assert fake_subsystem.dealer.fires == [_forwarded(TYRE_DELTA_CODE)]
 
 
-@allure.story("Debounce")
-@allure.title("A forwarded code pressed twice inside the debounce window is forwarded once (format {packet_format})")
+@allure.story("Rising edge")
+@allure.title("Code 1 stuck on across face-button churn is forwarded once (format {packet_format})")
 @FORMAT_SWEEP
-@pytest.mark.parametrize("debounce_ms", [DEBOUNCE_MS], indirect=True)
-async def test_forwarded_code_is_debounced(manager: InjectingTelemetryManager, packets: Packets,
-                                           fake_subsystem: FakeSubsystem, clock: Clock) -> None:
-    """Code 7 is pressed twice, 50 ms apart, with a 100 ms debounce.
+async def test_stuck_code_is_forwarded_once(manager: InjectingTelemetryManager, packets: Packets,
+                                            fake_subsystem: FakeSubsystem) -> None:
+    """Code 1 stays set in four BUTTON_STATUS events while CROSS goes down and up, as F1 25 and F1 26 send it.
 
-    Expected: the second press is dropped, so exactly one udp-action fire to the HUD.
+    Expected: one udp-action forward of code 1, on the first event. A code that stays set is not pressed again.
     """
     await _player_in_session(manager, packets)
-    await _press(manager, packets, HUD_CODE)
-    clock.advance(DEBOUNCE_MS // 2)
-    await _press(manager, packets, HUD_CODE)
+    for pad_status in FACE_CHURN:
+        await _press(manager, packets, STUCK_CODE, pad_status=pad_status)
 
-    assert fake_subsystem.dealer.fires == [_forwarded(HUD_CODE)]
+    assert fake_subsystem.dealer.fires == [_forwarded(STUCK_CODE)]
 
 
-@allure.story("Debounce")
-@allure.title("The debounce is per code: tyre delta and a HUD code each get through once (format {packet_format})")
+@allure.story("Rising edge")
+@allure.title("Code {code} held across three events dispatches once (format {packet_format})")
 @FORMAT_SWEEP
-@pytest.mark.parametrize("debounce_ms", [DEBOUNCE_MS], indirect=True)
 @pytest.mark.parametrize("bindings", [TYRE_DELTA_AND_HUD], indirect=True)
-async def test_debounce_is_per_code(manager: InjectingTelemetryManager, packets: Packets,
-                                    fake_subsystem: FakeSubsystem, clock: Clock) -> None:
-    """Tyre delta (code 3) and then the MFD toggle (code 7) are pressed in separate packets, and both again 50 ms
-    later, with a 100 ms debounce.
+@pytest.mark.parametrize("code", [TYRE_DELTA_CODE, HUD_CODE])
+async def test_held_code_dispatches_once(manager: InjectingTelemetryManager, packets: Packets,
+                                         fake_subsystem: FakeSubsystem, code: int) -> None:
+    """Tyre delta is on code 3 and the MFD toggle on code 7. code stays set in three BUTTON_STATUS events while
+    CROSS goes down and up.
 
-    Expected: one tyre delta to the web app and one forward to the HUD. Code 3 does not debounce code 7, and each
-    repeat is dropped.
+    Expected: one dispatch, on the first event: the tyre delta to the web app for code 3, a forward to the HUD
+    for code 7.
+    """
+    await _player_on_softs(manager, packets)
+    for pad_status in FACE_CHURN[:3]:
+        await _press(manager, packets, code, pad_status=pad_status)
+
+    assert fake_subsystem.dealer.fires == [_dispatch(code)]
+
+
+@allure.story("Rising edge")
+@allure.title("Code {code} pressed, released and pressed again dispatches twice (format {packet_format})")
+@FORMAT_SWEEP
+@pytest.mark.parametrize("bindings", [TYRE_DELTA_AND_HUD], indirect=True)
+@pytest.mark.parametrize("code", [TYRE_DELTA_CODE, HUD_CODE])
+async def test_press_release_press_dispatches_twice(manager: InjectingTelemetryManager, packets: Packets,
+                                                    fake_subsystem: FakeSubsystem, code: int) -> None:
+    """Tyre delta is on code 3 and the MFD toggle on code 7. code is pressed, released (an event with no UDP
+    action set) and pressed again.
+
+    Expected: two dispatches, one per press.
+    """
+    await _player_on_softs(manager, packets)
+    await _press(manager, packets, code)
+    await _press(manager, packets)
+    await _press(manager, packets, code)
+
+    assert fake_subsystem.dealer.fires == [_dispatch(code)] * 2
+
+
+@allure.story("Rising edge")
+@allure.title("A HUD code pressed while tyre delta is held is forwarded (format {packet_format})")
+@FORMAT_SWEEP
+@pytest.mark.parametrize("bindings", [TYRE_DELTA_AND_HUD], indirect=True)
+async def test_held_code_does_not_block_another(manager: InjectingTelemetryManager, packets: Packets,
+                                                fake_subsystem: FakeSubsystem) -> None:
+    """Tyre delta is on code 3 and the MFD toggle on code 7. Code 3 is pressed, then code 7 goes down while code 3
+    is still held.
+
+    Expected: one tyre delta to the web app, then one forward of code 7 to the HUD. The held code 3 is not sent
+    again.
     """
     await _player_on_softs(manager, packets)
     await _press(manager, packets, TYRE_DELTA_CODE)
-    await _press(manager, packets, HUD_CODE)
-    clock.advance(DEBOUNCE_MS // 2)
-    await _press(manager, packets, TYRE_DELTA_CODE)
-    await _press(manager, packets, HUD_CODE)
+    await _press(manager, packets, TYRE_DELTA_CODE, HUD_CODE)
 
     assert fake_subsystem.dealer.fires == [TYRE_DELTA_FIRE, _forwarded(HUD_CODE)]

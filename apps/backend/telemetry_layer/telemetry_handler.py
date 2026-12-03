@@ -28,12 +28,11 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime
 from typing import (Any, Awaitable, Callable, Coroutine, Dict, List, Optional,
-                    Tuple)
+                    Set, Tuple)
 
 from apps.backend.app_ctx import AppCtx
 from apps.backend.state_mgmt_layer import SessionState
 from apps.backend.state_mgmt_layer.intf import ManualSaveRsp
-from lib.button_debouncer import ButtonDebouncer
 from lib.child_proc_mgmt import report_session_save_skipped_from_child
 from lib.config import CaptureSettings
 from lib.event_counter import EventCounter
@@ -142,8 +141,8 @@ class F1TelemetryHandler:
         self.m_last_session_uid: Optional[int] = None
         self.m_final_classification_processed: bool = False
         self.m_capture_settings: CaptureSettings = settings.Capture
-        self.m_button_debouncer: ButtonDebouncer = ButtonDebouncer(
-            debounce_time=settings.Network.udp_action_debounce_sec)
+        # UDP action codes held in the previous BUTTON_STATUS event, to dispatch a code only when it goes down
+        self.m_held_udp_actions: Set[int] = set()
         self.m_udp_action_stats: EventCounter = EventCounter()
 
         self.m_should_forward: bool = bool(settings.Forwarding.forwarding_targets)
@@ -620,9 +619,12 @@ class F1TelemetryHandler:
             """
 
             buttons: PacketEventData.Buttons = packet.mEventDetails
-            for code in buttons.pressed_udp_actions():
-                if self.m_button_debouncer.onButtonPress(code):
-                    await self._onUdpAction(code)
+            held = self.m_held_udp_actions
+            self.m_held_udp_actions = set(buttons.pressed_udp_actions())
+            # Rising edge only: F1 25/26 has a bug where the action 1 code bit always stays set
+            # This means that without this check, the action 1 code will be emitted repeatedly
+            for code in sorted(self.m_held_udp_actions - held):
+                await self._onUdpAction(code)
 
         async def handleFlashBackEvent(packet: PacketEventData) -> None:
             """
@@ -810,10 +812,10 @@ class F1TelemetryHandler:
             })
 
     async def _onUdpAction(self, code: int) -> None:
-        """Run the action bound to a debounced UDP action code, or forward the code.
+        """Run the action bound to a UDP action code, or forward the code.
 
         Args:
-            code (int): The pressed UDP action code (1-12).
+            code (int): The UDP action code (1-12) that just went down.
         """
         if action := self.m_udp_actions.get(code):
             self.m_udp_action_stats.track_event('__UDP_ACTIONS__', action.name)
