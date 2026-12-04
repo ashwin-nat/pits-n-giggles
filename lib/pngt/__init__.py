@@ -25,11 +25,13 @@
 from .completeness import (COMPLETE_LAP_TOLERANCE_M, LapCoverage, LapVerdict,
                            judge_lap_coverage, measure_lap_coverage)
 from .dto import (
+    DEFAULT_ENCODING,
     CompletedLap,
     DeleteLapsResult,
     DriverExportData,
     DriverRecord,
     LapMetadata,
+    MANDATORY_TELEMETRY_ENCODINGS,
     MANDATORY_TELEMETRY_KEYS,
     MarkLapGoodResult,
     ParsedDriver,
@@ -37,6 +39,7 @@ from .dto import (
     ParsedSessionMetadata,
     PngtContents,
     SensorConfig,
+    SensorEncoding,
     SensorType,
     SessionBest,
     SessionDataEntry,
@@ -56,8 +59,8 @@ from .exceptions import (
     UnsupportedVersionError,
 )
 from .mutate import delete_laps, mark_lap_good, rename_session
-from .reader import (ParsedSession, read_contents, read_driver_laps,
-                     read_lap_npz_bytes, read_lap_telemetry, read_session,
+from .reader import (ParsedManifest, ParsedSession, decode_lap, read_contents,
+                     read_driver_laps, read_lap_npz_bytes, read_manifest, read_lap_telemetry, read_session,
                      read_session_data)
 from .recorder import BaseTelemetrySnapshot, DriverTelemetryRecorder, RecordedSensor
 from .writer import write_container, write_session, write_session_data_only
@@ -66,6 +69,7 @@ from .writer import write_container, write_session, write_session_data_only
 
 __all__ = [
     'COMPLETE_LAP_TOLERANCE_M',
+    'DEFAULT_ENCODING',
     'BaseTelemetrySnapshot',
     'CompletedLap',
     'CorruptedTelemetryError',
@@ -79,12 +83,14 @@ __all__ = [
     'LapCoverage',
     'LapMetadata',
     'LapVerdict',
+    'MANDATORY_TELEMETRY_ENCODINGS',
     'MANDATORY_TELEMETRY_KEYS',
     'MalformedSessionError',
     'MarkLapGoodResult',
     'NotAZipFileError',
     'ParsedDriver',
     'ParsedLap',
+    'ParsedManifest',
     'ParsedSession',
     'ParsedSessionMetadata',
     'PngtContents',
@@ -92,6 +98,7 @@ __all__ = [
     'RecordedSensor',
     'SectionNotPresentError',
     'SensorConfig',
+    'SensorEncoding',
     'SensorType',
     'SessionBest',
     'SessionDataEntry',
@@ -99,6 +106,7 @@ __all__ = [
     'TrackInfo',
     'UnsupportedFormatError',
     'UnsupportedVersionError',
+    'decode_lap',
     'delete_laps',
     'judge_lap_coverage',
     'mark_lap_good',
@@ -107,6 +115,7 @@ __all__ = [
     'read_driver_laps',
     'read_lap_npz_bytes',
     'read_lap_telemetry',
+    'read_manifest',
     'read_session',
     'read_session_data',
     'rename_session',

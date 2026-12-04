@@ -36,11 +36,13 @@ from tabulate import tabulate
 
 from lib.pngt import (MANDATORY_TELEMETRY_KEYS, PngtError, SensorType,
                       read_driver_laps, read_lap_telemetry, read_session)
+from lib.pngt.dto import ENCODING_ORDERS as ORDERS
+from lib.pngt.dto import INT32_MAX
+from lib.pngt.reader import decode_array
+from lib.pngt.writer import encode_array
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
-ORDERS = (0, 1, 2)
-INT32_MAX = 2**31 - 1
 ENCODED_DEFLATE_LEVEL = 1   # what the v2 writer uses
 CURRENT_DEFLATE_LEVEL = 6   # np.savez_compressed's default
 DEFAULT_STEPS_PER_CHANGE = 20
@@ -127,39 +129,20 @@ def suggest_scale(stats: SensorStats, steps_per_change: float = DEFAULT_STEPS_PE
     return scale
 
 
-def encode(values: np.ndarray, scale: float, order: int) -> Optional[np.ndarray]:
-    """int32 of round(v / scale), differenced `order` times. NaN is forward-filled (0 before the
-    first finite sample). Returns None if any value or difference doesn't fit in int32."""
-    filled = _forward_fill(values.astype(np.float64))
-    encoded = np.round(filled / scale).astype(np.int64)
-    for _ in range(order):
-        encoded = np.diff(encoded, prepend=np.int64(0))
-    if encoded.size and np.max(np.abs(encoded)) > INT32_MAX:
-        return None
-    return encoded.astype("<i4")
-
-
-def decode(encoded: np.ndarray, scale: float, order: int) -> np.ndarray:
-    """Inverse of encode(), apart from the NaNs it filled. Sums in int64, multiplies in float64."""
-    decoded = encoded.astype(np.int64)
-    for _ in range(order):
-        decoded = np.cumsum(decoded)
-    return decoded * scale
-
-
 def evaluate(laps: Sequence[np.ndarray], scale: float) -> Optional[Candidate]:
-    """Encoded size per order and worst error for one scale, or None if it overflows int32."""
+    """Encoded size per order, as the v2 writer stores it, and worst error for one scale, or None if it
+    overflows int32."""
     sizes = {order: 0 for order in ORDERS}
     max_error = 0.0
     for lap in laps:
         finite = np.isfinite(lap)
         for order in ORDERS:
-            encoded = encode(lap, scale, order)
+            encoded = encode_array(lap, scale, order)
             if encoded is None:
                 return None
             sizes[order] += len(zlib.compress(encoded.tobytes(), ENCODED_DEFLATE_LEVEL))
             if order == ORDERS[-1] and finite.any():
-                error = np.abs(decode(encoded, scale, order)[finite] - lap[finite].astype(np.float64))
+                error = np.abs(decode_array(encoded, scale, order)[finite] - lap[finite].astype(np.float64))
                 max_error = max(max_error, float(np.max(error)))
     return Candidate(scale=scale, sizes=sizes, max_error=max_error)
 
@@ -278,18 +261,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print(f"{lap_count} laps from {len(paths)} file(s). Sizes are deflated bytes summed over those laps.")
     print(format_report(estimates, args.candidates))
     return 0
-
-
-def _forward_fill(values: np.ndarray) -> np.ndarray:
-    valid = ~np.isnan(values)
-    if valid.all():
-        return values
-    if not valid.any():
-        return np.zeros_like(values)
-    index = np.maximum.accumulate(np.where(valid, np.arange(values.size), 0))
-    filled = values[index]
-    filled[: np.argmax(valid)] = 0.0
-    return filled
 
 
 def _parse_overrides(items: Sequence[str]) -> dict[str, float]:

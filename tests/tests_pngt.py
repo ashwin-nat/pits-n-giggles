@@ -36,7 +36,9 @@ import pytest
 # Add the parent directory to the Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from lib.pngt import (CompletedLap, CorruptedTelemetryError,
+from lib.pngt import (DEFAULT_ENCODING, MANDATORY_TELEMETRY_ENCODINGS,
+                      SensorEncoding, decode_lap, read_manifest,
+                      CompletedLap, CorruptedTelemetryError,
                       DriverExportData, DriverNotFoundError, DriverRecord,
                       InvalidHeaderError, InvalidManifestError, LapMetadata,
                       MalformedSessionError, NotAZipFileError, PngtContents,
@@ -49,6 +51,7 @@ from lib.pngt import (CompletedLap, CorruptedTelemetryError,
                       read_lap_telemetry, read_session, read_session_data,
                       rename_session, write_container, write_session,
                       write_session_data_only)
+from lib.pngt.dto import INT32_MAX
 
 pytestmark = [allure.epic("Lap telemetry recording"), allure.feature(".pngt file format")]
 
@@ -78,9 +81,12 @@ def sample_session():
 
 def sample_sensors():
     return [
-        SensorConfig(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS),
-        SensorConfig(key="gizmo_state", label="Gizmo State", unit="", type=SensorType.DISCRETE),
-        SensorConfig(key="gizmo.left.temp", label="Gizmo Left Temp", unit="C", type=SensorType.CONTINUOUS),
+        SensorConfig(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS,
+                     encoding=SensorEncoding(scale=0.01, order=1)),
+        SensorConfig(key="gizmo_state", label="Gizmo State", unit="", type=SensorType.DISCRETE,
+                     encoding=SensorEncoding(scale=1, order=0)),
+        SensorConfig(key="gizmo.left.temp", label="Gizmo Left Temp", unit="C", type=SensorType.CONTINUOUS,
+                     encoding=SensorEncoding(scale=0.1, order=2)),
     ]
 
 
@@ -154,14 +160,27 @@ def _strip_entry(src_path, dst_path, name_to_remove):
 # Round trip
 # ----------------------------------------------------------------------------------------------------------------------
 
-def test_round_trip(tmp_path):
+def _as_v1(sensors):
+    """What a v1 file reads back for these sensors: its manifest holds no encodings."""
+    return [dataclasses.replace(sensor, encoding=DEFAULT_ENCODING) for sensor in sensors]
+
+
+@allure.story("Round trip")
+@allure.title("Everything written reads back (format version {format_version})")
+@pytest.mark.parametrize("format_version", [1, 2])
+def test_round_trip(tmp_path, format_version):
+    """Write a two-driver session (one restricted) with two completed laps and an in-progress lap, then read
+    the session, drivers, sensors, laps and telemetry back.
+
+    Expected: every value written comes back, NaN included. Sensors carry their encodings in v2 and
+    DEFAULT_ENCODING in v1. Pit flags are the written ones in v2 and None in v1."""
     session = sample_session()
     sensors = sample_sensors()
     drivers = sample_drivers()
     driver_data = sample_driver_data()
     dest = tmp_path / "session.pngt"
 
-    result = write_session(dest, session, sensors, drivers, driver_data)
+    result = write_session(dest, session, sensors, drivers, driver_data, format_version=format_version)
     assert result == dest
 
     parsed = read_session(dest)
@@ -176,7 +195,7 @@ def test_round_trip(tmp_path):
     assert parsed.session.track == session.track
     assert parsed.session.laps_count == 3  # driver 1's 2 completed + 1 in-progress lap; driver 2 has none
     assert parsed.session.session_best == SessionBest(driver_index=1, lap_number=2, lap_time_ms=90000)
-    assert parsed.sensors == sensors
+    assert parsed.sensors == (sensors if format_version == 2 else _as_v1(sensors))
     assert [d.driver_index for d in parsed.drivers] == [1, 2]
     assert parsed.drivers[0].is_telemetry_public is True
     assert parsed.drivers[1].is_telemetry_public is False
@@ -191,6 +210,8 @@ def test_round_trip(tmp_path):
     assert laps[1].is_good is True  # fastest valid lap, auto-marked
     assert laps[2].num_points == 2  # in-progress
     assert laps[2].is_good is False
+    pit_flags = [(lap.pit_in_lap, lap.pit_out_lap) for lap in laps]
+    assert pit_flags == ([(False, True), (False, False), (False, False)] if format_version == 2 else [(None, None)] * 3)
 
     telemetry1 = read_lap_telemetry(dest, 1, 1)
     assert set(telemetry1.keys()) == {"lap_distance", "widget_speed", "gizmo_state", "gizmo.left.temp"}
@@ -211,6 +232,7 @@ def test_round_trip(tmp_path):
 # header.json validation
 # ----------------------------------------------------------------------------------------------------------------------
 
+@allure.story("header.json validation")
 def test_rejects_non_zip_file(tmp_path):
     dest = tmp_path / "bad.pngt"
     dest.write_bytes(b"not a zip file at all")
@@ -218,6 +240,7 @@ def test_rejects_non_zip_file(tmp_path):
         read_session(dest)
 
 
+@allure.story("header.json validation")
 def test_rejects_truncated_zip_with_valid_magic(tmp_path):
     # Magic bytes alone aren't enough -- a corrupt/truncated archive past the header
     # must still come back as NotAZipFileError, not a raw zipfile.BadZipFile.
@@ -227,6 +250,7 @@ def test_rejects_truncated_zip_with_valid_magic(tmp_path):
         read_session(dest)
 
 
+@allure.story("header.json validation")
 def test_rejects_wrong_format(tmp_path):
     dest = tmp_path / "wrong_format.pngt"
     with zipfile.ZipFile(dest, "w") as zf:
@@ -235,14 +259,21 @@ def test_rejects_wrong_format(tmp_path):
         read_session(dest)
 
 
-def test_rejects_wrong_version(tmp_path):
+@allure.story("header.json validation")
+@allure.title("A header version this reader doesn't know is rejected (version {version})")
+@pytest.mark.parametrize("version", [0, 3, True, "2"])
+def test_rejects_wrong_version(tmp_path, version):
+    """A header naming a version outside 1 and 2 (a future one, a bool, a string) is read.
+
+    Expected: UnsupportedVersionError before anything else is parsed."""
     dest = tmp_path / "wrong_version.pngt"
     with zipfile.ZipFile(dest, "w") as zf:
-        zf.writestr("header.json", json.dumps({"format": "pngt", "version": 2}))
+        zf.writestr("header.json", json.dumps({"format": "pngt", "version": version}))
     with pytest.raises(UnsupportedVersionError):
         read_session(dest)
 
 
+@allure.story("header.json validation")
 def test_rejects_missing_header_keys(tmp_path):
     dest = tmp_path / "no_keys.pngt"
     with zipfile.ZipFile(dest, "w") as zf:
@@ -251,6 +282,7 @@ def test_rejects_missing_header_keys(tmp_path):
         read_session(dest)
 
 
+@allure.story("header.json validation")
 def test_rejects_missing_header_entry(tmp_path):
     # A well-formed ZIP that simply has no header.json member at all.
     dest = tmp_path / "no_header.pngt"
@@ -260,6 +292,7 @@ def test_rejects_missing_header_entry(tmp_path):
         read_session(dest)
 
 
+@allure.story("header.json validation")
 def test_rejects_malformed_header_json(tmp_path):
     dest = tmp_path / "malformed_header.pngt"
     with zipfile.ZipFile(dest, "w") as zf:
@@ -268,6 +301,7 @@ def test_rejects_malformed_header_json(tmp_path):
         read_session(dest)
 
 
+@allure.story("header.json validation")
 def test_rejects_corrupt_zip_discovered_after_open(tmp_path, monkeypatch):
     # A ZIP that opens fine but whose central directory/entries are corrupt enough
     # that reading from it raises zipfile.BadZipFile -- still NotAZipFileError from
@@ -284,14 +318,29 @@ def test_rejects_corrupt_zip_discovered_after_open(tmp_path, monkeypatch):
 # manifest.json (sensor registry) validation
 # ----------------------------------------------------------------------------------------------------------------------
 
-def test_read_session_returns_sensor_registry(tmp_path):
+@allure.story("manifest.json validation")
+@allure.title("The manifest's sensors and encodings read back (format version {format_version})")
+@pytest.mark.parametrize("format_version", [1, 2])
+def test_read_session_returns_sensor_registry(tmp_path, format_version):
+    """Write sensors with non-default encodings, then read the manifest back through read_session() and
+    read_manifest().
+
+    Expected: v2 returns the sensors as written, encodings included, and the mandatory columns'
+    encodings. v1 returns the same sensors with DEFAULT_ENCODING, for the mandatory columns too."""
     sensors = sample_sensors()
     dest = tmp_path / "session.pngt"
-    write_session(dest, sample_session(), sensors, sample_drivers(), sample_driver_data())
+    write_session(dest, sample_session(), sensors, sample_drivers(), sample_driver_data(),
+                  format_version=format_version)
 
-    assert read_session(dest).sensors == sensors
+    expected = sensors if format_version == 2 else _as_v1(sensors)
+    assert read_session(dest).sensors == expected
+    manifest = read_manifest(dest)
+    assert (manifest.version, manifest.sensors) == (format_version, expected)
+    assert manifest.mandatory_encodings == (MANDATORY_TELEMETRY_ENCODINGS if format_version == 2
+                                            else dict.fromkeys(MANDATORY_TELEMETRY_ENCODINGS, DEFAULT_ENCODING))
 
 
+@allure.story("manifest.json validation")
 def test_manifest_missing_raises_invalid_manifest_error(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -303,6 +352,7 @@ def test_manifest_missing_raises_invalid_manifest_error(tmp_path):
         read_session(stripped)
 
 
+@allure.story("manifest.json validation")
 def test_manifest_not_valid_json_raises_invalid_manifest_error(tmp_path):
     # manifest.json entry present but its bytes aren't valid JSON at all -- distinct
     # from a well-formed-but-incomplete sensor entry.
@@ -319,6 +369,7 @@ def test_manifest_not_valid_json_raises_invalid_manifest_error(tmp_path):
         read_session(patched)
 
 
+@allure.story("manifest.json validation")
 def test_manifest_malformed_sensor_entry_raises_invalid_manifest_error(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -338,6 +389,7 @@ def test_manifest_malformed_sensor_entry_raises_invalid_manifest_error(tmp_path)
         read_session(patched)
 
 
+@allure.story("manifest.json validation")
 def test_manifest_invalid_sensor_type_raises_invalid_manifest_error(tmp_path):
     # sensor `type` IS validated against a closed set (SensorType), unlike
     # session_type/tyre_compound -- a value outside {continuous, discrete} in
@@ -363,6 +415,7 @@ def test_manifest_invalid_sensor_type_raises_invalid_manifest_error(tmp_path):
 # session.json / drivers.json / laps.json malformed-input handling
 # ----------------------------------------------------------------------------------------------------------------------
 
+@allure.story("Malformed input")
 def test_read_session_missing_session_json_raises_malformed(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -374,6 +427,7 @@ def test_read_session_missing_session_json_raises_malformed(tmp_path):
         read_session(stripped)
 
 
+@allure.story("Malformed input")
 def test_read_session_malformed_session_json_raises_malformed(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -388,6 +442,7 @@ def test_read_session_malformed_session_json_raises_malformed(tmp_path):
         read_session(patched)
 
 
+@allure.story("Malformed input")
 def test_read_session_missing_required_field_in_session_raises_malformed(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -406,6 +461,7 @@ def test_read_session_missing_required_field_in_session_raises_malformed(tmp_pat
         read_session(patched)
 
 
+@allure.story("Malformed input")
 def test_read_session_missing_required_field_in_driver_raises_malformed(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -424,6 +480,7 @@ def test_read_session_missing_required_field_in_driver_raises_malformed(tmp_path
         read_session(patched)
 
 
+@allure.story("Malformed input")
 def test_read_driver_laps_missing_required_field_raises_malformed(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -442,6 +499,7 @@ def test_read_driver_laps_missing_required_field_raises_malformed(tmp_path):
         read_driver_laps(patched, 1)
 
 
+@allure.story("Malformed input")
 def test_read_lap_telemetry_missing_lap_raises_driver_not_found(tmp_path):
     # Same exception as an unknown driver_index -- from read_lap_telemetry's point of
     # view, a missing entry for either reason looks identical: the .npz just isn't there.
@@ -452,6 +510,7 @@ def test_read_lap_telemetry_missing_lap_raises_driver_not_found(tmp_path):
         read_lap_telemetry(dest, 1, 99)
 
 
+@allure.story("Malformed input")
 def test_read_lap_telemetry_corrupted_npz_raises_corrupted_telemetry_error(tmp_path):
     """A truncated/corrupt .npz entry (e.g. a crash mid-capture) must surface as a
     PngtError like every other malformed-data case, not an unstructured numpy/zipfile
@@ -474,6 +533,7 @@ def test_read_lap_telemetry_corrupted_npz_raises_corrupted_telemetry_error(tmp_p
 # Restricted drivers
 # ----------------------------------------------------------------------------------------------------------------------
 
+@allure.story("Restricted drivers")
 def test_restricted_driver_has_no_folder(tmp_path):
     session = sample_session()
     drivers = sample_drivers()
@@ -491,19 +551,23 @@ def test_restricted_driver_has_no_folder(tmp_path):
 # Forward compatibility
 # ----------------------------------------------------------------------------------------------------------------------
 
-def test_unknown_sensor_key_tolerated_on_read(tmp_path):
-    session = sample_session()
-    drivers = sample_drivers()
-    driver_data = sample_driver_data()
+@allure.story("Lap decoding")
+@allure.title("A lap array the manifest doesn't list is rejected (format version {format_version})")
+@pytest.mark.parametrize("format_version", [1, 2])
+def test_lap_array_without_manifest_entry_raises(tmp_path, format_version):
+    """Add a `future_sensor` array to lap 1's .npz that manifest.json doesn't list, then read the lap.
+
+    Expected: CorruptedTelemetryError, in v1 as in v2."""
     dest = tmp_path / "session.pngt"
-    write_session(dest, session, sample_sensors(), drivers, driver_data)
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
+                  format_version=format_version)
 
     def patch_lap1_npz(name, data):
         if name != "drivers/01/lap_001.npz":
             return data
         with np.load(BytesIO(data)) as npz:
             arrays = {arr_name: npz[arr_name] for arr_name in npz.files}
-        arrays["future_sensor"] = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float32)
+        arrays["future_sensor"] = np.array([1, 2, 3, 4], dtype="<i2" if format_version == 2 else "<f4")
         buf = BytesIO()
         np.savez(buf, **arrays)
         return buf.getvalue()
@@ -511,13 +575,14 @@ def test_unknown_sensor_key_tolerated_on_read(tmp_path):
     patched = tmp_path / "patched.pngt"
     _rebuild_zip(dest, patched, patch_entry=patch_lap1_npz)
 
-    telemetry = read_lap_telemetry(patched, 1, 1)
-    assert "future_sensor" in telemetry
-    np.testing.assert_allclose(telemetry["future_sensor"], [1.0, 2.0, 3.0, 4.0])
+    with pytest.raises(CorruptedTelemetryError, match="future_sensor"):
+        read_lap_telemetry(patched, 1, 1)
 
 
+@allure.story("Forward compatibility")
 def test_older_file_fewer_sensors(tmp_path):
-    sensors = [SensorConfig(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS)]
+    sensors = [SensorConfig(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS,
+                            encoding=SensorEncoding(scale=0.01, order=1))]
     drivers = sample_drivers()
     lap = CompletedLap(
         metadata=LapMetadata(
@@ -534,6 +599,7 @@ def test_older_file_fewer_sensors(tmp_path):
     assert set(telemetry.keys()) == {"lap_distance", "widget_speed"}
 
 
+@allure.story("Forward compatibility")
 def test_older_file_without_ers_harvest_limit_reads_none(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -552,6 +618,7 @@ def test_older_file_without_ers_harvest_limit_reads_none(tmp_path):
     assert [lap.ers_harvest_limit_j for lap in read_driver_laps(patched, 1)] == [None, None, None]
 
 
+@allure.story("Forward compatibility")
 def test_unknown_json_field_tolerated(tmp_path):
     session = sample_session()
     drivers = sample_drivers()
@@ -578,6 +645,7 @@ def test_unknown_json_field_tolerated(tmp_path):
 # In-progress lap
 # ----------------------------------------------------------------------------------------------------------------------
 
+@allure.story("In-progress lap")
 def test_in_progress_lap(tmp_path):
     session = sample_session()
     drivers = sample_drivers()
@@ -600,6 +668,7 @@ def test_in_progress_lap(tmp_path):
 # Default-good-lap logic
 # ----------------------------------------------------------------------------------------------------------------------
 
+@allure.story("Default good lap")
 def test_default_good_lap_marks_fastest_valid_lap(tmp_path):
     session = sample_session()
     drivers = sample_drivers()
@@ -613,6 +682,7 @@ def test_default_good_lap_marks_fastest_valid_lap(tmp_path):
     assert laps[3].is_good is False  # in-progress, untouched
 
 
+@allure.story("Default good lap")
 def test_default_good_lap_leaves_laps_unchanged_when_none_are_valid(tmp_path):
     # No valid lap to promote -- write_session() must not raise or pick an invalid one.
     session = sample_session()
@@ -629,6 +699,7 @@ def test_default_good_lap_leaves_laps_unchanged_when_none_are_valid(tmp_path):
 # write_session validation errors
 # ----------------------------------------------------------------------------------------------------------------------
 
+@allure.story("Write validation")
 def test_completed_lap_rejects_mismatched_telemetry_lengths():
     # Array-length agreement is CompletedLap's own invariant -- checked at construction,
     # not deferred to write_session().
@@ -637,6 +708,7 @@ def test_completed_lap_rejects_mismatched_telemetry_lengths():
         dataclasses.replace(good_lap, telemetry={**good_lap.telemetry, "widget_speed": [1.0, 2.0]})
 
 
+@allure.story("Write validation")
 def test_write_session_rejects_unregistered_sensor_key(tmp_path):
     session = sample_session()
     drivers = sample_drivers()
@@ -651,6 +723,7 @@ def test_write_session_rejects_unregistered_sensor_key(tmp_path):
         write_session(tmp_path / "session.pngt", session, sample_sensors(), drivers, driver_data)
 
 
+@allure.story("Write validation")
 def test_write_session_rejects_lap_missing_lap_distance(tmp_path):
     # num_points is derived from telemetry["lap_distance"] -- a lap without that key
     # must fail fast, not silently write num_points=0 and an npz missing the axis
@@ -668,13 +741,20 @@ def test_write_session_rejects_lap_missing_lap_distance(tmp_path):
         write_session(tmp_path / "session.pngt", session, sample_sensors(), drivers, driver_data)
 
 
-def test_sensor_config_rejects_invalid_type():
-    # Sensor `type` IS validated -- unlike session_type/tyre_compound -- and that check is
-    # SensorConfig's own invariant, enforced at construction rather than by write_session().
-    with pytest.raises(ValueError):
-        dataclasses.replace(sample_sensors()[0], type="continuous")  # str, not the enum
+@allure.story("Write validation")
+@allure.title("A SensorConfig whose {field} is a plain value fails its dev-time assert")
+@pytest.mark.parametrize("field", ["type", "encoding"])
+def test_sensor_config_asserts_field_types(field):
+    """Build a SensorConfig with type as the string "continuous" instead of the enum, or encoding as a dict
+    instead of a SensorEncoding: a coding mistake, since file data is parsed into both before construction.
+
+    Expected: AssertionError at construction."""
+    value = {"type": "continuous", "encoding": {"scale": 1, "order": 0}}[field]
+    with pytest.raises(AssertionError):
+        dataclasses.replace(sample_sensors()[0], **{field: value})
 
 
+@allure.story("Write validation")
 def test_write_session_rejects_duplicate_sensor_keys(tmp_path):
     # manifest.json's {key: {...}} dict would otherwise silently keep only the last of
     # a duplicate-keyed pair, discarding a sensor definition the caller expected written.
@@ -684,6 +764,7 @@ def test_write_session_rejects_duplicate_sensor_keys(tmp_path):
                        sample_drivers(), sample_driver_data())
 
 
+@allure.story("Write validation")
 def test_write_session_rejects_driver_data_for_unknown_driver_index(tmp_path):
     # driver_data is the source of truth for which drivers are public -- an entry for a
     # driver_index that isn't even in `drivers` can't be reconciled into drivers.json.
@@ -695,6 +776,7 @@ def test_write_session_rejects_driver_data_for_unknown_driver_index(tmp_path):
         write_session(tmp_path / "session.pngt", sample_session(), sample_sensors(), drivers, driver_data)
 
 
+@allure.story("Write validation")
 def test_write_session_does_not_validate_session_type(tmp_path):
     # session_type is deliberately NOT a closed enum -- see writer.py's _validate_sensors
     # comment. Any string must round-trip untouched.
@@ -704,6 +786,7 @@ def test_write_session_does_not_validate_session_type(tmp_path):
     assert read_session(dest).session.session_type == "not_a_real_session_type"
 
 
+@allure.story("Write validation")
 def test_write_session_does_not_validate_tyre_compound(tmp_path):
     # tyre_compound is deliberately NOT a closed enum -- the format spec gives it as
     # illustrative examples, not an exhaustive list (unlike session_type/sensor type).
@@ -722,6 +805,7 @@ def test_write_session_does_not_validate_tyre_compound(tmp_path):
     assert laps[1].tyre_compound == "Hyperhard"
 
 
+@allure.story("Write validation")
 def test_is_telemetry_public_round_trips_as_bool(tmp_path):
     # is_telemetry_public is derived from driver_data key presence, not a caller-set
     # field -- confirm it round-trips correctly for both drivers.
@@ -733,6 +817,7 @@ def test_is_telemetry_public_round_trips_as_bool(tmp_path):
     assert parsed.drivers[1].is_telemetry_public is False
 
 
+@allure.story("Write validation")
 def test_driver_export_data_rejects_in_progress_lap_with_lap_time():
     # Whether a lap is "in progress" is DriverExportData's own structure, so the
     # constraint that follows -- no final time, not valid -- is checked at construction.
@@ -742,6 +827,7 @@ def test_driver_export_data_rejects_in_progress_lap_with_lap_time():
         dataclasses.replace(data, in_progress_lap=dataclasses.replace(data.in_progress_lap, metadata=bad_metadata))
 
 
+@allure.story("Write validation")
 def test_driver_export_data_rejects_in_progress_lap_marked_valid():
     data = sample_driver_data()[1]
     bad_metadata = dataclasses.replace(data.in_progress_lap.metadata, valid=True)
@@ -769,6 +855,7 @@ def _two_driver_dataset():
     return sample_session(), sample_sensors(), drivers, driver_data
 
 
+@allure.story("delete_laps")
 def test_delete_laps_removes_specified_lap(tmp_path):
     session, sensors, drivers, driver_data = _two_driver_dataset()
     dest = tmp_path / "session.pngt"
@@ -787,6 +874,7 @@ def test_delete_laps_removes_specified_lap(tmp_path):
         assert "drivers/01/lap_002.npz" in zf.namelist()
 
 
+@allure.story("delete_laps")
 def test_delete_laps_removes_driver_folder_and_recomputes_session_best(tmp_path):
     session, sensors, drivers, driver_data = _two_driver_dataset()
     dest = tmp_path / "session.pngt"
@@ -810,6 +898,7 @@ def test_delete_laps_removes_driver_folder_and_recomputes_session_best(tmp_path)
     assert any(d.driver_index == 2 for d in parsed.drivers)
 
 
+@allure.story("delete_laps")
 def test_delete_laps_does_not_promote_new_good_lap(tmp_path):
     session, sensors, drivers, driver_data = _two_driver_dataset()
     dest = tmp_path / "session.pngt"
@@ -825,6 +914,7 @@ def test_delete_laps_does_not_promote_new_good_lap(tmp_path):
     assert laps[0].is_good is False  # not auto-promoted
 
 
+@allure.story("delete_laps")
 def test_delete_laps_raises_for_empty_lap_numbers(tmp_path):
     session, sensors, drivers, driver_data = _two_driver_dataset()
     dest = tmp_path / "session.pngt"
@@ -834,6 +924,7 @@ def test_delete_laps_raises_for_empty_lap_numbers(tmp_path):
         delete_laps(dest, 1, [])
 
 
+@allure.story("delete_laps")
 def test_delete_laps_raises_for_unknown_lap_number(tmp_path):
     session, sensors, drivers, driver_data = _two_driver_dataset()
     dest = tmp_path / "session.pngt"
@@ -843,6 +934,7 @@ def test_delete_laps_raises_for_unknown_lap_number(tmp_path):
         delete_laps(dest, 1, [99])
 
 
+@allure.story("delete_laps")
 def test_delete_laps_raises_for_unknown_driver(tmp_path):
     session, sensors, drivers, driver_data = _two_driver_dataset()
     dest = tmp_path / "session.pngt"
@@ -852,6 +944,7 @@ def test_delete_laps_raises_for_unknown_driver(tmp_path):
         delete_laps(dest, 55, [1])
 
 
+@allure.story("delete_laps")
 def test_delete_laps_skips_restricted_driver_during_recompute(tmp_path):
     # recompute_totals() must skip drivers with no drivers/{idx}/ folder at all, not
     # treat that as a malformed/missing laps.json.
@@ -866,6 +959,7 @@ def test_delete_laps_skips_restricted_driver_during_recompute(tmp_path):
 # mark_lap_good
 # ----------------------------------------------------------------------------------------------------------------------
 
+@allure.story("mark_lap_good")
 def test_mark_lap_good_marks_previously_not_good_lap(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -879,6 +973,7 @@ def test_mark_lap_good_marks_previously_not_good_lap(tmp_path):
     assert laps[2] is True  # untouched
 
 
+@allure.story("mark_lap_good")
 def test_mark_lap_good_is_noop_if_already_good(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -890,6 +985,7 @@ def test_mark_lap_good_is_noop_if_already_good(tmp_path):
     assert dest.read_bytes() == before  # file untouched
 
 
+@allure.story("mark_lap_good")
 def test_mark_lap_good_raises_for_unknown_lap(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -898,6 +994,7 @@ def test_mark_lap_good_raises_for_unknown_lap(tmp_path):
         mark_lap_good(dest, 1, 99)
 
 
+@allure.story("mark_lap_good")
 def test_mark_lap_good_raises_for_unknown_driver(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -909,6 +1006,7 @@ def test_mark_lap_good_raises_for_unknown_driver(tmp_path):
 # rename_session
 # ----------------------------------------------------------------------------------------------------------------------
 
+@allure.story("rename_session")
 def test_rename_session_updates_name_only(tmp_path):
     session = sample_session()
     dest = tmp_path / "session.pngt"
@@ -923,6 +1021,7 @@ def test_rename_session_updates_name_only(tmp_path):
     assert [d.driver_index for d in parsed.drivers] == [1, 2]
 
 
+@allure.story("rename_session")
 def test_rename_session_missing_session_json_raises_malformed(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -934,6 +1033,7 @@ def test_rename_session_missing_session_json_raises_malformed(tmp_path):
         rename_session(stripped, "New Name")
 
 
+@allure.story("rename_session")
 def test_rename_session_malformed_session_json_raises_malformed(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -964,6 +1064,7 @@ def _header(path):
         return json.loads(zf.read("header.json"))
 
 
+@allure.story("Session data section")
 def test_lap_only_header_lists_null_session_data(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -973,6 +1074,7 @@ def test_lap_only_header_lists_null_session_data(tmp_path):
     }
 
 
+@allure.story("Session data section")
 def test_write_session_with_session_data_lists_both_sections(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
@@ -991,6 +1093,7 @@ def test_write_session_with_session_data_lists_both_sections(tmp_path):
     assert read_session(dest).session.session_uid == sample_session().session_uid
 
 
+@allure.story("Session data section")
 def test_session_data_only_container_has_two_entries(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session_data_only(dest, SESSION_DATA)
@@ -1004,12 +1107,14 @@ def test_session_data_only_container_has_two_entries(tmp_path):
     }
 
 
+@allure.story("Session data section")
 @pytest.mark.parametrize("name", ["", ".", "..", "a/b.json", "/abs.json", "../up.json", "a\\b.json"])
 def test_session_data_entry_rejects_bad_file_names(name):
     with pytest.raises(ValueError):
         SessionDataEntry(name, b"{}")
 
 
+@allure.story("Session data section")
 def test_write_container_both_sections(tmp_path):
     dest = tmp_path / "session.pngt"
     args = (dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -1019,6 +1124,7 @@ def test_write_container_both_sections(tmp_path):
     assert _header(dest)["contents"]["session_data"] == {"path": SESSION_DATA.entry_name}
 
 
+@allure.story("Session data section")
 def test_write_container_session_data_only(tmp_path):
     dest = tmp_path / "session.pngt"
     write_container(dest, None, SESSION_DATA)
@@ -1027,6 +1133,7 @@ def test_write_container_session_data_only(tmp_path):
     assert _header(dest)["contents"]["session_data"] == {"path": SESSION_DATA.entry_name}
 
 
+@allure.story("Session data section")
 def test_write_container_lap_telemetry_only(tmp_path):
     dest = tmp_path / "session.pngt"
     args = (dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -1036,11 +1143,13 @@ def test_write_container_lap_telemetry_only(tmp_path):
     assert read_session(dest).drivers
 
 
+@allure.story("Session data section")
 def test_write_container_rejects_nothing_to_write(tmp_path):
     with pytest.raises(ValueError):
         write_container(tmp_path / "session.pngt", None, None)
 
 
+@allure.story("Session data section")
 def test_write_container_args_survive_pickling(tmp_path):
     # run_in_process() sends these to a worker process, so they must pickle and still write
     import pickle
@@ -1070,22 +1179,26 @@ def _both_sections(tmp_path):
     return dest
 
 
+@allure.story("Section-aware reads")
 def test_read_contents_lap_telemetry_only(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
     assert read_contents(dest) == PngtContents(has_lap_telemetry=True, session_data_entry=None)
 
 
+@allure.story("Section-aware reads")
 def test_read_contents_session_data_only(tmp_path):
     assert read_contents(_session_data_only(tmp_path)) == PngtContents(
         has_lap_telemetry=False, session_data_entry=SESSION_DATA.entry_name)
 
 
+@allure.story("Section-aware reads")
 def test_read_contents_both_sections(tmp_path):
     assert read_contents(_both_sections(tmp_path)) == PngtContents(
         has_lap_telemetry=True, session_data_entry=SESSION_DATA.entry_name)
 
 
+@allure.story("Section-aware reads")
 def test_read_contents_header_without_contents_is_lap_telemetry_only(tmp_path):
     src = tmp_path / "session.pngt"
     write_session(src, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -1097,6 +1210,7 @@ def test_read_contents_header_without_contents_is_lap_telemetry_only(tmp_path):
     assert read_session(old).drivers
 
 
+@allure.story("Section-aware reads")
 @pytest.mark.parametrize("contents", ["nope", {"session_data": {}}, {"session_data": {"path": 3}}, {"session_data": "nope"}])
 def test_read_contents_rejects_bad_contents(tmp_path, contents):
     src = _session_data_only(tmp_path)
@@ -1108,11 +1222,13 @@ def test_read_contents_rejects_bad_contents(tmp_path, contents):
         read_contents(bad)
 
 
+@allure.story("Section-aware reads")
 def test_read_session_data_returns_payload(tmp_path):
     assert read_session_data(_session_data_only(tmp_path)) == {"a": 1}
     assert read_session_data(_both_sections(tmp_path)) == {"a": 1}
 
 
+@allure.story("Section-aware reads")
 def test_read_session_data_without_section_raises(tmp_path):
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -1122,6 +1238,7 @@ def test_read_session_data_without_section_raises(tmp_path):
     assert exc.value.section == "session_data"
 
 
+@allure.story("Section-aware reads")
 def test_read_session_data_missing_entry_raises_malformed(tmp_path):
     src = _session_data_only(tmp_path)
     broken = tmp_path / "broken.pngt"
@@ -1131,6 +1248,7 @@ def test_read_session_data_missing_entry_raises_malformed(tmp_path):
         read_session_data(broken)
 
 
+@allure.story("Section-aware reads")
 @pytest.mark.parametrize("payload", [b"not json", b"[1, 2]"])
 def test_read_session_data_rejects_non_object_json(tmp_path, payload):
     dest = tmp_path / "session.pngt"
@@ -1140,6 +1258,7 @@ def test_read_session_data_rejects_non_object_json(tmp_path, payload):
         read_session_data(dest)
 
 
+@allure.story("Section-aware reads")
 def test_lap_reads_on_session_data_only_file_raise_section_not_present(tmp_path):
     dest = _session_data_only(tmp_path)
 
@@ -1150,6 +1269,7 @@ def test_lap_reads_on_session_data_only_file_raise_section_not_present(tmp_path)
         assert exc.value.section == "lap_telemetry"
 
 
+@allure.story("Section-aware reads")
 def test_mutations_on_session_data_only_file_raise_section_not_present(tmp_path):
     dest = _session_data_only(tmp_path)
     before = dest.read_bytes()
@@ -1161,6 +1281,7 @@ def test_mutations_on_session_data_only_file_raise_section_not_present(tmp_path)
     assert dest.read_bytes() == before
 
 
+@allure.story("Section-aware reads")
 def test_rename_session_keeps_session_data(tmp_path):
     dest = _both_sections(tmp_path)
     rename_session(dest, "Renamed")
@@ -1199,6 +1320,7 @@ def test_measure_lap_coverage_nothing_past_the_line():
 
 _COMPLETENESS_CASES = Path(__file__).parent.parent / "apps/external/f1-save-viewer/tests/fixtures/lap-completeness-cases.json"
 
+@allure.story("Lap coverage")
 @pytest.mark.skipif(not _COMPLETENESS_CASES.exists(), reason="f1-save-viewer submodule not checked out")
 def test_judge_lap_coverage_matches_the_viewer_cases():
     for case in json.loads(_COMPLETENESS_CASES.read_text(encoding="utf-8"))["cases"]:
@@ -1207,6 +1329,7 @@ def test_judge_lap_coverage_matches_the_viewer_cases():
         assert (verdict.complete, verdict.reason) == (case["complete"], case["reason"]), case
 
 
+@allure.story("Lap coverage")
 def test_write_persists_coverage_and_old_files_read_as_none(tmp_path):
     path = tmp_path / "s.pngt"
     write_session(path, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -1229,6 +1352,7 @@ def test_write_persists_coverage_and_old_files_read_as_none(tmp_path):
     assert (old.start_distance_m, old.end_distance_m, old.max_gap_m) == (None, None, None)
 
 
+@allure.story("Manifest and lap metadata")
 def test_track_length_round_trips_and_defaults_to_none(tmp_path):
     path = tmp_path / "s.pngt"
     write_session(path, dataclasses.replace(sample_session(), track_length_m=4381), sample_sensors(),
@@ -1239,6 +1363,7 @@ def test_track_length_round_trips_and_defaults_to_none(tmp_path):
     assert read_session(path).session.track_length_m is None
 
 
+@allure.story("Manifest and lap metadata")
 def test_session_and_lap_facts_round_trip_and_default_to_none(tmp_path):
     path = tmp_path / "s.pngt"
     session = dataclasses.replace(sample_session(), player_index=21, sector_starts_m=(1897.5, 3726.9),
@@ -1261,6 +1386,7 @@ def test_session_and_lap_facts_round_trip_and_default_to_none(tmp_path):
     assert (bare.player_index, bare.sector_starts_m, bare.ers_max_capacity_j) == (None,) * 3
 
 
+@allure.story("Raw lap bytes")
 def test_read_lap_npz_bytes_matches_stored_arrays(tmp_path):
     path = tmp_path / "s.pngt"
     write_session(path, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
@@ -1290,3 +1416,400 @@ def test_valid_is_written_as_a_bool(tmp_path, valid):
     with zipfile.ZipFile(dest) as zf:
         written = json.loads(zf.read("drivers/01/laps.json"))["laps"][0]["valid"]
     assert written is bool(valid)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# v2 encoding
+# ----------------------------------------------------------------------------------------------------------------------
+
+def _sensor(key, scale, order):
+    return SensorConfig(key=key, label=key, unit="", type=SensorType.CONTINUOUS,
+                        encoding=SensorEncoding(scale=scale, order=order))
+
+
+def _write_one_lap(path, telemetry, sensors, format_version=2):
+    """A one-driver session whose only lap holds `telemetry`."""
+    lap = CompletedLap(
+        metadata=LapMetadata(lap_number=1, lap_time_ms=90000, valid=True, tyre_compound="Soft", tyre_laps=1,
+                             pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None),
+        telemetry=telemetry,
+    )
+    return write_session(path, sample_session(), sensors, sample_drivers(),
+                         {1: DriverExportData(driver_index=1, completed_laps=[lap])}, format_version=format_version)
+
+
+def _stored(path, lap_number=1):
+    """Lap lap_number's arrays exactly as stored, by .npz entry name minus .npy."""
+    with np.load(BytesIO(read_lap_npz_bytes(path, 1, lap_number))) as npz:
+        return {name: npz[name] for name in npz.files}
+
+
+def _assert_within_bound(decoded, written, scale):
+    """decoded is float32, NaN where written is, and elsewhere within scale / 2 of written as float32,
+    plus the float32 rounding of the decoded value."""
+    expected = np.asarray(written, dtype=np.float32).astype(np.float64)
+    nan = np.isnan(expected)
+    assert decoded.dtype == np.float32
+    assert np.array_equal(np.isnan(decoded), nan)
+    error = np.abs(decoded[~nan].astype(np.float64) - expected[~nan])
+    assert np.all(error <= scale / 2 + np.spacing(np.abs(expected[~nan]).astype(np.float32)))
+
+
+def _encoding_of(key, sensors):
+    return MANDATORY_TELEMETRY_ENCODINGS.get(key) or next(s.encoding for s in sensors if s.key == key)
+
+
+@allure.story("Encoding round trip")
+@allure.title("Values read back within half a step at order {order}, integers exactly")
+@pytest.mark.parametrize("order", [0, 1, 2])
+def test_encoded_round_trip(tmp_path, order):
+    """Write a smooth float array at scale 0.01 and an integer array at scale 1, both at the given order, as v2.
+
+    Expected: the float array reads back within scale / 2 of what was written, and the integer array
+    exactly."""
+    t = np.arange(2000)
+    telemetry = {
+        "lap_distance": t * 2.5 - 40.0,
+        "lap_time_ms": t * 17.0,
+        "widget_speed": 150 + 120 * np.sin(t / 90) + np.sin(t * 7.3) * 0.37,
+        "gizmo_count": np.repeat(np.arange(-500, 500, 50), 100).astype(float),
+    }
+    sensors = [_sensor("widget_speed", 0.01, order), _sensor("gizmo_count", 1, order)]
+    dest = tmp_path / "session.pngt"
+    _write_one_lap(dest, telemetry, sensors)
+
+    decoded = read_lap_telemetry(dest, 1, 1)
+    _assert_within_bound(decoded["widget_speed"], telemetry["widget_speed"], 0.01)
+    assert np.array_equal(decoded["gizmo_count"], telemetry["gizmo_count"])
+
+
+@allure.story("Integer width")
+@allure.title("An encoded range reaching {value} is stored as {dtype}")
+@pytest.mark.parametrize(("value", "dtype"), [
+    (127, "|i1"), (128, "<i2"), (-128, "|i1"), (-129, "<i2"),
+    (32767, "<i2"), (32768, "<i4"), (-32768, "<i2"), (-32769, "<i4"),
+])
+def test_narrowest_integer_width(tmp_path, value, dtype):
+    """Write an array holding 0 and `value` at scale 1, order 0, as v2.
+
+    Expected: it is stored in the narrowest of int8, int16 and int32 that holds both, and reads back
+    exactly."""
+    telemetry = {"lap_distance": [0.0, 1.0], "lap_time_ms": [0.0, 17.0], "gizmo_count": [0.0, float(value)]}
+    dest = tmp_path / "session.pngt"
+    _write_one_lap(dest, telemetry, [_sensor("gizmo_count", 1, 0)])
+
+    assert _stored(dest)["gizmo_count"].dtype.str == dtype
+    assert read_lap_telemetry(dest, 1, 1)["gizmo_count"].tolist() == [0.0, float(value)]
+
+
+@allure.story("NaN samples")
+@allure.title("NaN samples read back where they were, and a lap without any has no NaN entry")
+def test_nan_indices_round_trip(tmp_path):
+    """Write a v2 lap with one array partly NaN (leading, inner and trailing), one all NaN, and the
+    mandatory columns with none.
+
+    Expected: NaN reads back at exactly the written indices, other values within the bound, and only
+    the two arrays with NaN get a `.nan.npy` entry."""
+    nan = float("nan")
+    telemetry = {
+        "lap_distance": [0.0, 10.0, 20.0, 30.0, 40.0, 50.0],
+        "lap_time_ms": [0.0, 17.0, 34.0, 51.0, 68.0, 85.0],
+        "widget_speed": [nan, 1.5, nan, nan, 4.25, nan],
+        "gizmo.left.temp": [nan] * 6,
+    }
+    sensors = [_sensor("widget_speed", 0.01, 1), _sensor("gizmo.left.temp", 0.1, 2)]
+    dest = tmp_path / "session.pngt"
+    _write_one_lap(dest, telemetry, sensors)
+
+    stored = _stored(dest)
+    assert stored["widget_speed.nan"].tolist() == [0, 2, 3, 5]
+    assert stored["gizmo.left.temp.nan"].tolist() == list(range(6))
+    assert stored["widget_speed.nan"].dtype.str == "<u4"
+    assert set(stored) == {"lap_distance", "lap_time_ms", "widget_speed", "gizmo.left.temp",
+                           "widget_speed.nan", "gizmo.left.temp.nan"}
+    decoded = read_lap_telemetry(dest, 1, 1)
+    assert set(decoded) == {"lap_distance", "lap_time_ms", "widget_speed", "gizmo.left.temp"}
+    _assert_within_bound(decoded["widget_speed"], telemetry["widget_speed"], 0.01)
+    assert np.isnan(decoded["gizmo.left.temp"]).all()
+
+
+@allure.story("Format version")
+@allure.title("The header and manifest carry the written format version ({format_version})")
+@pytest.mark.parametrize("format_version", [1, 2])
+def test_format_version_written(tmp_path, format_version):
+    """Write the sample session at each format version.
+
+    Expected: header.json names the version. v1 stores float32 arrays and a manifest without encodings;
+    v2 stores integer arrays and a manifest with every sensor's and mandatory column's encoding."""
+    dest = tmp_path / "session.pngt"
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
+                  format_version=format_version)
+
+    with zipfile.ZipFile(dest) as zf:
+        assert json.loads(zf.read("header.json"))["version"] == format_version
+        manifest = json.loads(zf.read("manifest.json"))
+    dtypes = {array.dtype.str for array in _stored(dest).values()}
+    if format_version == 1:
+        assert "mandatory_channels" not in manifest
+        assert all("encoding" not in entry for entry in manifest["sensors"].values())
+        assert dtypes == {"<f4"}
+    else:
+        assert manifest["mandatory_channels"]["lap_distance"] == {"encoding": {"scale": 0.01, "order": 2}}
+        assert manifest["sensors"]["widget_speed"]["encoding"] == {"scale": 0.01, "order": 1}
+        assert dtypes <= {"|i1", "<i2", "<i4", "<u4"}
+
+
+@allure.story("Format version")
+@allure.title("write_session() writes v1 unless asked for v2")
+def test_default_format_version_is_1(tmp_path):
+    """Write the sample session without naming a format version.
+
+    Expected: a v1 file."""
+    dest = tmp_path / "session.pngt"
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
+
+    assert read_manifest(dest).version == 1
+
+
+@allure.story("Format version")
+@allure.title("write_session() refuses format version {format_version} and writes nothing")
+@pytest.mark.parametrize("format_version", [0, 3])
+def test_write_rejects_unknown_format_version(tmp_path, format_version):
+    """Ask write_session() for a format version it can't write.
+
+    Expected: ValueError, and no file at the destination."""
+    dest = tmp_path / "session.pngt"
+    with pytest.raises(ValueError, match="format version"):
+        write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
+                      format_version=format_version)
+    assert list(tmp_path.iterdir()) == []
+
+
+@allure.story("Unencodable samples")
+@allure.title("Unencodable samples are written as NaN and printed ({case})")
+@pytest.mark.parametrize("case", ["past int32", "past the order 1 limit", "past the order 2 limit", "+inf", "-inf"])
+def test_unencodable_samples_written_as_nan(tmp_path, capsys, case):
+    """Write a v2 lap whose array has two samples its encoding can't hold, next to a NaN and finite values.
+    The limit is int32 halved per order, so a value of 3e9 fails at order 0, 1.5e9 at order 1 and 6e8 at
+    order 2, and infinity at any order.
+
+    Expected: the write succeeds, the two samples read back as NaN with the existing NaN, every other value
+    reads back exactly, and one stdout line names the file, the driver, lap and array, and a count of 2."""
+    bad, order = {"past int32": (3e9, 0), "past the order 1 limit": (-1.5e9, 1), "past the order 2 limit": (6e8, 2),
+                  "+inf": (float("inf"), 1), "-inf": (float("-inf"), 2)}[case]
+    nan = float("nan")
+    values = [5.0, bad, 7.0, nan, bad, -3.0]
+    telemetry = {"lap_distance": [0.0, 1.0, 2.0, 3.0, 4.0, 5.0], "lap_time_ms": [0.0, 17.0, 34.0, 51.0, 68.0, 85.0],
+                 "gizmo_count": values}
+    dest = tmp_path / "session.pngt"
+    _write_one_lap(dest, telemetry, [_sensor("gizmo_count", 1, order)])
+
+    assert capsys.readouterr().out == f"{dest}: wrote 2 unencodable sample(s) as NaN: driver 1 lap 1 gizmo_count x2\n"
+    decoded = read_lap_telemetry(dest, 1, 1)["gizmo_count"]
+    assert np.isnan(decoded).tolist() == [False, True, False, True, True, False]
+    assert decoded[[0, 2, 5]].tolist() == [5.0, 7.0, -3.0]
+    assert list(tmp_path.iterdir()) == [dest]
+
+
+@allure.story("Unencodable samples")
+@allure.title("Values at the order {order} limit, alternating in sign, read back exactly")
+@pytest.mark.parametrize("order", [0, 1, 2])
+def test_values_at_the_limit_round_trip(tmp_path, capsys, order):
+    """Write a v2 lap alternating in sign at the largest float32 within int32 max >> order, at scale 1: the
+    largest differences that order can produce.
+
+    Expected: nothing is printed, the array is stored as int32, and it reads back exactly."""
+    # The limit itself rounds up to a power of two in float32
+    top = float(np.nextafter(np.float32(INT32_MAX >> order), np.float32(0)))
+    assert top <= INT32_MAX >> order
+    values = [top, -top, top, -top]
+    telemetry = {"lap_distance": [0.0, 1.0, 2.0, 3.0], "lap_time_ms": [0.0, 17.0, 34.0, 51.0], "gizmo_count": values}
+    dest = tmp_path / "session.pngt"
+    _write_one_lap(dest, telemetry, [_sensor("gizmo_count", 1, order)])
+
+    assert capsys.readouterr().out == ""
+    assert _stored(dest)["gizmo_count"].dtype.str == "<i4"
+    assert read_lap_telemetry(dest, 1, 1)["gizmo_count"].astype(np.float64).tolist() == values
+
+
+@allure.story("Unencodable samples")
+@allure.title("A v{format_version} write prints nothing when every value fits")
+@pytest.mark.parametrize("format_version", [1, 2])
+def test_nothing_printed_without_unencodable_samples(tmp_path, capsys, format_version):
+    """Write the sample session, whose values all fit their encodings, at each format version.
+
+    Expected: nothing on stdout."""
+    write_session(tmp_path / "session.pngt", sample_session(), sample_sensors(), sample_drivers(),
+                  sample_driver_data(), format_version=format_version)
+
+    assert capsys.readouterr().out == ""
+
+
+@allure.story("Unencodable samples")
+@allure.title("The unencodable line names 10 arrays and counts the rest")
+def test_unencodable_line_capped(tmp_path, capsys):
+    """Write a v2 lap with 12 arrays, each holding one infinite sample.
+
+    Expected: one stdout line with a total of 12, the first 10 arrays by name, and "and 2 more"."""
+    keys = [f"gizmo_{i:02}" for i in range(12)]
+    telemetry = {"lap_distance": [0.0, 1.0], "lap_time_ms": [0.0, 17.0], **{key: [1.0, float("inf")] for key in keys}}
+    dest = tmp_path / "session.pngt"
+    _write_one_lap(dest, telemetry, [_sensor(key, 1, 1) for key in keys])
+
+    named = ", ".join(f"driver 1 lap 1 {key} x1" for key in keys[:10])
+    assert capsys.readouterr().out == f"{dest}: wrote 12 unencodable sample(s) as NaN: {named}, and 2 more\n"
+
+
+@allure.story("Lap decoding")
+@allure.title("A v1 lap reads back exactly as stored")
+def test_v1_lap_decodes_to_stored_values(tmp_path):
+    """Write the sample session as v1, which reads with DEFAULT_ENCODING.
+
+    Expected: every lap's arrays equal the stored float32 arrays bit for bit, NaN included, as the
+    reader before v2 returned them."""
+    dest = tmp_path / "session.pngt"
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(), format_version=1)
+
+    for lap_number in (1, 2, 3):
+        decoded, stored = read_lap_telemetry(dest, 1, lap_number), _stored(dest, lap_number)
+        assert decoded.keys() == stored.keys()
+        for key, values in stored.items():
+            assert decoded[key].dtype == values.dtype == np.float32
+            assert np.array_equal(decoded[key], values, equal_nan=True)
+
+
+@allure.story("Lap decoding")
+@allure.title("decode_lap() on served lap bytes equals read_lap_telemetry() (format version {format_version})")
+@pytest.mark.parametrize("format_version", [1, 2])
+def test_decode_lap_matches_read_lap_telemetry(tmp_path, format_version):
+    """Decode each lap's bytes from read_lap_npz_bytes() with the file's read_manifest().
+
+    Expected: the same arrays read_lap_telemetry() returns, NaN included."""
+    dest = tmp_path / "session.pngt"
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
+                  format_version=format_version)
+    manifest = read_manifest(dest)
+
+    for lap_number in (1, 2, 3):
+        decoded = decode_lap(read_lap_npz_bytes(dest, 1, lap_number), manifest)
+        expected = read_lap_telemetry(dest, 1, lap_number)
+        assert decoded.keys() == expected.keys()
+        assert all(np.array_equal(decoded[key], expected[key], equal_nan=True) for key in expected)
+
+
+@allure.story("Encoding round trip")
+@allure.title("v1 and v2 files of the same lap agree within the bound (lap starts at {start_m} m)")
+@pytest.mark.parametrize("start_m", [0.0, -250.0])
+def test_v1_and_v2_agree_within_bound(tmp_path, start_m):
+    """Write one long lap (to 7004 m, Spa's length) as v1 and as v2, starting at the line or before it.
+    The lap has float, integer and NaN samples in every sample sensor.
+
+    Expected: each v2 array is within its encoding's scale / 2 of the v1 array, NaN at the same indices."""
+    rng = np.random.default_rng(7)
+    n = 6000
+    t = np.arange(n)
+    speed = 150 + 120 * np.sin(t / 300) + rng.normal(0, 0.2, n)
+    speed[[0, 1500, 1501, n - 1]] = np.nan
+    telemetry = {
+        "lap_distance": np.linspace(start_m, 7004.0, n) + rng.uniform(0, 0.3, n),
+        "lap_time_ms": np.round(np.linspace(0, 105_000, n)),
+        "widget_speed": speed,
+        "gizmo_state": np.repeat(np.arange(1, 9), n // 8).astype(float),
+        "gizmo.left.temp": 85 + 10 * np.sin(t / 900) + rng.normal(0, 0.05, n),
+    }
+    sensors = sample_sensors()
+    v1, v2 = tmp_path / "v1.pngt", tmp_path / "v2.pngt"
+    _write_one_lap(v1, telemetry, sensors, format_version=1)
+    _write_one_lap(v2, telemetry, sensors, format_version=2)
+
+    from_v1, from_v2 = read_lap_telemetry(v1, 1, 1), read_lap_telemetry(v2, 1, 1)
+    assert from_v1.keys() == from_v2.keys() == telemetry.keys()
+    for key in telemetry:
+        _assert_within_bound(from_v2[key], from_v1[key], _encoding_of(key, sensors).scale)
+
+
+@allure.story("Manifest encodings")
+@allure.title("A v2 manifest missing an encoding is rejected ({case})")
+@pytest.mark.parametrize("case", ["sensor without encoding", "no mandatory_channels",
+                                  "mandatory column without encoding", "invalid order", "invalid scale"])
+def test_v2_manifest_without_encoding_raises(tmp_path, case):
+    """Edit a v2 file's manifest.json: drop a sensor's encoding, the mandatory_channels section or a
+    column's entry in it, or give a sensor order 3 or scale 0.
+
+    Expected: InvalidManifestError from read_session()."""
+    dest = tmp_path / "session.pngt"
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(), format_version=2)
+
+    def patch_manifest(name, data):
+        if name != "manifest.json":
+            return data
+        manifest = json.loads(data)
+        if case == "sensor without encoding":
+            del manifest["sensors"]["widget_speed"]["encoding"]
+        elif case == "no mandatory_channels":
+            del manifest["mandatory_channels"]
+        elif case == "mandatory column without encoding":
+            del manifest["mandatory_channels"]["lap_time_ms"]
+        elif case == "invalid order":
+            manifest["sensors"]["widget_speed"]["encoding"]["order"] = 3
+        else:
+            manifest["sensors"]["widget_speed"]["encoding"]["scale"] = 0
+        return json.dumps(manifest).encode()
+
+    patched = tmp_path / "patched.pngt"
+    _rebuild_zip(dest, patched, patch_entry=patch_manifest)
+    with pytest.raises(InvalidManifestError):
+        read_session(patched)
+
+
+@allure.story("Lap decoding")
+@allure.title("A lap array stored in a way its format version doesn't allow is rejected ({case})")
+@pytest.mark.parametrize("case", ["float32 in a v2 lap", "int16 in a v1 lap", "NaN index past the end"])
+def test_lap_with_disallowed_storage_raises(tmp_path, case):
+    """Rewrite lap 1's widget_speed: as float32 in a v2 file, as int16 in a v1 file, or with a NaN index
+    beyond the array in a v2 file.
+
+    Expected: CorruptedTelemetryError naming widget_speed."""
+    format_version = 1 if case == "int16 in a v1 lap" else 2
+    dest = tmp_path / "session.pngt"
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
+                  format_version=format_version)
+
+    def patch_lap1_npz(name, data):
+        if name != "drivers/01/lap_001.npz":
+            return data
+        with np.load(BytesIO(data)) as npz:
+            arrays = {arr_name: npz[arr_name] for arr_name in npz.files}
+        if case == "float32 in a v2 lap":
+            arrays["widget_speed"] = arrays["widget_speed"].astype("<f4")
+        elif case == "int16 in a v1 lap":
+            arrays["widget_speed"] = np.nan_to_num(arrays["widget_speed"]).astype("<i2")
+        else:
+            arrays["widget_speed.nan"] = np.array([99], dtype="<u4")
+        buf = BytesIO()
+        np.savez(buf, **arrays)
+        return buf.getvalue()
+
+    patched = tmp_path / "patched.pngt"
+    _rebuild_zip(dest, patched, patch_entry=patch_lap1_npz)
+    with pytest.raises(CorruptedTelemetryError, match="widget_speed"):
+        read_lap_telemetry(patched, 1, 1)
+
+
+@allure.story("Manifest encodings")
+@allure.title("An invalid encoding is refused: {case}")
+@pytest.mark.parametrize("case", ["order 3", "order -1", "scale 0", "scale -1", "scale nan", "scale inf",
+                                  "range past int32", "range past the order 2 limit"])
+def test_invalid_encoding_rejected(case):
+    """Build a SensorEncoding with an order outside 0-2 or a scale that isn't a finite positive number, or a
+    SensorConfig whose range doesn't fit int32 at its scale, or fits int32 but not int32 max >> order.
+
+    Expected: ValueError at construction."""
+    with pytest.raises(ValueError):
+        if case.startswith("range"):
+            scale, order, high = (0.001, 1, 3e6) if case == "range past int32" else (1, 2, 6e8)
+            SensorConfig(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS,
+                         encoding=SensorEncoding(scale=scale, order=order), range=(0, high))
+        else:
+            what, value = case.split()
+            SensorEncoding(scale=float(value) if what == "scale" else 1, order=int(value) if what == "order" else 0)

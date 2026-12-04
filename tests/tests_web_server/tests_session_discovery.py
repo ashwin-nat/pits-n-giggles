@@ -33,16 +33,19 @@ import json
 import logging
 from pathlib import Path
 
+import allure
 import pytest
 
 from apps.web.session_discovery import (CACHE_FILE, _normalize_saved_at,
                                         build_session_list, load_session_json,
                                         parse_filename, to_slug)
 from lib.logger import PngLogger
-from lib.pngt import (CompletedLap, DriverExportData, DriverRecord,
+from lib.pngt import (DEFAULT_ENCODING, CompletedLap, DriverExportData, DriverRecord,
                       LapMetadata, SensorConfig, SensorType, SessionDataEntry,
                       SessionMetadata, TrackInfo, write_session,
                       write_session_data_only)
+
+pytestmark = [allure.epic("Web app"), allure.feature("Session discovery")]
 
 # ----------------------------------------------------------------------------------------------------------------------
 
@@ -82,7 +85,8 @@ def _lap_session():
 
 
 def _lap_sensors():
-    return [SensorConfig(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS)]
+    return [SensorConfig(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS,
+                         encoding=DEFAULT_ENCODING)]
 
 
 def _lap_drivers():
@@ -114,11 +118,13 @@ async def _build(session_dir: Path) -> list:
 
 # -------------------------------------- parse_filename ----------------------------------------------------------------
 
+@allure.story("Filename parsing")
 def test_parse_filename_reads_a_well_formed_name():
     meta = parse_filename(Path(_GOOD_NAME))
     assert meta == {'sessionType': 'Race', 'track': 'Sakhir', 'date': _EXPECTED_DATE}
 
 
+@allure.story("Filename parsing")
 def test_parse_filename_handles_multi_word_session_types():
     meta = parse_filename(Path('Short_Qualifying_Zandvoort_2026_02_07_11_33_48.json'))
     assert meta['sessionType'] == 'Short Qualifying'
@@ -133,6 +139,7 @@ def test_parse_filename_handles_multi_word_session_types():
     'Race_Spa_2026_08_31_01_58.json',      # truncated date
     'one_two_three_four_five_six.json',    # six segments, but not digits
 ])
+@allure.story("Filename parsing")
 def test_parse_filename_never_raises_on_a_non_conforming_name(name):
     """Filenames are user-editable, so this must degrade rather than raise."""
     meta = parse_filename(Path(name))
@@ -153,12 +160,14 @@ def test_parse_filename_never_raises_on_a_non_conforming_name(name):
     ('', ''),
     (None, ''),
 ])
+@allure.story("Filename parsing")
 def test_normalize_saved_at(saved_at, expected):
     assert _normalize_saved_at(saved_at) == expected
 
 
 # -------------------------------------- build_session_list ------------------------------------------------------------
 
+@allure.story("Session list")
 async def test_renaming_a_save_preserves_all_of_its_metadata(tmp_path):
     """The filename is cosmetic: metadata comes from inside the file."""
     _write(tmp_path, _GOOD_NAME, _save())
@@ -173,6 +182,7 @@ async def test_renaming_a_save_preserves_all_of_its_metadata(tmp_path):
     assert renamed['date'] == _EXPECTED_DATE
 
 
+@allure.story("Session list")
 async def test_one_unparseable_file_does_not_take_down_the_others(tmp_path):
     """The reported bug: a single bad name aborted the entire build."""
     _write(tmp_path, _GOOD_NAME, _save())
@@ -187,6 +197,7 @@ async def test_one_unparseable_file_does_not_take_down_the_others(tmp_path):
     assert good['track'] == 'Sakhir'
 
 
+@allure.story("Session list")
 async def test_cache_is_written_even_when_a_file_is_unparseable(tmp_path):
     """Aborting before the cache write made every startup re-parse the whole directory."""
     _write(tmp_path, _GOOD_NAME, _save())
@@ -197,6 +208,7 @@ async def test_cache_is_written_even_when_a_file_is_unparseable(tmp_path):
     assert (tmp_path / CACHE_FILE).exists()
 
 
+@allure.story("Session list")
 async def test_entries_always_carry_a_sortable_date(tmp_path):
     """A blank date would silently sink the session to the bottom of the list."""
     _write(tmp_path, 'notes.json', {'hello': 'world'})
@@ -207,6 +219,7 @@ async def test_entries_always_carry_a_sortable_date(tmp_path):
     assert entry['date'] != ''
 
 
+@allure.story("Session list")
 async def test_in_file_timestamp_wins_over_a_contradictory_filename(tmp_path):
     """`debug.timestamp` is authoritative; the filename's date is only a fallback."""
     _write(tmp_path, 'Race_Sakhir_1999_01_01_00_00_00.json', _save())
@@ -216,6 +229,7 @@ async def test_in_file_timestamp_wins_over_a_contradictory_filename(tmp_path):
     assert entry['date'] == _EXPECTED_DATE
 
 
+@allure.story("Session list")
 async def test_filename_date_is_used_when_the_save_has_no_timestamp(tmp_path):
     """Older saves predate the debug block - they must still order correctly."""
     payload = _save()
@@ -242,6 +256,7 @@ def _container(directory: Path, name: str, payload=None, *, lap_telemetry: bool 
     return path
 
 
+@allure.story("Containers")
 async def test_session_data_only_container_is_listed(tmp_path):
     _container(tmp_path, _GOOD_NAME.replace('.json', '.pngt'), _save())
 
@@ -252,6 +267,7 @@ async def test_session_data_only_container_is_listed(tmp_path):
     assert sessions[0]['validLapCount'] == 1
 
 
+@allure.story("Containers")
 async def test_container_with_lap_telemetry_is_listed_by_its_session_data(tmp_path):
     _container(tmp_path, _GOOD_NAME.replace('.json', '.pngt'), _save(), lap_telemetry=True)
 
@@ -260,6 +276,7 @@ async def test_container_with_lap_telemetry_is_listed_by_its_session_data(tmp_pa
     assert [s['track'] for s in sessions] == ['Sakhir']
 
 
+@allure.story("Containers")
 async def test_container_without_session_data_is_not_listed(tmp_path):
     """A lap recording on its own is the lap analyzer's file, not a save-viewer session."""
     _container(tmp_path, 'Race_Spa_2026_08_31_01_58_46.pngt', lap_telemetry=True)
@@ -270,6 +287,7 @@ async def test_container_without_session_data_is_not_listed(tmp_path):
     assert [s['track'] for s in sessions] == ['Sakhir']
 
 
+@allure.story("Containers")
 async def test_loose_json_and_container_are_listed_together(tmp_path):
     _write(tmp_path, _GOOD_NAME, _save())
     _container(tmp_path, 'Race_Spa_2026_09_01_01_58_46.pngt', _save(), lap_telemetry=True)
@@ -277,6 +295,7 @@ async def test_loose_json_and_container_are_listed_together(tmp_path):
     assert len(await _build(tmp_path)) == 2
 
 
+@allure.story("Containers")
 async def test_container_session_data_loads_by_slug(tmp_path, monkeypatch):
     # The minimal payload is not a full save, so skip the derived-field recompute
     monkeypatch.setattr('apps.web.session_discovery.check_recompute_json', lambda _data: False)
@@ -290,12 +309,14 @@ async def test_container_session_data_loads_by_slug(tmp_path, monkeypatch):
     assert data['session-info']['track-id'] == 'Sakhir'
 
 
+@allure.story("Containers")
 async def test_load_session_json_none_for_container_without_session_data(tmp_path):
     path = _container(tmp_path, 'Race_Spa_2026_08_31_01_58_46.pngt', lap_telemetry=True)
 
     assert await load_session_json(tmp_path, {'x': path.name}, 'x') is None
 
 
+@allure.story("Containers")
 async def test_corrupt_container_does_not_take_down_the_others(tmp_path):
     (tmp_path / 'Race_Spa_2026_09_01_01_58_46.pngt').write_bytes(b'not a zip')
     _write(tmp_path, _GOOD_NAME, _save())

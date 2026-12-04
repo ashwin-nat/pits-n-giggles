@@ -33,8 +33,9 @@ import pytest
 # Add the parent directory to the Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from lib.pngt import (BaseTelemetrySnapshot, CompletedLap, DriverTelemetryRecorder,
-                      LapMetadata, RecordedSensor, SensorConfig, SensorType)
+from lib.pngt import (DEFAULT_ENCODING, BaseTelemetrySnapshot, CompletedLap,
+                      DriverTelemetryRecorder, LapMetadata, RecordedSensor,
+                      SensorConfig, SensorType)
 from lib.pngt.recorder import _INITIAL_CAPACITY
 
 pytestmark = [allure.epic("Lap telemetry recording"), allure.feature("Driver telemetry recorder")]
@@ -72,9 +73,11 @@ def _sensors() -> list[RecordedSensor[_FakeSnapshot]]:
     flashback/export logic -- a real one (e.g. apps/backend's F1_SENSORS) is
     domain-specific and belongs with whatever code builds the real snapshot."""
     return [
-        RecordedSensor(SensorConfig(key="speed", label="Speed", unit="u/s", type=SensorType.CONTINUOUS),
+        RecordedSensor(SensorConfig(key="speed", label="Speed", unit="u/s", type=SensorType.CONTINUOUS,
+                                    encoding=DEFAULT_ENCODING),
                        field="speed"),
-        RecordedSensor(SensorConfig(key="gear", label="Gear", unit="", type=SensorType.DISCRETE),
+        RecordedSensor(SensorConfig(key="gear", label="Gear", unit="", type=SensorType.DISCRETE,
+                                    encoding=DEFAULT_ENCODING),
                        field="gear"),
     ]
 

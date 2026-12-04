@@ -37,21 +37,27 @@ from .exceptions import (InvalidHeaderError, MalformedSessionError,
 # -------------------------------------- CONSTANTS ----------------------------------------------------------------------
 
 HEADER_FORMAT = "pngt"
-HEADER_VERSION = 1
+READABLE_VERSIONS = (1, 2)
+WRITE_VERSION = 1
 HEADER_ENTRY = "header.json"
 SENSOR_MANIFEST_ENTRY = "manifest.json"
 ZIP_MAGIC = b"PK\x03\x04"
 CONTENT_LAP_TELEMETRY = "lap_telemetry"
 CONTENT_SESSION_DATA = "session_data"
+# v2 manifest.json section holding the mandatory columns' encodings
+MANIFEST_MANDATORY_CHANNELS = "mandatory_channels"
+# Inside a v2 lap .npz, `<key>.nan.npy` holds an array's NaN indices
+NAN_SUFFIX = ".nan"
 
 # -------------------------------------- FUNCTIONS ----------------------------------------------------------------------
 
-def build_header(session_data: Optional[SessionDataEntry], has_lap_telemetry: bool) -> dict:
+def build_header(session_data: Optional[SessionDataEntry], has_lap_telemetry: bool,
+                 version: int = WRITE_VERSION) -> dict:
     """header.json's content. `contents` names every section and where its entries are, with None for
     one the file does not hold. A file without `contents` is an older lap-telemetry-only one."""
     return {
         "format": HEADER_FORMAT,
-        "version": HEADER_VERSION,
+        "version": version,
         "contents": {
             CONTENT_LAP_TELEMETRY: dataclasses.asdict(LapTelemetryPaths()) if has_lap_telemetry else None,
             CONTENT_SESSION_DATA: {"path": session_data.entry_name} if session_data else None,
@@ -103,11 +109,17 @@ def validate_pngt_zip(path: Union[Path, str]) -> zipfile.ZipFile:
         raise UnsupportedFormatError(path, actual_format)
 
     actual_version = header["version"]
-    if actual_version != HEADER_VERSION:
+    # Reject a JSON true: Python treats it as 1 and would accept it, but the JS reader would not
+    if isinstance(actual_version, bool) or actual_version not in READABLE_VERSIONS:
         zf.close()
-        raise UnsupportedVersionError(path, actual_version, HEADER_VERSION)
+        raise UnsupportedVersionError(path, actual_version, READABLE_VERSIONS)
 
     return zf
+
+
+def read_version(zf: zipfile.ZipFile) -> int:
+    """header.json's version, from an archive validate_pngt_zip() has accepted."""
+    return json.loads(zf.read(HEADER_ENTRY))["version"]
 
 
 def read_contents_from_zip(zf: zipfile.ZipFile, path: Union[Path, str]) -> PngtContents:

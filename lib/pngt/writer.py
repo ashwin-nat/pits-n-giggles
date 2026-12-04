@@ -30,12 +30,20 @@ from typing import Optional, Union
 
 import numpy as np
 
-from .archive import (build_header, recompute_totals, session_best_to_dict,
-                      write_json)
+from .archive import (MANIFEST_MANDATORY_CHANNELS, NAN_SUFFIX,
+                      READABLE_VERSIONS, WRITE_VERSION, build_header,
+                      recompute_totals, session_best_to_dict, write_json)
 from .completeness import measure_lap_coverage
-from .dto import (MANDATORY_TELEMETRY_KEYS, CompletedLap, DriverExportData,
-                  DriverRecord, LapTelemetryPaths, SensorConfig,
+from .dto import (MANDATORY_TELEMETRY_ENCODINGS, MANDATORY_TELEMETRY_KEYS,
+                  CompletedLap, DriverExportData, DriverRecord,
+                  LapTelemetryPaths, SensorConfig, SensorEncoding,
                   SessionDataEntry, SessionMetadata)
+
+# -------------------------------------- CONSTANTS ---------------------------------------------------------------------
+
+_LAP_DEFLATE_LEVEL = 1
+_UNENCODABLE_PRINT_LIMIT = 10 # Arrays named in the unencodable line; the rest are counted
+_INT_DTYPES = tuple(np.dtype(dtype) for dtype in ("|i1", "<i2", "<i4"))
 
 # -------------------------------------- FUNCTIONS ----------------------------------------------------------------------
 
@@ -46,6 +54,7 @@ def write_session(
     drivers: list[DriverRecord],
     driver_data: dict[int, DriverExportData],
     session_data: Optional[SessionDataEntry] = None,
+    format_version: int = WRITE_VERSION,
 ) -> Path:
     """Writes a complete .pngt file to dest_path.
 
@@ -53,9 +62,14 @@ def write_session(
     telemetry and listed in header.json's `contents`. `contents` is always written,
     with `session_data` null when omitted.
 
+    `format_version` 1 stores every array float32. 2 stores each array by its sensor's
+    `encoding` (the mandatory columns by MANDATORY_TELEMETRY_ENCODINGS), recorded in
+    manifest.json, and writes a sample the encoding can't hold (infinite, or too large for
+    int32) as NaN, printing one line that lists them (the launcher logs a subsystem's
+    stdout). Either way NaN is the only missing value.
+
     `sensors` is a top-level parameter, not part of `session` -- it maps to its own
-    manifest.json entry. Every sensor is stored float32; NaN is the only missing
-    value. `drivers` must include every driver, including restricted-telemetry
+    manifest.json entry. `drivers` must include every driver, including restricted-telemetry
     ones; `driver_data` must have an entry for each driver whose telemetry was
     recorded -- that presence is what makes a driver "public" on disk, there is no
     separate flag to set.
@@ -69,14 +83,19 @@ def write_session(
     Raises ValueError for anything that spans two independently-constructed
     arguments and so can't be caught by a constructor: a duplicate sensor key, an
     unregistered sensor key in a lap's telemetry, or a driver_data entry for a
-    driver_index not present in `drivers`. session_type and tyre_compound are NOT
-    validated against a fixed set -- see _validate_lap.
+    driver_index not present in `drivers`, or a format_version it can't write. session_type
+    and tyre_compound are NOT validated against a fixed set -- see _validate_lap.
     """
     dest_path = Path(dest_path)
     paths = LapTelemetryPaths()
 
+    if format_version not in READABLE_VERSIONS:
+        raise ValueError(f"Can't write format version {format_version!r}; expected one of {READABLE_VERSIONS}")
     _validate_sensors(sensors)
     _validate_driver_data(sensors, drivers, driver_data)
+    encodings = None
+    if format_version >= 2:
+        encodings = {**MANDATORY_TELEMETRY_ENCODINGS, **{sensor.key: sensor.encoding for sensor in sensors}}
 
     driver_laps: dict[int, list[tuple[CompletedLap, bool]]] = {}
     driver_lap_dicts: dict[int, list[dict]] = {}
@@ -90,28 +109,36 @@ def write_session(
 
     laps_count, session_best = recompute_totals(driver_lap_dicts.items())
 
+    unencodable: list[tuple[int, int, str, int]] = [] # (driver_index, lap_number, key, count)
     tmp_path = dest_path.with_name(dest_path.name + ".tmp")
-    with zipfile.ZipFile(tmp_path, "w") as zf:
-        write_json(zf, "header.json", build_header(session_data, has_lap_telemetry=True))
-        if session_data is not None:
-            _write_session_data(zf, session_data)
-        write_json(zf, paths.sensor_manifest, {
-            "sensors": {
-                sensor.key: _sensor_manifest_entry(sensor)
-                for sensor in sensors
-            }
-        })
-        write_json(zf, paths.session, _session_to_dict(session, laps_count, session_best))
-        write_json(zf, paths.drivers, {
-            "drivers": [_driver_to_dict(d, d.driver_index in driver_data) for d in drivers]
-        })
+    try:
+        with zipfile.ZipFile(tmp_path, "w") as zf:
+            write_json(zf, "header.json", build_header(session_data, has_lap_telemetry=True, version=format_version))
+            if session_data is not None:
+                _write_session_data(zf, session_data)
+            write_json(zf, paths.sensor_manifest, _manifest(sensors, with_encodings=encodings is not None))
+            write_json(zf, paths.session, _session_to_dict(session, laps_count, session_best))
+            write_json(zf, paths.drivers, {
+                "drivers": [_driver_to_dict(d, d.driver_index in driver_data) for d in drivers]
+            })
 
-        for driver_index, laps in driver_laps.items():
-            write_json(zf, paths.laps_entry(driver_index), {"laps": driver_lap_dicts[driver_index]})
-            for lap, _ in laps:
-                _write_lap_npz(zf, paths.lap_entry(driver_index, lap.metadata.lap_number), lap)
+            for driver_index, laps in driver_laps.items():
+                write_json(zf, paths.laps_entry(driver_index), {"laps": driver_lap_dicts[driver_index]})
+                for lap, _ in laps:
+                    lap_number = lap.metadata.lap_number
+                    name = paths.lap_entry(driver_index, lap_number)
+                    if encodings is None:
+                        _write_lap_npz(zf, name, lap)
+                        continue
+                    unencodable.extend((driver_index, lap_number, key, count)
+                                       for key, count in _write_encoded_lap_npz(zf, name, lap, encodings).items())
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
     os.replace(tmp_path, dest_path)
+    if unencodable:
+        _print_unencodable(dest_path, unencodable)
     return dest_path
 
 
@@ -150,6 +177,17 @@ def write_container(
     return write_session_data_only(dest_path, session_data)
 
 
+def _print_unencodable(dest_path: Path, unencodable: list[tuple[int, int, str, int]]) -> None:
+    """One stdout line: the total, then (driver_index, lap_number, key, count) for up to _UNENCODABLE_PRINT_LIMIT
+    arrays. Flushed, as a process pool worker may exit before stdout would be."""
+    shown = unencodable[:_UNENCODABLE_PRINT_LIMIT]
+    details = ", ".join(f"driver {driver} lap {lap} {key} x{count}" for driver, lap, key, count in shown)
+    if len(unencodable) > len(shown):
+        details += f", and {len(unencodable) - len(shown)} more"
+    total = sum(count for *_, count in unencodable)
+    print(f"{dest_path}: wrote {total} unencodable sample(s) as NaN: {details}", flush=True)
+
+
 def _write_session_data(zf: zipfile.ZipFile, session_data: SessionDataEntry) -> None:
     zf.writestr(session_data.entry_name, session_data.payload, compress_type=zipfile.ZIP_DEFLATED)
 
@@ -163,12 +201,30 @@ def _default_good_flags(laps: list[CompletedLap]) -> list[bool]:
     return [lap is fastest for lap in laps]
 
 
-def _sensor_manifest_entry(sensor: SensorConfig) -> dict:
+def _manifest(sensors: list[SensorConfig], with_encodings: bool) -> dict:
+    """manifest.json's content. v2 (`with_encodings`) adds each sensor's encoding and the mandatory columns'."""
+    manifest = {"sensors": {sensor.key: _sensor_manifest_entry(sensor, with_encodings) for sensor in sensors}}
+    if with_encodings:
+        manifest = {
+            MANIFEST_MANDATORY_CHANNELS: {key: {"encoding": _encoding_dict(encoding)}
+                                          for key, encoding in MANDATORY_TELEMETRY_ENCODINGS.items()},
+            **manifest,
+        }
+    return manifest
+
+
+def _sensor_manifest_entry(sensor: SensorConfig, with_encoding: bool) -> dict:
     entry = {"label": sensor.label, "unit": sensor.unit, "type": sensor.type.value,
              "should_display": sensor.should_display}
+    if with_encoding:
+        entry["encoding"] = _encoding_dict(sensor.encoding)
     if sensor.range is not None:
         entry["range"] = list(sensor.range)
     return entry
+
+
+def _encoding_dict(encoding: SensorEncoding) -> dict:
+    return {"scale": encoding.scale, "order": encoding.order}
 
 
 def _validate_sensors(sensors: list[SensorConfig]) -> None:
@@ -276,8 +332,76 @@ def _lap_dict(lap: CompletedLap, is_good: bool) -> dict:
     }
 
 
+def encode_array(values: np.ndarray, scale: float, order: int) -> Optional[np.ndarray]:
+    """round(v / scale), differenced `order` times, in the narrowest of |i1, <i2, <i4 that holds it.
+    NaN is forward-filled first (0 before the first finite sample). Returns None when any value is
+    unencodable (see _unencodable)."""
+    encoding = SensorEncoding(scale=scale, order=order)
+    filled = _forward_fill(np.asarray(values, dtype=np.float64))
+    if _unencodable(filled, encoding).any():
+        return None
+    return _encode(filled, encoding)
+
+
+def _unencodable(values: np.ndarray, encoding: SensorEncoding) -> np.ndarray:
+    """Mask of the non-NaN values the encoding can't hold: infinite, or past encoding.max_steps."""
+    return ~np.isnan(values) & ~(np.abs(values / encoding.scale) <= encoding.max_steps)
+
+
+def _encode(filled: np.ndarray, encoding: SensorEncoding) -> np.ndarray:
+    """encode_array() on finite values within encoding.max_steps, so every difference fits int32."""
+    encoded = np.round(filled / encoding.scale).astype(np.int64)
+    for _ in range(encoding.order):
+        encoded = np.diff(encoded, prepend=np.int64(0))
+    low, high = (int(encoded.min()), int(encoded.max())) if encoded.size else (0, 0)
+    for dtype in _INT_DTYPES[:-1]:
+        info = np.iinfo(dtype)
+        if info.min <= low and high <= info.max:
+            return encoded.astype(dtype)
+    return encoded.astype(_INT_DTYPES[-1])
+
+
+def _forward_fill(values: np.ndarray) -> np.ndarray:
+    valid = ~np.isnan(values)
+    if valid.all():
+        return values
+    if not valid.any():
+        return np.zeros_like(values)
+    index = np.maximum.accumulate(np.where(valid, np.arange(values.size), 0))
+    filled = values[index]
+    filled[: np.argmax(valid)] = 0.0
+    return filled
+
+
 def _write_lap_npz(zf: zipfile.ZipFile, name: str, lap: CompletedLap) -> None:
     arrays = {key: np.asarray(values, dtype=np.float32) for key, values in lap.telemetry.items()}
     buf = BytesIO()
     np.savez_compressed(buf, **arrays)
     zf.writestr(name, buf.getvalue(), compress_type=zipfile.ZIP_STORED)
+
+
+def _write_encoded_lap_npz(zf: zipfile.ZipFile, name: str, lap: CompletedLap,
+                           encodings: dict[str, SensorEncoding]) -> dict[str, int]:
+    """A v2 lap: a standard npz of the encoded arrays and, for those with any, their NaN indices. Writes
+    unencodable samples as NaN, and returns how many each array had (only arrays with any)."""
+    unencodable = {}
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=_LAP_DEFLATE_LEVEL) as npz:
+        for key, values in lap.telemetry.items():
+            values = np.asarray(values, dtype=np.float32).astype(np.float64)
+            encoding = encodings[key]
+            bad = _unencodable(values, encoding)
+            if bad.any():
+                unencodable[key] = int(np.count_nonzero(bad))
+                values[bad] = np.nan
+            _write_npy(npz, key, _encode(_forward_fill(values), encoding))
+            nan_indices = np.flatnonzero(np.isnan(values))
+            if nan_indices.size:
+                _write_npy(npz, key + NAN_SUFFIX, nan_indices.astype("<u4"))
+    zf.writestr(name, buf.getvalue(), compress_type=zipfile.ZIP_STORED)
+    return unencodable
+
+
+def _write_npy(npz: zipfile.ZipFile, key: str, array: np.ndarray) -> None:
+    with npz.open(f"{key}.npy", "w") as f:
+        np.lib.format.write_array(f, array, allow_pickle=False)

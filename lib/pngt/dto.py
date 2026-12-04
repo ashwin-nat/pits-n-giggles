@@ -22,6 +22,7 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
+import math
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional, Sequence
@@ -32,6 +33,8 @@ import numpy as np
 
 MANDATORY_TELEMETRY_KEYS = ("lap_distance", "lap_time_ms")
 SESSION_DATA_DIR = "session_data"
+INT32_MAX = 2**31 - 1
+ENCODING_ORDERS = (0, 1, 2)
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -41,23 +44,60 @@ class SensorType(Enum):
     DISCRETE = "discrete"
 
 @dataclass(frozen=True)
+class SensorEncoding:
+    """How a v2 file stores an array: round(v / scale), differenced `order` times (0, 1 or 2), in the
+    narrowest of |i1, <i2, <i4 that holds the lap. Decoded values are within scale / 2 of the original."""
+    scale: float
+    order: int
+
+    def __post_init__(self) -> None:
+        if self.order not in ENCODING_ORDERS:
+            raise ValueError(f"Invalid encoding order {self.order!r}; expected one of {ENCODING_ORDERS}")
+        if not (math.isfinite(self.scale) and self.scale > 0):
+            raise ValueError(f"Invalid encoding scale {self.scale!r}; expected a finite number above 0")
+
+    @property
+    def max_steps(self) -> int:
+        """Largest |round(v / scale)| it stores. Any `order` differences of values within it fit int32."""
+        return INT32_MAX >> self.order
+
+# Read for every array of a v1 file, whose manifest has no encodings: the identity on its stored f32
+DEFAULT_ENCODING = SensorEncoding(scale=1, order=0)
+
+# How v2 stores the two mandatory columns, which are not sensors
+MANDATORY_TELEMETRY_ENCODINGS = {
+    "lap_distance": SensorEncoding(scale=0.01, order=2),
+    "lap_time_ms": SensorEncoding(scale=1, order=1),
+}
+
+@dataclass(frozen=True)
 class SensorConfig:
-    """A sensor registry entry: manifest.json's {key: {label, unit, type, range?}}. Every
-    sensor's values are stored float32 on disk; there is no dtype field. `range`, when
+    """A sensor registry entry: manifest.json's {key: {label, unit, type, encoding, range?}}. `range`, when
     given, is the sensor's known-fixed (min, max) -- e.g. throttle/brake are 0-100 -- and
-    is a hint for viewers (axis scaling); it is not enforced against recorded values."""
+    is a hint for viewers (axis scaling); it is not enforced against recorded values.
+
+    `encoding` is how a v2 file stores the sensor. A v1 file stores every sensor as float32 and reads
+    back with DEFAULT_ENCODING."""
     key: str
     label: str
     unit: str
     type: SensorType
+    encoding: SensorEncoding
     range: Optional[tuple[float, float]] = None
     should_display: Optional[bool] = True
 
     def __post_init__(self) -> None:
-        if not isinstance(self.type, SensorType):
-            raise ValueError(f"Invalid sensor type {self.type!r} for sensor {self.key!r}; expected a SensorType")
+        # Code bugs only: the reader and the discovery cache build both from file data before getting here
+        assert isinstance(self.type, SensorType), f"{self.key!r}: type {self.type!r} is not a SensorType"
+        assert isinstance(self.encoding, SensorEncoding), f"{self.key!r}: encoding {self.encoding!r} is not a SensorEncoding"
         if self.range is not None and self.range[0] >= self.range[1]:
             raise ValueError(f"Invalid range {self.range!r} for sensor {self.key!r}; expected (min, max) with min < max")
+        if (self.range is not None and
+                max(abs(self.range[0]), abs(self.range[1])) / self.encoding.scale > self.encoding.max_steps):
+            raise ValueError(f"Range {self.range!r} of sensor {self.key!r} does not fit in int32 at "
+                             f"{self.encoding!r}")
+        if self.type == SensorType.DISCRETE:
+            assert self.encoding.scale == 1 and self.encoding.order == 0 # Must be caught at dev time
 
 @dataclass(frozen=True)
 class SessionDataEntry:
@@ -236,6 +276,9 @@ class ParsedDriver(DriverRecord):
 @dataclass(frozen=True)
 class ParsedLap(LapMetadata):
     """LapMetadata plus the fields write_session() derives and persists."""
+    # None in v1 files: most v1 writers left both False whatever happened
+    pit_in_lap: Optional[bool]
+    pit_out_lap: Optional[bool]
     num_points: int
     is_good: bool
     # Distance coverage, persisted at write time. None in files written before these

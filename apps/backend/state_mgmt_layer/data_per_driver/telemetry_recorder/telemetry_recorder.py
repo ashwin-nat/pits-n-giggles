@@ -27,7 +27,8 @@ from dataclasses import dataclass
 from typing import Optional
 
 from lib.config import LapAnalyzerSensorSettings
-from lib.pngt import BaseTelemetrySnapshot, RecordedSensor, SensorConfig, SensorType
+from lib.pngt import (BaseTelemetrySnapshot, RecordedSensor, SensorConfig,
+                      SensorEncoding, SensorType)
 from lib.f1_types import CarStatusData
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
@@ -114,7 +115,8 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             label=_label("throttle"),
             unit="%",
             type=SensorType.CONTINUOUS,
-            range=(0, 100)),
+            range=(0, 100),
+            encoding=SensorEncoding(scale=0.1, order=1)),
         field="throttle"),
     "brake": RecordedSensor(
         config=SensorConfig(
@@ -122,7 +124,8 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             label=_label("brake"),
             unit="%",
             type=SensorType.CONTINUOUS,
-            range=(0, 100)),
+            range=(0, 100),
+            encoding=SensorEncoding(scale=0.1, order=1)),
         field="brake"),
     "steering": RecordedSensor(
         config=SensorConfig(
@@ -130,7 +133,8 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             label=_label("steering"),
             unit="%",
             type=SensorType.CONTINUOUS,
-            range=(-100, 100)),
+            range=(-100, 100),
+            encoding=SensorEncoding(scale=0.01, order=1)),
         field="steering"),
 
     # ---- CAR STATE -----
@@ -139,21 +143,24 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             key="gear",
             label=_label("gear"),
             unit="",
-            type=SensorType.DISCRETE), # -1 for reverse
+            type=SensorType.DISCRETE, # -1 for reverse
+            encoding=SensorEncoding(scale=1, order=0)),
         field="gear"),
     "speed": RecordedSensor(
         config=SensorConfig(
             key="speed",
             label=_label("speed"),
             unit="kmph",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1, order=1)),
         field="speed"),
     "engine_rpm": RecordedSensor(
         config=SensorConfig(
             key="engine_rpm",
             label=_label("engine_rpm"),
             unit="rpm",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1, order=2)),
         field="engine_rpm"),
 
     # ------ ERS --------
@@ -163,7 +170,8 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             label=_label("ers_deploy_mode"),
             unit="",
             type=SensorType.DISCRETE,
-            range=(0, 3)),
+            range=(0, 3),
+            encoding=SensorEncoding(scale=1, order=0)),
         field="ers_deploy_mode"),
     "ers_store_energy_j": RecordedSensor(
         config=SensorConfig(
@@ -171,7 +179,8 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             label=_label("ers_store_energy_j"),
             unit="J",
             type=SensorType.CONTINUOUS,
-            range=(0, CarStatusData.MAX_ERS_STORE_ENERGY)),
+            range=(0, CarStatusData.MAX_ERS_STORE_ENERGY),
+            encoding=SensorEncoding(scale=1, order=1)),
         field="ers_store_energy_j"),
     "ers_store_energy_perc": RecordedSensor(
         config=SensorConfig(
@@ -179,7 +188,8 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             label=_label("ers_store_energy_perc"),
             unit="%",
             type=SensorType.CONTINUOUS,
-            range=(0, 100)),
+            range=(0, 100),
+            encoding=SensorEncoding(scale=0.001, order=1)),
         field="ers_store_energy_perc"),
 
     # ------ TYRE WEAR -------
@@ -188,28 +198,32 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             key="tyre_wear.fl",
             label=_label("tyre_wear_fl"),
             unit="%",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=0.01, order=1)),
         field="tyre_wear_fl"),
     "tyre_wear_fr": RecordedSensor(
         config=SensorConfig(
             key="tyre_wear.fr",
             label=_label("tyre_wear_fr"),
             unit="%",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=0.01, order=1)),
         field="tyre_wear_fr"),
     "tyre_wear_rl": RecordedSensor(
         config=SensorConfig(
             key="tyre_wear.rl",
             label=_label("tyre_wear_rl"),
             unit="%",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=0.01, order=1)),
         field="tyre_wear_rl"),
     "tyre_wear_rr": RecordedSensor(
         config=SensorConfig(
             key="tyre_wear.rr",
             label=_label("tyre_wear_rr"),
             unit="%",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=0.01, order=1)),
         field="tyre_wear_rr"),
 
     # ------ TYRE STATUS -------
@@ -218,84 +232,96 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             key="tyre_temp.surface.fl",
             label=_label("tyre_surface_temp_fl"),
             unit="°C",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1, order=1)),
         field="tyre_surface_temp_fl"),
     "tyre_surface_temp_fr": RecordedSensor(
         config=SensorConfig(
             key="tyre_temp.surface.fr",
             label=_label("tyre_surface_temp_fr"),
             unit="°C",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1, order=1)),
         field="tyre_surface_temp_fr"),
     "tyre_surface_temp_rl": RecordedSensor(
         config=SensorConfig(
             key="tyre_temp.surface.rl",
             label=_label("tyre_surface_temp_rl"),
             unit="°C",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1, order=1)),
         field="tyre_surface_temp_rl"),
     "tyre_surface_temp_rr": RecordedSensor(
         config=SensorConfig(
             key="tyre_temp.surface.rr",
             label=_label("tyre_surface_temp_rr"),
             unit="°C",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1, order=1)),
         field="tyre_surface_temp_rr"),
     "tyre_inner_temp_fl": RecordedSensor(
         config=SensorConfig(
             key="tyre_temp.inner.fl",
             label=_label("tyre_inner_temp_fl"),
             unit="°C",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1, order=1)),
         field="tyre_inner_temp_fl"),
     "tyre_inner_temp_fr": RecordedSensor(
         config=SensorConfig(
             key="tyre_temp.inner.fr",
             label=_label("tyre_inner_temp_fr"),
             unit="°C",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1, order=1)),
         field="tyre_inner_temp_fr"),
     "tyre_inner_temp_rl": RecordedSensor(
         config=SensorConfig(
             key="tyre_temp.inner.rl",
             label=_label("tyre_inner_temp_rl"),
             unit="°C",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1, order=1)),
         field="tyre_inner_temp_rl"),
     "tyre_inner_temp_rr": RecordedSensor(
         config=SensorConfig(
             key="tyre_temp.inner.rr",
             label=_label("tyre_inner_temp_rr"),
             unit="°C",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1, order=1)),
         field="tyre_inner_temp_rr"),
     "tyre_pressure_fl": RecordedSensor(
         config=SensorConfig(
             key="tyre_pressure.fl",
             label=_label("tyre_pressure_fl"),
             unit="psi",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1e-05, order=1)),
         field="tyre_pressure_fl"),
     "tyre_pressure_fr": RecordedSensor(
         config=SensorConfig(
             key="tyre_pressure.fr",
             label=_label("tyre_pressure_fr"),
             unit="psi",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1e-05, order=1)),
         field="tyre_pressure_fr"),
     "tyre_pressure_rl": RecordedSensor(
         config=SensorConfig(
             key="tyre_pressure.rl",
             label=_label("tyre_pressure_rl"),
             unit="psi",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1e-05, order=1)),
         field="tyre_pressure_rl"),
     "tyre_pressure_rr": RecordedSensor(
         config=SensorConfig(
             key="tyre_pressure.rr",
             label=_label("tyre_pressure_rr"),
             unit="psi",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1e-05, order=1)),
         field="tyre_pressure_rr"),
     "surface_type_fl": RecordedSensor(
         config=SensorConfig(
@@ -303,7 +329,8 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             label=_label("surface_type_fl"),
             unit="",
             type=SensorType.DISCRETE,
-            range=(0, 11)),
+            range=(0, 11),
+            encoding=SensorEncoding(scale=1, order=0)),
         field="surface_type_fl"),
     "surface_type_fr": RecordedSensor(
         config=SensorConfig(
@@ -311,7 +338,8 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             label=_label("surface_type_fr"),
             unit="",
             type=SensorType.DISCRETE,
-            range=(0, 11)),
+            range=(0, 11),
+            encoding=SensorEncoding(scale=1, order=0)),
         field="surface_type_fr"),
     "surface_type_rl": RecordedSensor(
         config=SensorConfig(
@@ -319,7 +347,8 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             label=_label("surface_type_rl"),
             unit="",
             type=SensorType.DISCRETE,
-            range=(0, 11)),
+            range=(0, 11),
+            encoding=SensorEncoding(scale=1, order=0)),
         field="surface_type_rl"),
     "surface_type_rr": RecordedSensor(
         config=SensorConfig(
@@ -327,7 +356,8 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             label=_label("surface_type_rr"),
             unit="",
             type=SensorType.DISCRETE,
-            range=(0, 11)),
+            range=(0, 11),
+            encoding=SensorEncoding(scale=1, order=0)),
         field="surface_type_rr"),
 
     # ------ MOTION -------
@@ -337,7 +367,8 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             label=_label("motion_pos_x"),
             unit="m",
             type=SensorType.CONTINUOUS,
-            should_display=False),
+            should_display=False,
+            encoding=SensorEncoding(scale=0.001, order=2)),
         field="motion_pos_x"),
     "motion_pos_y": RecordedSensor(
         config=SensorConfig(
@@ -345,7 +376,8 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             label=_label("motion_pos_y"),
             unit="m",
             type=SensorType.CONTINUOUS,
-            should_display=False),
+            should_display=False,
+            encoding=SensorEncoding(scale=0.001, order=2)),
         field="motion_pos_y"),
     "motion_pos_z": RecordedSensor(
         config=SensorConfig(
@@ -353,7 +385,8 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             label=_label("motion_pos_z"),
             unit="m",
             type=SensorType.CONTINUOUS,
-            should_display=False),
+            should_display=False,
+            encoding=SensorEncoding(scale=0.001, order=2)),
         field="motion_pos_z"),
     "motion_yaw": RecordedSensor(
         config=SensorConfig(
@@ -362,6 +395,7 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             unit="rad",
             type=SensorType.CONTINUOUS,
             should_display=False,
-            range=(-math.pi, math.pi)),
+            range=(-math.pi, math.pi),
+            encoding=SensorEncoding(scale=0.0001, order=2)),
         field="motion_yaw"),
 }

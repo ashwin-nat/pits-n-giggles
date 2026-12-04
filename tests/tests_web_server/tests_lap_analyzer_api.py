@@ -31,6 +31,7 @@ LocalFileProvider and RemoteApiProvider") actually depends on.
 
 import dataclasses
 
+import allure
 import pytest
 from pydantic import ValidationError
 
@@ -40,8 +41,10 @@ from apps.web.lap_analyzer_api import (RenameSessionRequest, api_error,
                                        session_to_api,
                                        title_case_session_type)
 from apps.web.pngt_discovery import PngtSessionEntry
-from lib.pngt import (ParsedDriver, ParsedLap, ParsedSessionMetadata,
+from lib.pngt import (DEFAULT_ENCODING, ParsedDriver, ParsedLap, ParsedSessionMetadata,
                       SensorConfig, SensorType, SessionBest, TrackInfo)
+
+pytestmark = [allure.epic("Web app"), allure.feature("Lap analyzer API")]
 
 
 @pytest.mark.parametrize("raw,expected", [
@@ -51,6 +54,7 @@ from lib.pngt import (ParsedDriver, ParsedLap, ParsedSessionMetadata,
     ("", ""),
     ("one_shot_qualifying_shootout", "One Shot Qualifying Shootout"),
 ])
+@allure.story("Session mapping")
 def test_title_case_session_type(raw, expected):
     assert title_case_session_type(raw) == expected
 
@@ -62,13 +66,15 @@ def _entry(session_best=SessionBest(driver_index=1, lap_number=2, lap_time_ms=90
         timestamp="2024-06-01T14:32:00Z", track=TrackInfo(id=10, name="Spa-Francorchamps"),
         laps_count=2, session_best=session_best,
     )
-    sensors = [SensorConfig(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS)]
+    sensors = [SensorConfig(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS,
+                            encoding=DEFAULT_ENCODING)]
     return PngtSessionEntry(
         slug="test-session", rel_path="test.pngt", session=session,
         drivers=[], sensors=sensors, laps_by_driver={},
     )
 
 
+@allure.story("Session mapping")
 def test_session_to_api_maps_all_fields():
     result = session_to_api(_entry())
     assert result == {
@@ -92,15 +98,18 @@ def test_session_to_api_maps_all_fields():
     }
 
 
+@allure.story("Session mapping")
 def test_session_to_api_reports_the_save_viewer_slug():
     assert session_to_api(_entry(), "race-monza")['sessionSlug'] == "race-monza"
 
 
+@allure.story("Session mapping")
 def test_session_to_api_null_session_best():
     result = session_to_api(_entry(session_best=None))
     assert result['sessionBest'] is None
 
 
+@allure.story("Driver mapping")
 def test_driver_to_api_public_telemetry():
     driver = ParsedDriver(driver_index=1, name="VERSTAPPEN", team="RED BULL RACING",
                           car_number=1, nationality="NED", platform="PC", is_telemetry_public=True)
@@ -111,6 +120,7 @@ def test_driver_to_api_public_telemetry():
     assert 'isAi' not in driver_to_api(driver)
 
 
+@allure.story("Driver mapping")
 def test_driver_to_api_restricted_telemetry():
     driver = ParsedDriver(driver_index=16, name="LECLERC", team="FERRARI",
                           car_number=16, nationality="MON", platform=None, is_telemetry_public=False)
@@ -119,6 +129,7 @@ def test_driver_to_api_restricted_telemetry():
     assert result['platform'] is None
 
 
+@allure.story("Lap mapping")
 def test_lap_to_api_completed_lap():
     lap = ParsedLap(lap_number=12, lap_time_ms=75340, valid=True, tyre_compound="Soft",
                     tyre_laps=5, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=4_000_000.0,
@@ -132,6 +143,7 @@ def test_lap_to_api_completed_lap():
     }
 
 
+@allure.story("Lap mapping")
 def test_lap_to_api_reports_coverage_and_verdict():
     lap = ParsedLap(lap_number=3, lap_time_ms=80000, valid=True, tyre_compound="Soft",
                     tyre_laps=2, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None,
@@ -143,6 +155,7 @@ def test_lap_to_api_reports_coverage_and_verdict():
     assert lap_to_api(lap, 6000.0)['incompleteReason'] == "first 4380 m only"
 
 
+@allure.story("Session mapping")
 def test_track_length_is_the_recorded_value_or_zero():
     entry = _entry()
     assert session_to_api(entry)['trackLengthM'] == 0.0
@@ -150,6 +163,7 @@ def test_track_length_is_the_recorded_value_or_zero():
     assert session_to_api(entry)['trackLengthM'] == 4381.0
 
 
+@allure.story("Session mapping")
 def test_session_to_api_reports_what_the_recording_knows_about_the_session():
     entry = _entry()
     session = dataclasses.replace(entry.session, player_index=21, sector_starts_m=(1897.5, 3726.9),
@@ -161,12 +175,14 @@ def test_session_to_api_reports_what_the_recording_knows_about_the_session():
     assert (unset['playerIndex'], unset['sectorStartsM'], unset['ersMaxCapacityJ']) == (None, None, None)
 
 
+@allure.story("Lap mapping")
 def test_lap_to_api_reports_sector_ends():
     lap = dataclasses.replace(_cov_lap(1, 98464, 1.0, 4998.0), sector_ends_ms=(35769, 68306))
     assert lap_to_api(lap, 5000.0)['sectorEndsMs'] == [35769, 68306]
     assert lap_to_api(_cov_lap(1, 98464, 1.0, 4998.0), 5000.0)['sectorEndsMs'] is None
 
 
+@allure.story("Lap mapping")
 def test_lap_to_api_out_lap_no_time():
     lap = ParsedLap(lap_number=1, lap_time_ms=None, valid=False, tyre_compound="Medium",
                     tyre_laps=1, pit_in_lap=False, pit_out_lap=True, ers_harvest_limit_j=None,
@@ -177,32 +193,38 @@ def test_lap_to_api_out_lap_no_time():
     assert result['valid'] is False
 
 
+@allure.story("Rename request")
 def test_rename_session_request_accepts_valid_name():
     request = RenameSessionRequest.model_validate({"name": "League Race Night"})
     assert request.name == "League Race Night"
 
 
+@allure.story("Rename request")
 def test_rename_session_request_rejects_empty_name():
     with pytest.raises(ValidationError):
         RenameSessionRequest.model_validate({"name": ""})
 
 
+@allure.story("Rename request")
 def test_rename_session_request_rejects_whitespace_only_name():
     """min_length=1 alone wouldn't catch this -- a single space has length 1."""
     with pytest.raises(ValidationError):
         RenameSessionRequest.model_validate({"name": "   "})
 
 
+@allure.story("Rename request")
 def test_rename_session_request_rejects_over_length_name():
     with pytest.raises(ValidationError):
         RenameSessionRequest.model_validate({"name": "x" * 256})
 
 
+@allure.story("Rename request")
 def test_rename_session_request_accepts_name_at_length_limit():
     request = RenameSessionRequest.model_validate({"name": "x" * 255})
     assert len(request.name) == 255
 
 
+@allure.story("Rename request")
 def test_rename_session_request_rejects_non_dict_body():
     """A malformed/missing JSON body (server.request.get_json(silent=True) returns
     None) must fail validation, not raise an unrelated AttributeError."""
@@ -210,6 +232,7 @@ def test_rename_session_request_rejects_non_dict_body():
         RenameSessionRequest.model_validate(None)
 
 
+@allure.story("Error envelope")
 def test_api_error_envelope_shape():
     result = api_error('SESSION_NOT_FOUND', 'Unknown session id: foo')
     assert result == {
@@ -240,6 +263,7 @@ def _summary_entry(session_type="race"):
                                laps_by_driver={1: laps, 2: []})
 
 
+@allure.story("Session summary")
 def test_session_summary_picks_the_best_eligible_lap_and_the_faster_partial():
     summary = session_summary_to_api(_summary_entry(), "race-save")
     assert summary['sessionSlug'] == "race-save"
@@ -251,6 +275,7 @@ def test_session_summary_picks_the_best_eligible_lap_and_the_faster_partial():
         'lapNumber': 5, 'lapTime': 85000, 'tyreCompound': "Soft", 'reason': "last 3000 m only"}
 
 
+@allure.story("Session summary")
 def test_session_summary_race_lap_one_is_not_a_best_but_other_types_allow_it():
     laps = [_cov_lap(1, 80000, 1.0, 4998.0), _cov_lap(2, 90000, 1.0, 4998.0)]
     race = dataclasses.replace(_summary_entry(), laps_by_driver={1: laps})
@@ -259,6 +284,7 @@ def test_session_summary_race_lap_one_is_not_a_best_but_other_types_allow_it():
     assert session_summary_to_api(quali)['drivers'][0]['best']['lapNumber'] == 1
 
 
+@allure.story("Driver mapping")
 def test_laps_by_driver_to_api_keys_every_driver_by_index():
     result = laps_by_driver_to_api(_summary_entry())
     assert set(result) == {"1", "2"}
@@ -267,6 +293,7 @@ def test_laps_by_driver_to_api_keys_every_driver_by_index():
     assert result["1"][0]['complete'] is False
 
 
+@allure.story("Session summary")
 def test_session_summary_carries_the_player_index():
     entry = _summary_entry()
     entry = dataclasses.replace(entry, session=dataclasses.replace(entry.session, player_index=7))

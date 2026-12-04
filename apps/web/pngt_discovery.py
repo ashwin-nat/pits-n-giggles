@@ -39,10 +39,10 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from lib.logger import PngLogger
-from lib.pngt import (ParsedDriver, ParsedLap, ParsedSessionMetadata,
-                      PngtError, SensorConfig, SensorType, SessionBest,
-                      TrackInfo, read_contents, read_driver_laps,
-                      read_session)
+from lib.pngt import (DEFAULT_ENCODING, ParsedDriver, ParsedLap,
+                      ParsedSessionMetadata, PngtError, SensorConfig,
+                      SensorEncoding, SensorType, SessionBest, TrackInfo,
+                      read_contents, read_driver_laps, read_session)
 
 from lib.file_discovery import (DiscoveryConfig, SkipFile, discover_all,
                                 find_files)
@@ -220,7 +220,8 @@ def _dict_to_lap(raw: Dict[str, Any]) -> ParsedLap:
 
 def _sensor_to_dict(sensor: SensorConfig) -> Dict[str, Any]:
     d = {'key': sensor.key, 'label': sensor.label, 'unit': sensor.unit, 'type': sensor.type.value,
-         'should_display': sensor.should_display}
+         'should_display': sensor.should_display,
+         'encoding': {'scale': sensor.encoding.scale, 'order': sensor.encoding.order}}
     if sensor.range is not None:
         d['range'] = list(sensor.range)
     return d
@@ -232,6 +233,8 @@ def _dict_to_sensor(raw: Dict[str, Any]) -> SensorConfig:
         label=raw['label'],
         unit=raw['unit'],
         type=SensorType(raw['type']),
+        # Absent in entries cached before encodings existed, all from v1 files
+        encoding=SensorEncoding(**raw['encoding']) if 'encoding' in raw else DEFAULT_ENCODING,
         range=tuple(raw['range']) if 'range' in raw else None,
         should_display=raw.get('should_display', True),
     )

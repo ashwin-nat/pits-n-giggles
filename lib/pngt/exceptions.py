@@ -49,10 +49,11 @@ class UnsupportedFormatError(PngtError):
         super().__init__(f"Unsupported format {actual_format!r} in {path} (expected 'pngt')")
 
 class UnsupportedVersionError(PngtError):
-    """Raised when manifest.json's 'version' field is not a supported version."""
-    def __init__(self, path, actual_version, expected_version):
+    """Raised when header.json's 'version' field is not a version this reader supports."""
+    def __init__(self, path, actual_version, supported_versions):
+        supported = ", ".join(str(version) for version in supported_versions)
         super().__init__(
-            f"Unsupported pngt version {actual_version!r} in {path} (expected {expected_version!r})"
+            f"Unsupported pngt version {actual_version!r} in {path} (supported: {supported})"
         )
 
 class MalformedSessionError(PngtError):
