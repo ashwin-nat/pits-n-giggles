@@ -1,7 +1,7 @@
 # .pngt sample data
 
 Small synthetic `.pngt` files that every reader of the format must agree on: `lib/pngt` runs them in
-`tests/tests_pngt_sample_data.py`, and the TypeScript reader will run the same files. The format is described
+`tests/tests_pngt_sample_data.py`, and `lib-ts/pngt` in `lib-ts/pngt/tests/sampleData.test.ts`. The format is described
 in [lib/pngt/SPEC.md](../../lib/pngt/SPEC.md).
 
 Each case is `<case>.pngt` with `<case>.json` beside it. Don't edit either by hand: change

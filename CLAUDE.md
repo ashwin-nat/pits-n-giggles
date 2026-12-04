@@ -33,6 +33,9 @@ poetry run pytest tests/tests_version.py
 # Lint
 poetry run pylint --rcfile scripts/.pylintrc apps lib
 
+# TypeScript .pngt reader (lib-ts/pngt): tests over tests/pngt_sample_data/, typecheck, build
+cd lib-ts/pngt && pnpm install && pnpm test && pnpm typecheck && pnpm build
+
 # Lint QML (HUD overlays)
 poetry run python scripts/qmllint.py
 
