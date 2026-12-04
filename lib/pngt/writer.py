@@ -24,9 +24,10 @@
 
 import os
 import zipfile
+from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
-from typing import Optional, Union
+from typing import Generator, Optional, Union
 
 import numpy as np
 
@@ -88,55 +89,23 @@ def write_session(
     """
     dest_path = Path(dest_path)
     paths = LapTelemetryPaths()
+    _validate_args(format_version, sensors, drivers, driver_data)
+    encodings = _lap_encodings(sensors) if format_version >= 2 else None
+    driver_laps = {driver_index: _laps_with_good_flags(data) for driver_index, data in driver_data.items()}
+    lap_dicts = {driver_index: [_lap_dict(lap, is_good) for lap, is_good in laps]
+                 for driver_index, laps in driver_laps.items()}
+    laps_count, session_best = recompute_totals(lap_dicts.items())
 
-    if format_version not in READABLE_VERSIONS:
-        raise ValueError(f"Can't write format version {format_version!r}; expected one of {READABLE_VERSIONS}")
-    _validate_sensors(sensors)
-    _validate_driver_data(sensors, drivers, driver_data)
-    encodings = None
-    if format_version >= 2:
-        encodings = {**MANDATORY_TELEMETRY_ENCODINGS, **{sensor.key: sensor.encoding for sensor in sensors}}
+    with _atomic_zip(dest_path) as zf:
+        write_json(zf, "header.json", build_header(session_data, has_lap_telemetry=True, version=format_version))
+        if session_data is not None:
+            _write_session_data(zf, session_data)
+        write_json(zf, paths.sensor_manifest, _manifest(sensors, with_encodings=encodings is not None))
+        write_json(zf, paths.session, _session_to_dict(session, laps_count, session_best))
+        write_json(zf, paths.drivers,
+                   {"drivers": [_driver_to_dict(d, d.driver_index in driver_data) for d in drivers]})
+        unencodable = _write_driver_laps(zf, paths, driver_laps, lap_dicts, encodings)
 
-    driver_laps: dict[int, list[tuple[CompletedLap, bool]]] = {}
-    driver_lap_dicts: dict[int, list[dict]] = {}
-    for driver_index, data in driver_data.items():
-        good_flags = _default_good_flags(data.completed_laps)
-        laps = list(zip(data.completed_laps, good_flags))
-        if data.in_progress_lap is not None:
-            laps.append((data.in_progress_lap, False))
-        driver_laps[driver_index] = laps
-        driver_lap_dicts[driver_index] = [_lap_dict(lap, is_good) for lap, is_good in laps]
-
-    laps_count, session_best = recompute_totals(driver_lap_dicts.items())
-
-    unencodable: list[tuple[int, int, str, int]] = [] # (driver_index, lap_number, key, count)
-    tmp_path = dest_path.with_name(dest_path.name + ".tmp")
-    try:
-        with zipfile.ZipFile(tmp_path, "w") as zf:
-            write_json(zf, "header.json", build_header(session_data, has_lap_telemetry=True, version=format_version))
-            if session_data is not None:
-                _write_session_data(zf, session_data)
-            write_json(zf, paths.sensor_manifest, _manifest(sensors, with_encodings=encodings is not None))
-            write_json(zf, paths.session, _session_to_dict(session, laps_count, session_best))
-            write_json(zf, paths.drivers, {
-                "drivers": [_driver_to_dict(d, d.driver_index in driver_data) for d in drivers]
-            })
-
-            for driver_index, laps in driver_laps.items():
-                write_json(zf, paths.laps_entry(driver_index), {"laps": driver_lap_dicts[driver_index]})
-                for lap, _ in laps:
-                    lap_number = lap.metadata.lap_number
-                    name = paths.lap_entry(driver_index, lap_number)
-                    if encodings is None:
-                        _write_lap_npz(zf, name, lap)
-                        continue
-                    unencodable.extend((driver_index, lap_number, key, count)
-                                       for key, count in _write_encoded_lap_npz(zf, name, lap, encodings).items())
-    except BaseException:
-        tmp_path.unlink(missing_ok=True)
-        raise
-
-    os.replace(tmp_path, dest_path)
     if unencodable:
         _print_unencodable(dest_path, unencodable)
     return dest_path
@@ -146,11 +115,9 @@ def write_session_data_only(dest_path: Union[Path, str], session_data: SessionDa
     """Writes a container holding only `session_data`: header.json plus its one entry, no lap
     telemetry. For a save where lap recording is off."""
     dest_path = Path(dest_path)
-    tmp_path = dest_path.with_name(dest_path.name + ".tmp")
-    with zipfile.ZipFile(tmp_path, "w") as zf:
+    with _atomic_zip(dest_path) as zf:
         write_json(zf, "header.json", build_header(session_data, has_lap_telemetry=False))
         _write_session_data(zf, session_data)
-    os.replace(tmp_path, dest_path)
     return dest_path
 
 
@@ -175,6 +142,59 @@ def write_container(
     if session_data is None:
         raise ValueError("Nothing to write: no lap telemetry and no session data")
     return write_session_data_only(dest_path, session_data)
+
+
+@contextmanager
+def _atomic_zip(dest_path: Path) -> Generator[zipfile.ZipFile, None, None]:
+    """A zip written to a .tmp sibling, moved onto dest_path when the block completes and removed if it raises."""
+    tmp_path = dest_path.with_name(dest_path.name + ".tmp")
+    try:
+        with zipfile.ZipFile(tmp_path, "w") as zf:
+            yield zf
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    os.replace(tmp_path, dest_path)
+
+
+def _validate_args(format_version: int, sensors: list[SensorConfig], drivers: list[DriverRecord],
+                   driver_data: dict[int, DriverExportData]) -> None:
+    if format_version not in READABLE_VERSIONS:
+        raise ValueError(f"Can't write format version {format_version!r}; expected one of {READABLE_VERSIONS}")
+    _validate_sensors(sensors)
+    _validate_driver_data(sensors, drivers, driver_data)
+
+
+def _lap_encodings(sensors: list[SensorConfig]) -> dict[str, SensorEncoding]:
+    """Every lap array's v2 encoding, by key: the mandatory columns' and each sensor's."""
+    return {**MANDATORY_TELEMETRY_ENCODINGS, **{sensor.key: sensor.encoding for sensor in sensors}}
+
+
+def _laps_with_good_flags(data: DriverExportData) -> list[tuple[CompletedLap, bool]]:
+    """The driver's completed laps with their default is_good, then the in-progress lap (never good)."""
+    laps = list(zip(data.completed_laps, _default_good_flags(data.completed_laps)))
+    if data.in_progress_lap is not None:
+        laps.append((data.in_progress_lap, False))
+    return laps
+
+
+def _write_driver_laps(zf: zipfile.ZipFile, paths: LapTelemetryPaths,
+                       driver_laps: dict[int, list[tuple[CompletedLap, bool]]], lap_dicts: dict[int, list[dict]],
+                       encodings: Optional[dict[str, SensorEncoding]]) -> list[tuple[int, int, str, int]]:
+    """Each driver's laps.json and lap npz files, v1 when `encodings` is None. Returns the unencodable
+    samples as (driver_index, lap_number, key, count)."""
+    unencodable = []
+    for driver_index, laps in driver_laps.items():
+        write_json(zf, paths.laps_entry(driver_index), {"laps": lap_dicts[driver_index]})
+        for lap, _ in laps:
+            lap_number = lap.metadata.lap_number
+            name = paths.lap_entry(driver_index, lap_number)
+            if encodings is None:
+                _write_lap_npz(zf, name, lap)
+                continue
+            unencodable.extend((driver_index, lap_number, key, count)
+                               for key, count in _write_encoded_lap_npz(zf, name, lap, encodings).items())
+    return unencodable
 
 
 def _print_unencodable(dest_path: Path, unencodable: list[tuple[int, int, str, int]]) -> None:
