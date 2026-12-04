@@ -13,11 +13,11 @@ catalog and the concrete snapshot type it reads from both live in
 
 ## On-disk layout
 
-A `.pngt` file is a ZIP archive:
+The full format, versions 1 and 2, is in [SPEC.md](SPEC.md). A `.pngt` file is a ZIP archive:
 
 ```
 header.json                      # {"format": "pngt", "version": 1, "contents": {...}} -- format identity + which sections exist
-manifest.json                    # sensor registry: {"sensors": {key: {label, unit, type, should_display, range?}, ...}}
+manifest.json                    # sensor registry: {"sensors": {key: {label, unit, type, should_display, encoding, range?}, ...}}
 session.json                     # session facts: track, timestamp, laps count/best, track length, player index,
                                  # sector starts, ERS capacity (all nullable; see CHANGELOG.md)
 drivers.json                     # all drivers, including Restricted ones
@@ -38,9 +38,10 @@ A driver with `is_telemetry_public == False` appears in `drivers.json` but has
 **no** `drivers/{idx}/` folder at all — `read_driver_laps()` returns `[]` for one,
 not an error. JSON entries are `ZIP_DEFLATED`; `.npz` entries are `ZIP_STORED`
 (numpy's own compression, if any, lives inside the `.npz`, so double-compressing
-would just waste CPU). Every array in a lap's `.npz` — every sensor,
-`lap_distance`, and `lap_time_ms` alike — is `float32`; `NaN` is the only
-missing value.
+would just waste CPU). In a version 1 file every array in a lap's `.npz` is
+`float32`; version 2 stores each by its sensor's `encoding` as integers, with
+NaN positions in `<key>.nan.npy`. Readers return float32 either way, and `NaN`
+is the only missing value.
 
 ## Structure
 

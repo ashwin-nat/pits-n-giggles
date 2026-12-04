@@ -1,0 +1,5 @@
+{
+  "description": "Header version `true`, which is not the integer 1",
+  "error": "UnsupportedVersionError",
+  "at": "open"
+}

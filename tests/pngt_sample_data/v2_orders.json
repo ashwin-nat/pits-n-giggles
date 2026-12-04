@@ -1,0 +1,128 @@
+{
+  "description": "v2: one array at each order 0, 1 and 2, scale 0.01. Pit flags are read as written",
+  "contents": {
+    "lap_telemetry": true,
+    "session_data": null
+  },
+  "session_data": null,
+  "version": 2,
+  "session": {
+    "session_uid": "8723641095837261824",
+    "session_name": "Sample session",
+    "session_type": "Race",
+    "app_version": "sample",
+    "game_year": 25,
+    "formula": "F1 Modern",
+    "game_version": "1.0",
+    "timestamp": "2026-12-04T10:00:00+00:00",
+    "track": {
+      "id": 10,
+      "name": "Spa"
+    },
+    "track_length_m": 7004,
+    "player_index": 0,
+    "sector_starts_m": [2000.5, 4500.25],
+    "ers_max_capacity_j": 4000000.0,
+    "laps": {
+      "count": 1,
+      "session_best": {
+        "driver_index": 0,
+        "lap_number": 1,
+        "lap_time_ms": 90000
+      }
+    }
+  },
+  "sensors": {
+    "speed": {
+      "label": "Speed",
+      "unit": "u",
+      "type": "continuous",
+      "should_display": true,
+      "range": null
+    },
+    "throttle": {
+      "label": "Throttle",
+      "unit": "u",
+      "type": "continuous",
+      "should_display": true,
+      "range": null
+    },
+    "rpm": {
+      "label": "Rpm",
+      "unit": "u",
+      "type": "continuous",
+      "should_display": true,
+      "range": null
+    }
+  },
+  "drivers": [
+    {
+      "driver_index": 0,
+      "name": "Driver A",
+      "team": "Team A",
+      "car_number": 1,
+      "nationality": null,
+      "platform": null,
+      "is_telemetry_public": true
+    },
+    {
+      "driver_index": 1,
+      "name": "Driver B",
+      "team": "Team B",
+      "car_number": 22,
+      "nationality": "NL",
+      "platform": "Steam",
+      "is_telemetry_public": false
+    }
+  ],
+  "laps": {
+    "0": [
+      {
+        "lap_number": 1,
+        "tyre_compound": "Soft",
+        "tyre_laps": 3,
+        "num_points": 12,
+        "is_good": true,
+        "lap_time_ms": 90000,
+        "ers_harvest_limit_j": 2000000.0,
+        "sector_ends_ms": [30000, 60000],
+        "start_distance_m": 0.5,
+        "end_distance_m": 344.25,
+        "max_gap_m": 31.25,
+        "valid": true,
+        "pit_in_lap": true,
+        "pit_out_lap": false
+      }
+    ],
+    "1": []
+  },
+  "telemetry": {
+    "0/1": {
+      "lap_distance": {
+        "values": [0.5, 31.75, 63.0, 94.25, 125.5, 156.75, 188.0, 219.25, 250.5, 281.75, 313.0, 344.25],
+        "written": [0.5, 31.75, 63.0, 94.25, 125.5, 156.75, 188.0, 219.25, 250.5, 281.75, 313.0, 344.25],
+        "bound": 0.005
+      },
+      "lap_time_ms": {
+        "values": [3.0, 19.0, 35.0, 51.0, 67.0, 83.0, 99.0, 115.0, 131.0, 147.0, 163.0, 179.0],
+        "written": [3.0, 19.0, 35.0, 51.0, 67.0, 83.0, 99.0, 115.0, 131.0, 147.0, 163.0, 179.0],
+        "bound": 0.5
+      },
+      "speed": {
+        "values": [150.0, 156.54, 162.37, 166.83, 169.44, 169.91, 168.19, 164.46, 159.15, 152.82, 146.19, 139.97],
+        "written": [150.0, 156.5439, 162.3674, 166.82942, 169.43875, 169.90816, 168.18594, 164.46172, 159.14545, 152.8224, 146.18864, 139.97446],
+        "bound": 0.005
+      },
+      "throttle": {
+        "values": [90.0, 88.76, 85.1, 79.27, 71.61, 62.61, 52.83, 42.87, 33.35, 24.87, 17.95, 13.03],
+        "written": [90.0, 88.7565, 85.1033, 79.267555, 71.61209, 62.612896, 52.829487, 42.87016, 33.354126, 24.873055, 17.954256, 13.0279045],
+        "bound": 0.005
+      },
+      "rpm": {
+        "values": [9000.0, 9300.0, 9600.0, 9900.0, 10200.0, 10500.0, 10800.0, 11100.0, 11400.0, 11700.0, 12000.0, 12300.0],
+        "written": [9000.0, 9300.0, 9600.0, 9900.0, 10200.0, 10500.0, 10800.0, 11100.0, 11400.0, 11700.0, 12000.0, 12300.0],
+        "bound": 0.005
+      }
+    }
+  }
+}

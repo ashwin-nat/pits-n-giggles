@@ -1,0 +1,5 @@
+{
+  "description": "A ZIP whose header names another format",
+  "error": "UnsupportedFormatError",
+  "at": "open"
+}

@@ -1,0 +1,6 @@
+{
+  "description": "A v2 lap holds a `brake` array the manifest doesn't list",
+  "error": "CorruptedTelemetryError",
+  "at": "lap",
+  "lap": "0/1"
+}

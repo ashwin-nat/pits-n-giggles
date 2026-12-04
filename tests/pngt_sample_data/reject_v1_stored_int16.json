@@ -1,0 +1,6 @@
+{
+  "description": "A v1 lap stores `speed` as <i2, which v1 doesn't allow",
+  "error": "CorruptedTelemetryError",
+  "at": "lap",
+  "lap": "0/1"
+}

@@ -1,0 +1,5 @@
+{
+  "description": "A v2 sensor with encoding order 3",
+  "error": "InvalidManifestError",
+  "at": "open"
+}

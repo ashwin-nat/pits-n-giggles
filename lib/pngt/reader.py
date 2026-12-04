@@ -333,7 +333,7 @@ def _dict_to_lap_metadata(raw: dict, path, pit_flags_known: bool) -> ParsedLap:
         return ParsedLap(
             lap_number=raw["lap_number"],
             lap_time_ms=raw.get("lap_time_ms"),
-            valid=raw["valid"],
+            valid=bool(raw["valid"]),  # 0/1 in most v1 files
             tyre_compound=raw["tyre_compound"],
             tyre_laps=raw["tyre_laps"],
             pit_in_lap=raw["pit_in_lap"] if pit_flags_known else None,
