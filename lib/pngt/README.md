@@ -35,7 +35,7 @@ plus that entry (no `lap_telemetry`), for a save where lap recording is off. Bot
 to a `.tmp` and `os.replace` it into place.
 
 A driver with `is_telemetry_public == False` appears in `drivers.json` but has
-**no** `drivers/{idx}/` folder at all — `read_driver_laps()` returns `[]` for one,
+**no** `drivers/{idx}/` folder at all — `PngtFile.laps()` returns `[]` for one,
 not an error. JSON entries are `ZIP_DEFLATED`; `.npz` entries are `ZIP_STORED`
 (numpy's own compression, if any, lives inside the `.npz`, so double-compressing
 would just waste CPU). In a version 1 file every array in a lap's `.npz` is
@@ -47,10 +47,10 @@ is the only missing value.
 
 | File | Purpose |
 |---|---|
-| `dto.py` | Input dataclasses (`SessionMetadata`, `DriverRecord`, `LapMetadata`, `CompletedLap`, `DriverExportData`, `SensorConfig` + `SensorType`, `DeleteLapsResult`, `MarkLapGoodResult`) carrying only caller-filled fields, plus the `Parsed*` read-side subclasses (`ParsedSessionMetadata`, `ParsedDriver`, `ParsedLap`) that add the fields `write_session()` derives |
+| `dto.py` | Input dataclasses (`SessionMetadata`, `DriverRecord`, `LapMetadata`, `CompletedLap`, `DriverExportData`, `SensorConfig` + `SensorType`, `DeleteLapsResult`, `MarkLapGoodResult`) carrying only caller-filled fields, plus the `Parsed*` read-side subclasses (`ParsedSessionMetadata`, `ParsedDriver`, `Lap`) that add the fields `write_session()` derives |
 | `archive.py` | `header.json` validation (`validate_pngt_zip`), shared JSON read/write helpers, archive rebuild, and `recompute_totals()` (laps count + session best), used by both `writer.py` and `mutate.py` |
 | `writer.py` | `write_session()` — validates, derives `laps_count`/`session_best`/`is_telemetry_public`/`num_points`/`is_good`, then writes the ZIP |
-| `reader.py` | `read_contents()` (which sections a file holds) / `read_session_data()` (parsed) / `read_session()` / `read_driver_laps()` / `read_lap_telemetry()`. Lap reads and `mutate.py` raise `SectionNotPresentError` on a file with no lap telemetry |
+| `reader.py` | `open()` -> `PngtFile`, the read API; `parse_manifest()` / `decode_lap()` for lap bytes held away from their file. The older one-call functions (`read_session()`, `read_driver_laps()`, `read_lap_telemetry()`, ...) open the file each call. Lap reads and `mutate.py` raise `SectionNotPresentError` on a file with no lap telemetry |
 | `mutate.py` | `delete_laps()` / `mark_lap_good()` / `rename_session()` — in-place archive rebuilds |
 | `recorder.py` | `BaseTelemetrySnapshot` (mandatory `lap_distance`/`lap_time_ms`), `RecordedSensor` (a sensor's manifest entry + the snapshot field it reads), `DriverTelemetryRecorder` (accumulation, lap rollover, flashback rollback, export; lap events are reported by the caller) |
 | `exceptions.py` | `PngtError` base and its subclasses — one per failure mode |
@@ -61,8 +61,7 @@ is the only missing value.
 from lib.pngt import (
     SessionMetadata, TrackInfo, SensorConfig, SensorType,
     DriverRecord, DriverExportData, CompletedLap, LapMetadata,
-    write_session, read_session, read_driver_laps, read_lap_telemetry,
-    delete_laps, mark_lap_good, rename_session,
+    write_session, delete_laps, mark_lap_good, rename_session,
 )
 
 session = SessionMetadata(
@@ -82,14 +81,31 @@ lap = CompletedLap(
 dest = write_session("session.pngt", session, sensors, drivers,
                       {0: DriverExportData(driver_index=0, completed_laps=[lap])})
 
-parsed = read_session(dest)                 # -> ParsedSession(session, drivers, sensors)
-laps = read_driver_laps(dest, 0)            # -> list[ParsedLap]
-telemetry = read_lap_telemetry(dest, 0, 1)  # -> dict[str, np.ndarray], exactly what's in the .npz
-
 rename_session(dest, "Spa GP (renamed)")    # in-place, session_uid untouched
 mark_lap_good(dest, 0, 1)                   # in-place, idempotent
 delete_laps(dest, 0, [1])                   # in-place, full archive rebuild
 ```
+
+### Reading
+
+`open()` checks the header and reads every metadata entry once; laps decode on each `read_lap()`. It parses and
+reads, nothing more: interpolation, resampling and whether a lap is complete are the caller's.
+
+```python
+import lib.pngt as pngt
+
+with pngt.open("race.pngt") as f:
+    f.sensors["speed"].unit                         # sensors by key, in manifest order
+    player = f.drivers.player                       # or f.drivers[3], by driver_index; None if unknown
+    best = min((lap for lap in f.laps(player) if lap.valid), key=lambda lap: lap.lap_time_ms)
+    arrays = f.read_lap(player, best, sensors=["speed"])  # lap_distance, lap_time_ms, speed: float32
+    f.session_data()                                # the session_data JSON, or None
+```
+
+A lap reads back as `dict[str, np.ndarray]` holding the arrays that lap has. A file without lap telemetry opens
+too; its lap-telemetry parts raise `SectionNotPresentError`. For lap bytes served apart from their file,
+`decode_lap(bytes, parse_manifest(manifest_json, version))` gives the same dict; `version` is the file's header
+version.
 
 ### Recording live telemetry
 
@@ -139,7 +155,7 @@ column by column, with `NaN` equal to `NaN`.
   persists the rest.** `SessionMetadata` has no `laps_count`/`session_best`,
   `DriverRecord` has no `is_telemetry_public`, `LapMetadata` has no `num_points`/
   `is_good` — those come back on the read side via `ParsedSessionMetadata`/
-  `ParsedDriver`/`ParsedLap`, which subclass the input types and add exactly those
+  `ParsedDriver`/`Lap`, which subclass the input types and add exactly those
   fields. A driver's `is_telemetry_public` is `driver_index in driver_data`, not a
   separate flag to keep in sync.
 - **Only sensor `type` (`SensorType`: `CONTINUOUS`/`DISCRETE`) is validated against
@@ -160,7 +176,7 @@ column by column, with `NaN` equal to `NaN`.
   never auto-promotes a replacement good lap after a deletion — that's a fresh
   `write_session()` or `mark_lap_good()` call.
 - Reading is forward-compatible by construction: unknown JSON fields are ignored
-  (plain `dict` parsing, not a strict schema), and `read_lap_telemetry()` returns
+  (plain `dict` parsing, not a strict schema), and `read_lap()` returns
   exactly the array names present in that lap's `.npz`.
 - **Bump `header.json`'s `version` only for changes an older reader can't handle**:
   removing, renaming or making a field required, changing a field's meaning or units,

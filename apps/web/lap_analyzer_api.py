@@ -48,7 +48,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from lib.pngt import (LapCoverage, LapVerdict, ParsedDriver, ParsedLap,
+from lib.pngt import (Lap, LapCoverage, LapVerdict, ParsedDriver,
                       SensorConfig, judge_lap_coverage)
 
 from .pngt_discovery import PngtSessionEntry
@@ -147,8 +147,8 @@ def session_summary_to_api(entry: PngtSessionEntry, save_viewer_slug: Optional[s
     for driver in entry.drivers:
         if not driver.is_telemetry_public:
             continue
-        best: Optional[ParsedLap] = None
-        partial: Optional[ParsedLap] = None
+        best: Optional[Lap] = None
+        partial: Optional[Lap] = None
         partial_reason = None
         for lap in entry.laps_by_driver.get(driver.driver_index, []):
             verdict = _lap_verdict(lap, track_length_m)
@@ -183,7 +183,7 @@ def session_summary_to_api(entry: PngtSessionEntry, save_viewer_slug: Optional[s
     }
 
 
-def _lap_summary(lap: ParsedLap) -> Dict[str, Any]:
+def _lap_summary(lap: Lap) -> Dict[str, Any]:
     return {'lapNumber': lap.lap_number, 'lapTime': lap.lap_time_ms, 'tyreCompound': lap.tyre_compound}
 
 
@@ -199,13 +199,13 @@ def driver_to_api(driver: ParsedDriver) -> Dict[str, Any]:
     }
 
 
-def _lap_verdict(lap: ParsedLap, track_length_m: float) -> LapVerdict:
+def _lap_verdict(lap: Lap, track_length_m: float) -> LapVerdict:
     return judge_lap_coverage(
         lap.lap_time_ms, LapCoverage(lap.start_distance_m, lap.end_distance_m, lap.max_gap_m),
         track_length_m)
 
 
-def lap_to_api(lap: ParsedLap, track_length_m: float) -> Dict[str, Any]:
+def lap_to_api(lap: Lap, track_length_m: float) -> Dict[str, Any]:
     verdict = _lap_verdict(lap, track_length_m)
     return {
         'lapNumber': lap.lap_number,

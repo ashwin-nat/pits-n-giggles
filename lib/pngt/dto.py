@@ -31,7 +31,10 @@ import numpy as np
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
-MANDATORY_TELEMETRY_KEYS = ("lap_distance", "lap_time_ms")
+# The two arrays every lap holds, defined by the format; sensor keys are the recording app's
+LAP_DISTANCE = "lap_distance"
+LAP_TIME_MS = "lap_time_ms"
+MANDATORY_TELEMETRY_KEYS = (LAP_DISTANCE, LAP_TIME_MS)
 SESSION_DATA_DIR = "session_data"
 INT32_MAX = 2**31 - 1
 ENCODING_ORDERS = (0, 1, 2)
@@ -66,8 +69,8 @@ DEFAULT_ENCODING = SensorEncoding(scale=1, order=0)
 
 # How v2 stores the two mandatory columns, which are not sensors
 MANDATORY_TELEMETRY_ENCODINGS = {
-    "lap_distance": SensorEncoding(scale=0.01, order=2),
-    "lap_time_ms": SensorEncoding(scale=1, order=1),
+    LAP_DISTANCE: SensorEncoding(scale=0.01, order=2),
+    LAP_TIME_MS: SensorEncoding(scale=1, order=1),
 }
 
 @dataclass(frozen=True)
@@ -198,7 +201,7 @@ class DriverRecord:
 @dataclass(frozen=True)
 class LapMetadata:
     """Caller-filled lap facts. num_points/is_good are write_session()-derived --
-    see ParsedLap."""
+    see Lap."""
     lap_number: int
     lap_time_ms: Optional[int]
     valid: bool
@@ -274,8 +277,8 @@ class ParsedDriver(DriverRecord):
     is_telemetry_public: bool
 
 @dataclass(frozen=True)
-class ParsedLap(LapMetadata):
-    """LapMetadata plus the fields write_session() derives and persists."""
+class Lap(LapMetadata):
+    """One laps.json entry as read: LapMetadata plus the fields write_session() derives and persists."""
     # None in v1 files: most v1 writers left both False whatever happened
     pit_in_lap: Optional[bool]
     pit_out_lap: Optional[bool]

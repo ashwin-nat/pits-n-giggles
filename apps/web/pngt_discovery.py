@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from lib.logger import PngLogger
-from lib.pngt import (DEFAULT_ENCODING, ParsedDriver, ParsedLap,
+from lib.pngt import (DEFAULT_ENCODING, Lap, ParsedDriver,
                       ParsedSessionMetadata, PngtError, SensorConfig,
                       SensorEncoding, SensorType, SessionBest, TrackInfo,
                       read_contents, read_driver_laps, read_session)
@@ -65,7 +65,7 @@ class PngtSessionEntry:
     session: ParsedSessionMetadata
     drivers: List[ParsedDriver]
     sensors: List[SensorConfig]
-    laps_by_driver: Dict[int, List[ParsedLap]]
+    laps_by_driver: Dict[int, List[Lap]]
 
 
 @dataclass(frozen=True)
@@ -75,7 +75,7 @@ class _ParsedPngtFile:
     session: ParsedSessionMetadata
     drivers: List[ParsedDriver]
     sensors: List[SensorConfig]
-    laps_by_driver: Dict[int, List[ParsedLap]]
+    laps_by_driver: Dict[int, List[Lap]]
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
 
@@ -101,7 +101,7 @@ def _unique_slug(base: str, taken: set) -> str:
         n += 1
     return f"{base}-{n}"
 
-# ---- ParsedSessionMetadata / ParsedDriver / ParsedLap / SensorConfig <-> plain dict ----
+# ---- ParsedSessionMetadata / ParsedDriver / Lap / SensorConfig <-> plain dict ----
 # Explicit field-by-field, mirroring lib/pngt/reader.py's own style, rather than
 # dataclasses.asdict()+reconstruct -- keeps this cache format decoupled from the
 # dataclass definitions' field order/shape and makes exactly what's persisted visible
@@ -180,7 +180,7 @@ def _dict_to_driver(raw: Dict[str, Any]) -> ParsedDriver:
     )
 
 
-def _lap_to_dict(lap: ParsedLap) -> Dict[str, Any]:
+def _lap_to_dict(lap: Lap) -> Dict[str, Any]:
     return {
         'lap_number': lap.lap_number,
         'lap_time_ms': lap.lap_time_ms,
@@ -199,8 +199,8 @@ def _lap_to_dict(lap: ParsedLap) -> Dict[str, Any]:
     }
 
 
-def _dict_to_lap(raw: Dict[str, Any]) -> ParsedLap:
-    return ParsedLap(
+def _dict_to_lap(raw: Dict[str, Any]) -> Lap:
+    return Lap(
         lap_number=raw['lap_number'],
         lap_time_ms=raw.get('lap_time_ms'),
         valid=raw['valid'],

@@ -41,7 +41,7 @@ from apps.web.lap_analyzer_api import (RenameSessionRequest, api_error,
                                        session_to_api,
                                        title_case_session_type)
 from apps.web.pngt_discovery import PngtSessionEntry
-from lib.pngt import (DEFAULT_ENCODING, ParsedDriver, ParsedLap, ParsedSessionMetadata,
+from lib.pngt import (DEFAULT_ENCODING, Lap, ParsedDriver, ParsedSessionMetadata,
                       SensorConfig, SensorType, SessionBest, TrackInfo)
 
 pytestmark = [allure.epic("Web app"), allure.feature("Lap analyzer API")]
@@ -131,7 +131,7 @@ def test_driver_to_api_restricted_telemetry():
 
 @allure.story("Lap mapping")
 def test_lap_to_api_completed_lap():
-    lap = ParsedLap(lap_number=12, lap_time_ms=75340, valid=True, tyre_compound="Soft",
+    lap = Lap(lap_number=12, lap_time_ms=75340, valid=True, tyre_compound="Soft",
                     tyre_laps=5, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=4_000_000.0,
                     num_points=100, is_good=True)
     assert lap_to_api(lap, 5000.0) == {
@@ -145,7 +145,7 @@ def test_lap_to_api_completed_lap():
 
 @allure.story("Lap mapping")
 def test_lap_to_api_reports_coverage_and_verdict():
-    lap = ParsedLap(lap_number=3, lap_time_ms=80000, valid=True, tyre_compound="Soft",
+    lap = Lap(lap_number=3, lap_time_ms=80000, valid=True, tyre_compound="Soft",
                     tyre_laps=2, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None,
                     num_points=5000, is_good=False,
                     start_distance_m=2.0, end_distance_m=4379.0, max_gap_m=9.0)
@@ -184,7 +184,7 @@ def test_lap_to_api_reports_sector_ends():
 
 @allure.story("Lap mapping")
 def test_lap_to_api_out_lap_no_time():
-    lap = ParsedLap(lap_number=1, lap_time_ms=None, valid=False, tyre_compound="Medium",
+    lap = Lap(lap_number=1, lap_time_ms=None, valid=False, tyre_compound="Medium",
                     tyre_laps=1, pit_in_lap=False, pit_out_lap=True, ers_harvest_limit_j=None,
                     num_points=50, is_good=False)
     result = lap_to_api(lap, 5000.0)
@@ -241,7 +241,7 @@ def test_api_error_envelope_shape():
 
 
 def _cov_lap(number, time_ms, start, end, valid=True, pit_in=False, pit_out=False, compound="Soft"):
-    return ParsedLap(lap_number=number, lap_time_ms=time_ms, valid=valid, tyre_compound=compound,
+    return Lap(lap_number=number, lap_time_ms=time_ms, valid=valid, tyre_compound=compound,
                      tyre_laps=number, pit_in_lap=pit_in, pit_out_lap=pit_out, ers_harvest_limit_j=None,
                      num_points=100, is_good=False, start_distance_m=start, end_distance_m=end, max_gap_m=3.0)
 
