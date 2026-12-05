@@ -3,6 +3,10 @@
 Releases of the `@pits_n_giggles/pngt` package on npm. Changes to the file format itself are in the
 [format changelog](../../lib/pngt/CHANGELOG.md).
 
+## 0.1.1
+
+No changes to the library. The first version released from CI, through npm's staged publishing.
+
 ## 0.1.0
 
 First release.
