@@ -64,6 +64,14 @@ export class SectionNotPresentError extends PngtError {
   }
 }
 
+/** A ZIP entry declares a decompressed size above the reader's limit. */
+export class EntryTooLargeError extends PngtError {
+  override name = "EntryTooLargeError";
+  constructor(path: string, entry: string, size: number, limit: number) {
+    super(`${entry} in ${path} declares ${size} bytes, above the ${limit}-byte limit`);
+  }
+}
+
 /** The file doesn't list the driver, or holds no telemetry for the lap asked for. */
 export class DriverNotFoundError extends PngtError {
   override name = "DriverNotFoundError";

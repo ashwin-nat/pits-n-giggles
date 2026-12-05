@@ -30,9 +30,10 @@ from typing import Iterable, Optional, Union
 
 from .dto import (LapTelemetryPaths, PngtContents, SessionBest,
                   SessionDataEntry)
-from .exceptions import (InvalidHeaderError, MalformedSessionError,
-                         NotAZipFileError, SectionNotPresentError,
-                         UnsupportedFormatError, UnsupportedVersionError)
+from .exceptions import (EntryTooLargeError, InvalidHeaderError,
+                         MalformedSessionError, NotAZipFileError,
+                         SectionNotPresentError, UnsupportedFormatError,
+                         UnsupportedVersionError)
 
 # -------------------------------------- CONSTANTS ----------------------------------------------------------------------
 
@@ -48,6 +49,8 @@ CONTENT_SESSION_DATA = "session_data"
 MANIFEST_MANDATORY_CHANNELS = "mandatory_channels"
 # Inside a v2 lap .npz, `<key>.nan.npy` holds an array's NaN indices
 NAN_SUFFIX = ".nan"
+# Largest decompressed size an entry may declare. zipfile stops at the declared size, so this bounds a zip bomb
+MAX_ENTRY_BYTES = 256 * 1024 * 1024
 
 # -------------------------------------- FUNCTIONS ----------------------------------------------------------------------
 
@@ -85,13 +88,16 @@ def validate_pngt_zip(path: Union[Path, str]) -> zipfile.ZipFile:
         raise NotAZipFileError(path) from exc
 
     try:
-        raw = zf.read(HEADER_ENTRY)
+        raw = read_entry(zf, HEADER_ENTRY, path)
     except KeyError as exc:
         zf.close()
         raise InvalidHeaderError(path, f"{HEADER_ENTRY} is missing") from exc
     except zipfile.BadZipFile as exc:
         zf.close()
         raise NotAZipFileError(path) from exc
+    except EntryTooLargeError:
+        zf.close()
+        raise
 
     try:
         header = json.loads(raw)
@@ -186,9 +192,18 @@ def session_best_to_dict(best: Optional[SessionBest]) -> Optional[dict]:
     }
 
 
+def read_entry(zf: zipfile.ZipFile, name: str, path) -> bytes:
+    """An entry's bytes. Raises KeyError if the archive lacks it, EntryTooLargeError if it declares more
+    than MAX_ENTRY_BYTES."""
+    info = zf.getinfo(name)
+    if info.file_size > MAX_ENTRY_BYTES:
+        raise EntryTooLargeError(path, name, info.file_size, MAX_ENTRY_BYTES)
+    return zf.read(info)
+
+
 def read_json(zf: zipfile.ZipFile, name: str, path) -> dict:
     try:
-        raw = zf.read(name)
+        raw = read_entry(zf, name, path)
     except KeyError as exc:
         raise MalformedSessionError(path, f"{name} is missing") from exc
     try:

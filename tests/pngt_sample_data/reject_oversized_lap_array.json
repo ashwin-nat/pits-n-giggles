@@ -1,0 +1,6 @@
+{
+  "description": "Driver 0 lap 1's `speed.npy` declares 1 GiB decompressed, above every reader's 256 MiB limit",
+  "error": "CorruptedTelemetryError",
+  "at": "lap",
+  "lap": "0/1"
+}

@@ -1,0 +1,6 @@
+{
+  "description": "Driver 0 lap 1's `speed.npy` header says 2^40 values over 16 bytes of data. Readers must check the shape against the data before allocating",
+  "error": "CorruptedTelemetryError",
+  "at": "lap",
+  "lap": "0/1"
+}

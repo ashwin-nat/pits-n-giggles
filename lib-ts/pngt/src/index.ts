@@ -36,6 +36,7 @@ import {
 import {
   CorruptedTelemetryError,
   DriverNotFoundError,
+  EntryTooLargeError,
   InvalidManifestError,
   MalformedSessionError,
   SectionNotPresentError,
@@ -48,6 +49,7 @@ export type { DecodeOptions, LapArrays, Manifest, Sensor, SensorType } from "./e
 export {
   CorruptedTelemetryError,
   DriverNotFoundError,
+  EntryTooLargeError,
   InvalidHeaderError,
   InvalidManifestError,
   MalformedSessionError,
@@ -116,7 +118,8 @@ interface LapTelemetrySection {
 
 /**
  * An open .pngt file, from open(). The header, metadata and every driver's laps are read and checked on
- * open; lap telemetry is decoded on each readLap().
+ * open; lap telemetry is decoded on each readLap(). Any of them rejects with EntryTooLargeError for an
+ * entry that declares more than 256 MiB decompressed.
  *
  * A file without lap telemetry opens too: `session`, `drivers`, `sensors`, `manifest`, laps() and
  * readLap() then throw SectionNotPresentError.
@@ -181,8 +184,11 @@ class PngtFile {
     const entry = lapEntry(driverIndex, lapNumber);
     let raw: Uint8Array | undefined;
     try {
-      raw = readEntries(this.#bytes, (name) => name === entry)[entry];
+      raw = readEntries(this.#bytes, (name) => name === entry, this.name)[entry];
     } catch (err) {
+      if (err instanceof EntryTooLargeError) {
+        throw err;
+      }
       throw new CorruptedTelemetryError(this.name, driverIndex, lapNumber, `unreadable entry: ${message(err)}`);
     }
     if (raw === undefined) {
@@ -231,8 +237,11 @@ class PngtFile {
     }
     let bytes: Uint8Array | undefined;
     try {
-      bytes = readEntries(this.#bytes, (name) => name === entry)[entry];
+      bytes = readEntries(this.#bytes, (name) => name === entry, this.name)[entry];
     } catch (err) {
+      if (err instanceof EntryTooLargeError) {
+        throw err;
+      }
       throw new MalformedSessionError(this.name, `${entry} is unreadable: ${message(err)}`);
     }
     if (bytes === undefined) {
@@ -265,8 +274,11 @@ export async function open(input: PngtInput, options: OpenOptions = {}): Promise
 function readLapTelemetry(bytes: Uint8Array, path: string, version: number): LapTelemetrySection {
   let entries: ZipEntries;
   try {
-    entries = readEntries(bytes, isMetadataEntry);
+    entries = readEntries(bytes, isMetadataEntry, path);
   } catch (err) {
+    if (err instanceof EntryTooLargeError) {
+      throw err;
+    }
     throw new MalformedSessionError(path, `unreadable metadata entry: ${message(err)}`);
   }
   const sessionJson = readJson(entries, SESSION_ENTRY, path);

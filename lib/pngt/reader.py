@@ -23,6 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 import json
+import math
 import zipfile
 import zlib
 from dataclasses import dataclass
@@ -34,10 +35,10 @@ from typing import Iterable, Iterator, Optional, Union
 import numpy as np
 
 from .archive import (CONTENT_LAP_TELEMETRY, CONTENT_SESSION_DATA,
-                      MANIFEST_MANDATORY_CHANNELS, NAN_SUFFIX,
+                      MANIFEST_MANDATORY_CHANNELS, MAX_ENTRY_BYTES, NAN_SUFFIX,
                       READABLE_VERSIONS, SENSOR_MANIFEST_ENTRY,
-                      read_contents_from_zip, read_json, read_version,
-                      validate_pngt_zip)
+                      read_contents_from_zip, read_entry, read_json,
+                      read_version, validate_pngt_zip)
 from .dto import (DEFAULT_ENCODING, MANDATORY_TELEMETRY_KEYS, Lap,
                   LapTelemetryPaths, ParsedDriver, ParsedSessionMetadata,
                   PngtContents, SensorConfig, SensorEncoding, SensorType,
@@ -50,6 +51,8 @@ from .exceptions import (CorruptedTelemetryError, DriverNotFoundError,
 
 # The dtypes a lap array may be stored in, by format version
 _LAP_DTYPES = {1: ("<f4",), 2: ("|i1", "<i2", "<i4")}
+# numpy writes 1.0, or 2.0 for a header past 64 KiB; 3.0 is only for non-ASCII field names
+_NPY_HEADER_READERS = {(1, 0): np.lib.format.read_array_header_1_0, (2, 0): np.lib.format.read_array_header_2_0}
 _PATHS = LapTelemetryPaths()
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
@@ -175,7 +178,7 @@ class PngtFile:
         driver_index = _driver_index(driver)
         lap_number = lap.lap_number if isinstance(lap, Lap) else lap
         try:
-            raw = self._zf.read(_PATHS.lap_entry(driver_index, lap_number))
+            raw = read_entry(self._zf, _PATHS.lap_entry(driver_index, lap_number), self.path)
         except KeyError as exc:
             raise DriverNotFoundError(self.path, driver_index) from exc
         try:
@@ -199,7 +202,8 @@ class PngtFile:
 def open(path: Union[Path, str]) -> PngtFile:  # pylint: disable=redefined-builtin
     """Opens a .pngt file for reading, checking its header and metadata. Raises NotAZipFileError/
     InvalidHeaderError/UnsupportedFormatError/UnsupportedVersionError/InvalidManifestError/
-    MalformedSessionError."""
+    MalformedSessionError. Any read raises EntryTooLargeError for an entry that declares more than
+    256 MiB decompressed."""
     return PngtFile(path)
 
 
@@ -268,7 +272,7 @@ def read_lap_telemetry(path: Union[Path, str], driver_index: int, lap_number: in
 
 def decode_lap(raw: bytes, manifest: ParsedManifest,
                sensors: Optional[Iterable[str]] = None) -> dict[str, np.ndarray]:
-    """Decodes one lap's .npz bytes, v1 or v2, as read_lap_npz_bytes() returns them, into float32
+    """Decodes one lap's .npz bytes, v1 or v2, as the file stores them, into float32
     arrays by key with NaN restored: lap_distance, lap_time_ms and each sensor the lap holds, or only
     those of `sensors` it holds. `manifest` is the file's, from PngtFile.manifest or parse_manifest().
 
@@ -299,7 +303,7 @@ def read_lap_npz_bytes(path: Union[Path, str], driver_index: int, lap_number: in
     zf = validate_pngt_zip(path)
     try:
         try:
-            return zf.read(f"drivers/{driver_index:02d}/lap_{lap_number:03d}.npz")
+            return read_entry(zf, _PATHS.lap_entry(driver_index, lap_number), path)
         except KeyError as exc:
             raise DriverNotFoundError(path, driver_index) from exc
     finally:
@@ -336,8 +340,22 @@ def _decode_npz(npz: zipfile.ZipFile, manifest: ParsedManifest,
 
 
 def _read_npy(npz: zipfile.ZipFile, name: str) -> np.ndarray:
-    with npz.open(name) as f:
-        return np.lib.format.read_array(f, allow_pickle=False)
+    info = npz.getinfo(name)
+    if info.file_size > MAX_ENTRY_BYTES:
+        raise ValueError(f"{name} declares {info.file_size} bytes, above the {MAX_ENTRY_BYTES}-byte limit")
+    data = npz.read(info)
+    # read_array() would allocate the header's shape before reading, so check it against the bytes first
+    header = BytesIO(data)
+    version = np.lib.format.read_magic(header)
+    read_header = _NPY_HEADER_READERS.get(version)
+    if read_header is None:
+        raise ValueError(f"{name} is .npy version {version}; readable versions are 1.0 and 2.0")
+    shape, fortran_order, dtype = read_header(header)
+    count = math.prod(shape)
+    if dtype.hasobject or len(data) - header.tell() < count * dtype.itemsize:
+        raise ValueError(f"{name} holds {len(data) - header.tell()} bytes of data, its header says {shape} {dtype.str}")
+    return np.frombuffer(data, dtype=dtype, count=count, offset=header.tell()).reshape(
+        shape, order="F" if fortran_order else "C")
 
 
 def _read_lap_telemetry_section(zf: zipfile.ZipFile, path: Path, version: int) -> _LapTelemetrySection:
@@ -362,7 +380,7 @@ def _driver_index(driver: Union[int, ParsedDriver]) -> int:
 
 def _read_session_data_entry(zf: zipfile.ZipFile, entry: str, path) -> dict:
     try:
-        raw = zf.read(entry)
+        raw = read_entry(zf, entry, path)
     except KeyError as exc:
         raise MalformedSessionError(path, f"{entry} is missing") from exc
     try:
@@ -376,7 +394,7 @@ def _read_session_data_entry(zf: zipfile.ZipFile, entry: str, path) -> dict:
 
 def _read_manifest(zf: zipfile.ZipFile, path, version: int) -> ParsedManifest:
     try:
-        raw_bytes = zf.read(SENSOR_MANIFEST_ENTRY)
+        raw_bytes = read_entry(zf, SENSOR_MANIFEST_ENTRY, path)
     except KeyError as exc:
         raise InvalidManifestError(path, f"{SENSOR_MANIFEST_ENTRY} is missing") from exc
     try:

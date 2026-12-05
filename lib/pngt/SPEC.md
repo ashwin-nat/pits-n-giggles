@@ -48,6 +48,10 @@ Driver folders use the two-digit driver index (`00`-`99`). Lap files use the thr
 
 The filename is cosmetic and may be changed freely. Nothing reads it.
 
+No entry, and no array inside a lap `.npz`, may declare more than 256 MiB (268,435,456 bytes)
+decompressed. Readers check the declared size before inflating and refuse a larger entry, so a small
+file can't exhaust memory. The largest real entries are a few MB.
+
 ## header.json
 
 Identifies the file. Read it first, before any other entry.
@@ -305,7 +309,8 @@ array in a lap has the same length, `num_points`.
 
 Producers write one sample per distinct track position, so `lap_distance` increases through the lap. A
 sensor recorded later in a session can be absent from earlier laps, so readers check which arrays a lap
-holds. An array whose name the manifest doesn't list makes the lap invalid.
+holds. An array whose name the manifest doesn't list makes the lap invalid, as does a `.npy` holding
+fewer bytes than its header's shape and dtype need. Readers check that before allocating the array.
 
 NaN is the only missing value. A stored `-1` is a real value (e.g. reverse gear), never a sentinel.
 

@@ -67,6 +67,11 @@ class SectionNotPresentError(PngtError):
         super().__init__(f"{path} has no {section} section")
         self.section = section
 
+class EntryTooLargeError(PngtError):
+    """Raised when a ZIP entry declares a decompressed size above the reader's limit."""
+    def __init__(self, path, entry, size, limit):
+        super().__init__(f"{entry} in {path} declares {size} bytes, above the {limit}-byte limit")
+
 class DriverNotFoundError(PngtError):
     """Raised when telemetry for a driver_index/lap_number cannot be found in the archive."""
     def __init__(self, path, driver_index):

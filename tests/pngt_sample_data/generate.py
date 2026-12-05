@@ -53,6 +53,7 @@ from lib.pngt import (MANDATORY_TELEMETRY_ENCODINGS, CompletedLap,  # noqa: E402
 
 SAMPLE_DIR = Path(__file__).resolve().parent
 _ZIP_TIME = (1980, 1, 1, 0, 0, 0)  # fixed, so a rebuild without changes is byte-identical
+_OVERSIZED = 1 << 30  # a declared decompressed size above the readers' 256 MiB limit
 _SESSION_DATA = SessionDataEntry("sample.json", b'{"race_info": {"laps": 2}, "note": "opaque to the format"}')
 
 Entries = dict[str, bytes]
@@ -461,6 +462,49 @@ def _nan_index_out_of_range():
                      "CorruptedTelemetryError", "0/1")
 
 
+def _declare_size(data: bytes, name: str, size: int) -> bytes:
+    """A zip whose `name` entry declares `size` bytes decompressed in its local and central headers, though it
+    holds what it held. Readers must refuse it from the declared size, before inflating anything."""
+    with zipfile.ZipFile(BytesIO(data)) as zf:
+        info = zf.getinfo(name)
+        central = zf.start_dir
+    out = bytearray(data)
+    out[info.header_offset + 22:info.header_offset + 26] = size.to_bytes(4, "little")
+    while out[central:central + 4] == b"PK\x01\x02":
+        name_len, extra_len, comment_len = (int.from_bytes(out[central + i:central + i + 2], "little")
+                                            for i in (28, 30, 32))
+        if out[central + 46:central + 46 + name_len].decode() == name:
+            out[central + 24:central + 28] = size.to_bytes(4, "little")
+            return bytes(out)
+        central += 46 + name_len + extra_len + comment_len
+    raise KeyError(name)
+
+
+def _oversized_entry():
+    raw = _declare_size(_zip(_written(2), stored=True), "session.json", _OVERSIZED)
+    return _rejected("session.json declares 1 GiB decompressed, above every reader's 256 MiB limit",
+                     {"": raw}, "EntryTooLargeError")
+
+
+def _oversized_lap_array():
+    entries = _written(2)
+    entries["drivers/00/lap_001.npz"] = _declare_size(entries["drivers/00/lap_001.npz"], "speed.npy", _OVERSIZED)
+    return _rejected("Driver 0 lap 1's `speed.npy` declares 1 GiB decompressed, above every reader's 256 MiB limit",
+                     entries, "CorruptedTelemetryError", "0/1")
+
+
+def _npy_shape_past_data():
+    entries = _written(2)
+    with zipfile.ZipFile(BytesIO(entries["drivers/00/lap_001.npz"])) as npz:
+        arrays = {name: npz.read(name) for name in npz.namelist()}
+    header = BytesIO()
+    np.lib.format.write_array_header_1_0(header, {"descr": "<i2", "fortran_order": False, "shape": (1 << 40,)})
+    arrays["speed.npy"] = header.getvalue() + arrays["speed.npy"][-16:]
+    entries["drivers/00/lap_001.npz"] = _zip(arrays, stored=False)
+    return _rejected("Driver 0 lap 1's `speed.npy` header says 2^40 values over 16 bytes of data. Readers must "
+                     "check the shape against the data before allocating", entries, "CorruptedTelemetryError", "0/1")
+
+
 CASES: dict[str, Callable[[], tuple[Entries, dict]]] = {
     # Parse
     "header_no_contents": _header_no_contents,
@@ -501,6 +545,9 @@ CASES: dict[str, Callable[[], tuple[Entries, dict]]] = {
     "reject_v1_array_not_in_manifest": lambda: _array_not_in_manifest(1),
     "reject_v2_array_not_in_manifest": lambda: _array_not_in_manifest(2),
     "reject_v2_nan_index_out_of_range": _nan_index_out_of_range,
+    "reject_oversized_entry": _oversized_entry,
+    "reject_oversized_lap_array": _oversized_lap_array,
+    "reject_npy_shape_past_data": _npy_shape_past_data,
 }
 
 # -------------------------------------- MAIN --------------------------------------------------------------------------

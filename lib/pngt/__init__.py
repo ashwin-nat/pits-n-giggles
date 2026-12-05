@@ -51,6 +51,7 @@ from .dto import (
 from .exceptions import (
     CorruptedTelemetryError,
     DriverNotFoundError,
+    EntryTooLargeError,
     InvalidHeaderError,
     InvalidManifestError,
     MalformedSessionError,
@@ -92,6 +93,7 @@ __all__ = [
     'DriverExportData',
     'DriverNotFoundError',
     'DriverRecord',
+    'EntryTooLargeError',
     'DriverTelemetryRecorder',
     'Drivers',
     'InvalidHeaderError',

@@ -3,6 +3,7 @@
 
 import { unzipSync } from "fflate";
 import {
+  EntryTooLargeError,
   InvalidHeaderError,
   MalformedSessionError,
   NotAZipFileError,
@@ -22,6 +23,8 @@ export const CONTENT_SESSION_DATA = "session_data";
 export const MANIFEST_ENTRY = "manifest.json";
 export const SESSION_ENTRY = "session.json";
 export const DRIVERS_ENTRY = "drivers.json";
+/** Largest decompressed size an entry may declare. fflate inflates no further than that, so this bounds a zip bomb. */
+export const MAX_ENTRY_BYTES = 256 * 1024 * 1024;
 const HEADER_ENTRY = "header.json";
 const HEADER_FORMAT = "pngt";
 const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04]; // PK\x03\x04
@@ -117,9 +120,22 @@ export function lapEntry(driverIndex: number, lapNumber: number): string {
   return `drivers/${pad(driverIndex, 2)}/lap_${pad(lapNumber, 3)}.npz`;
 }
 
-/** The entries `accept` names, inflating no others. Throws fflate's error on a broken archive. */
-export function readEntries(bytes: Uint8Array, accept: (name: string) => boolean): ZipEntries {
-  return unzipSync(bytes, { filter: (file) => accept(file.name) });
+/**
+ * The entries `accept` names, inflating no others. Throws EntryTooLargeError for one that declares more
+ * than MAX_ENTRY_BYTES, and fflate's error on a broken archive.
+ */
+export function readEntries(bytes: Uint8Array, accept: (name: string) => boolean, path: string): ZipEntries {
+  return unzipSync(bytes, {
+    filter: (file) => {
+      if (!accept(file.name)) {
+        return false;
+      }
+      if (file.originalSize > MAX_ENTRY_BYTES) {
+        throw new EntryTooLargeError(path, file.name, file.originalSize, MAX_ENTRY_BYTES);
+      }
+      return true;
+    },
+  });
 }
 
 /** The entries open() reads up front: everything but the lap arrays and the session data. */
@@ -134,9 +150,9 @@ export function readHeader(bytes: Uint8Array, path: string): { version: number; 
   }
   let raw: Uint8Array | undefined;
   try {
-    raw = readEntries(bytes, (name) => name === HEADER_ENTRY)[HEADER_ENTRY];
-  } catch {
-    throw new NotAZipFileError(path);
+    raw = readEntries(bytes, (name) => name === HEADER_ENTRY, path)[HEADER_ENTRY];
+  } catch (err) {
+    throw err instanceof EntryTooLargeError ? err : new NotAZipFileError(path);
   }
   if (raw === undefined) {
     throw new InvalidHeaderError(path, `${HEADER_ENTRY} is missing`);

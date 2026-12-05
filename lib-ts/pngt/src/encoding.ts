@@ -5,6 +5,7 @@ import { parse as parseNpy, type NpyArray } from "npyjs";
 import {
   MANDATORY_TELEMETRY_KEYS,
   MANIFEST_ENTRY,
+  MAX_ENTRY_BYTES,
   READABLE_VERSIONS,
   decodeText,
   isObject,
@@ -125,13 +126,15 @@ export function decodeLapNpz(bytes: Uint8Array, manifest: Manifest, wanted: Set<
   let entries: Record<string, Uint8Array>;
   try {
     entries = unzipSync(bytes, {
-      filter: ({ name }) => {
+      filter: ({ name, originalSize }) => {
         names.push(name);
-        if (wanted === null) {
-          return true;
-        }
         const key = name.slice(0, -".npy".length);
-        return wanted.has(key) || (key.endsWith(NAN_SUFFIX) && wanted.has(key.slice(0, -NAN_SUFFIX.length)));
+        const read = wanted === null || wanted.has(key) ||
+          (key.endsWith(NAN_SUFFIX) && wanted.has(key.slice(0, -NAN_SUFFIX.length)));
+        if (read && originalSize > MAX_ENTRY_BYTES) {
+          throw new LapDecodeError(`${name} declares ${originalSize} bytes, above the ${MAX_ENTRY_BYTES}-byte limit`);
+        }
+        return read;
       },
     });
   } catch (err) {
