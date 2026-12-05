@@ -36,15 +36,17 @@ import asyncio
 import dataclasses
 import time
 from http import HTTPStatus
+from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List
 
+import numpy as np
 from pydantic import ValidationError
 from quart import url_for
 from watchfiles import awatch
 
 from lib.file_discovery import watch_filter
-from lib.pngt import (DriverNotFoundError, PngtError, read_lap_npz_bytes,
+from lib.pngt import (DriverNotFoundError, PngtError, read_lap_telemetry,
                       rename_session)
 
 from .lap_analyzer_api import (RenameSessionRequest, api_error,
@@ -127,9 +129,10 @@ def _check_telemetry_driver(entry: PngtSessionEntry, driver_index: int) -> None:
 def _read_lap_npz(
     server: "WebServer", entry: PngtSessionEntry, driver_index: int, lap_number: int,
 ) -> bytes:
+    """The lap decoded by lib/pngt, as an .npz of float32 arrays by key, NaN for a missing sample."""
     full_path = server.m_session_dir / entry.rel_path
     try:
-        return read_lap_npz_bytes(full_path, driver_index, lap_number)
+        arrays = read_lap_telemetry(full_path, driver_index, lap_number)
     except DriverNotFoundError as exc:
         # Raised for any missing drivers/{i}/lap_{n}.npz entry, driver or lap alike;
         # the driver is already validated by _check_telemetry_driver(), so it's the lap.
@@ -141,6 +144,9 @@ def _read_lap_npz(
         raise _TelemetryRequestError(
             'INTERNAL_ERROR', 'Failed to read telemetry from the recording', HTTPStatus.INTERNAL_SERVER_ERROR
         ) from exc
+    buffer = BytesIO()
+    np.savez_compressed(buffer, **arrays)
+    return buffer.getvalue()
 
 
 def _update_cached_session_name(session_id: str, new_name: str) -> None:
@@ -303,13 +309,13 @@ def define_lap_analyzer_routes(server: "WebServer") -> None:
 
     @server.http_route('/lap-analyzer/api/v1/telemetry/<session_id>/<int:driver_index>/<int:lap_number>')
     async def apiLapAnalyzerTelemetry(session_id: str, driver_index: int, lap_number: int):
-        # The lap's .npz verbatim: clients decode it themselves (one float32 array per
-        # sensor, NaN for a missing sample), so no JSON conversion or sensor filtering.
+        # Decoded here, whatever the file's format version: one float32 array per sensor,
+        # NaN for a missing sample. Every sensor, so a client fetches each lap once.
         await _cache_ready.wait()
         try:
             entry = _resolve_telemetry_session(session_id)
             _check_telemetry_driver(entry, driver_index)
-            npz = _read_lap_npz(server, entry, driver_index, lap_number)
+            npz = await asyncio.to_thread(_read_lap_npz, server, entry, driver_index, lap_number)
         except _TelemetryRequestError as exc:
             return api_error(exc.code, exc.message), exc.status
         return npz, HTTPStatus.OK, {'Content-Type': 'application/octet-stream'}

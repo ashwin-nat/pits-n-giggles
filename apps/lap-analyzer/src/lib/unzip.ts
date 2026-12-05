@@ -14,17 +14,3 @@ export function unzipArchive(bytes: Uint8Array, label: string): ZipEntries {
     throw new NotAZipFileError(label);
   }
 }
-
-const textDecoder = new TextDecoder("utf-8");
-
-export function decodeText(bytes: Uint8Array): string {
-  return textDecoder.decode(bytes);
-}
-
-export function readJsonEntry<T>(entries: ZipEntries, path: string): T | undefined {
-  const bytes = entries[path];
-  if (bytes === undefined) {
-    return undefined;
-  }
-  return JSON.parse(decodeText(bytes)) as T;
-}

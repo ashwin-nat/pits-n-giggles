@@ -23,17 +23,25 @@ export function parseNpzSensors(
   return result;
 }
 
-// One lap's NPZ -> TelemetryPoint[]. lap_distance and lap_time_ms are mandatory pngt
-// arrays, so they are always included (the chart derives the delta trace from
-// lap_time_ms); a requested sensor missing from this NPZ is omitted from every point.
-// NaN, the format's missing-sample marker, is kept as-is.
+// One lap's NPZ -> TelemetryPoint[], via arraysToTelemetryPoints().
 export function npzToTelemetryPoints(
   npzBytes: Uint8Array,
   sensors: string[],
   label: string
 ): TelemetryPoint[] {
   const keys = Array.from(new Set(["lap_distance", "lap_time_ms", ...sensors]));
-  const arrays = parseNpzSensors(npzBytes, keys, label);
+  return arraysToTelemetryPoints(parseNpzSensors(npzBytes, keys, label), sensors, label);
+}
+
+// One lap's arrays by key -> TelemetryPoint[]. lap_distance and lap_time_ms are mandatory pngt
+// arrays, so they are always included (the chart derives the delta trace from
+// lap_time_ms); a requested sensor missing from the lap is omitted from every point.
+// NaN, the format's missing-sample marker, is kept as-is.
+export function arraysToTelemetryPoints(
+  arrays: Record<string, ArrayLike<number>>,
+  sensors: string[],
+  label: string
+): TelemetryPoint[] {
   const lapDistance = arrays["lap_distance"];
   if (lapDistance === undefined) {
     throw new MalformedSessionError(label, "lap NPZ is missing the required 'lap_distance' array");

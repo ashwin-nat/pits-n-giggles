@@ -39,7 +39,6 @@ graphify-out/
 .hypothesis/
 plans/
 *.pngt
-!apps/lap-analyzer/test-fixtures/sample-session.pngt
 !tests/pngt_sample_data/*.pngt
 !tests/pngt_sample_data/*.json
 data/

@@ -10,7 +10,9 @@ all-pass, non-zero otherwise.
 
 import argparse
 import sys
+from io import BytesIO
 
+import numpy as np
 import requests
 
 
@@ -250,17 +252,21 @@ def run_lap_analyzer(base_url: str) -> None:
 
     first_lap_number = laps[0].get("lapNumber") if laps else None
 
-    print(f"\n[LA-6] GET /telemetry/<id>/<index>/<lap> — expect 200 + raw .npz bytes (lap={first_lap_number!r})")
+    print(f"\n[LA-6] GET /telemetry/<id>/<index>/<lap> — expect 200 + .npz of float32 arrays (lap={first_lap_number!r})")
     if first_id and first_driver_index is not None and first_lap_number is not None:
         try:
             r = _get(session, f"{base_url}/telemetry/{first_id}/{first_driver_index}/{first_lap_number}")
             ok = r.status_code == 200
-            _check("GET /telemetry/... returns 200 with a zip (.npz) body",
-                  ok and r.content[:2] == b"PK", f"got {r.status_code}, first bytes {r.content[:4]!r}")
+            dtypes = set()
+            if ok:
+                with np.load(BytesIO(r.content)) as npz:
+                    dtypes = {npz[key].dtype.str for key in npz.files}
+            _check("GET /telemetry/... returns 200 with an .npz of float32 arrays",
+                  ok and dtypes == {"<f4"}, f"got {r.status_code}, dtypes {sorted(dtypes)}")
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            _check("GET /telemetry/... returns 200 with a zip (.npz) body", False, str(exc))
+            _check("GET /telemetry/... returns 200 with an .npz of float32 arrays", False, str(exc))
     else:
-        _check("GET /telemetry/... returns 200 with a zip (.npz) body", False,
+        _check("GET /telemetry/... returns 200 with an .npz of float32 arrays", False,
               "no session id / driver index / lap number available")
 
     print("\n[LA-7] GET /telemetry/... for an unknown lap — expect 404 LAP_NOT_FOUND")

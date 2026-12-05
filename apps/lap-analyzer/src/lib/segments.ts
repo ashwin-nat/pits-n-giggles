@@ -1,7 +1,7 @@
 import type { TrackSection } from "../types/api";
 
 // Bundled static asset, synced from the main repo's assets/track-segments/
-// via scripts/sync-track-data.ts. Read from the bundle, not through the provider: see README, "Track data". Segments
+// via scripts/sync.ts. Read from the bundle, not through the provider: see README, "Track data". Segments
 // are keyed by circuit_number *inside* each file, not by filename -- mirrors
 // lib/track_segment_info/database.py's TrackSegmentsDatabase.
 interface SegmentEntry {
@@ -156,7 +156,7 @@ export function toMeta(data: SegmentsFile): TrackMeta {
 //   filesystem access happens in the shipped browser code, which is required
 //   since Node builtins are stubbed to `{}` there and any actual fs call
 //   throws on module load (see git history for the incident this fixes).
-// - Under `pnpm dev:manual-test` (plain tsx, no Vite transform at all),
+// - Under the node tests (plain tsx, no Vite transform at all),
 //   import.meta.glob doesn't exist -- that path uses real fs/path/url.
 //
 // `import.meta.env` is always defined when a module is processed by Vite
