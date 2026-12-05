@@ -22,6 +22,7 @@
 # pylint: skip-file
 
 import dataclasses
+import importlib.util
 import json
 import os
 import sys
@@ -1880,3 +1881,17 @@ def test_public_exports_are_lib_pngt_exports():
     assert not missing
     for name in pngt_public.__all__:
         assert getattr(pngt_public, name) is getattr(lib.pngt, name), name
+
+
+@allure.story("Published package")
+@allure.title("lib/pngt/SENSORS.md is what scripts/pngt_sensor_catalogue.py writes")
+def test_sensor_catalogue_is_current():
+    """Render the sensor catalogue from F1_SENSORS with scripts/pngt_sensor_catalogue.py and compare it with
+    the committed lib/pngt/SENSORS.md.
+
+    Expected: identical. A sensor added or changed without rerunning the script fails here."""
+    script = Path(__file__).resolve().parents[1] / "scripts" / "pngt_sensor_catalogue.py"
+    spec = importlib.util.spec_from_file_location("pngt_sensor_catalogue", script)
+    catalogue = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(catalogue)
+    assert catalogue.CATALOGUE_PATH.read_text(encoding="utf-8") == catalogue.render()

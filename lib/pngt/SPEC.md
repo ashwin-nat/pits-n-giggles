@@ -169,7 +169,8 @@ Keys are dotted paths that encode grouping, e.g. `speed`, `tyre_wear.fl`, `tyre_
 depth is valid. A key is also the array's name in each lap `.npz`.
 
 Sensors that were not recorded are absent from the registry and from every lap. Producers add new
-sensors over time, so readers must not fail on a key they don't recognise.
+sensors over time, so readers must not fail on a key they don't recognise. The sensors Pits n' Giggles
+records, and the meaning of each discrete sensor's values, are in [SENSORS.md](SENSORS.md).
 
 ## session.json
 

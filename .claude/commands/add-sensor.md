@@ -122,6 +122,14 @@ Add the kwarg to the `TelemetrySnapshot(...)` call, using the source resolved in
 
 If the container value or packet copy isn't already pulled into a local at the top of the method, add it there. Derived values that reuse a local (like `ers_store_energy_perc` from `ers_store_energy_j`) compute from the local, not a second lookup. Skip this step if the user chose not to wire it.
 
+### 3e. Sensor catalogue — `lib/pngt/SENSORS.md`
+
+The published libraries' docs list every sensor from this file. Regenerate it; `tests/tests_pngt.py` fails while it is stale. A discrete sensor whose values have names needs a value table in `scripts/pngt_sensor_catalogue.py` too.
+
+```bash
+poetry run python scripts/pngt_sensor_catalogue.py
+```
+
 ---
 
 ## Step 4 — Verify
