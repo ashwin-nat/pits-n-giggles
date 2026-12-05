@@ -1,0 +1,14 @@
+name: pngt packages
+
+# Placeholder so GitHub offers "Run workflow" for this file. The real workflow arrives with the pngt packages.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  placeholder:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "The pngt packages aren't on main yet."
