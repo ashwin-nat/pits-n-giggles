@@ -1,0 +1,244 @@
+name: pngt packages
+
+# Builds the pngt reader packages, tests what was built (not the source), and on a release tag publishes it:
+# pngt-py-v* to PyPI, pngt-js-v* to npm. App workflows only match v* tags, so these never build the app.
+# Path filters don't apply to tag pushes.
+
+on:
+  push:
+    branches: [main]
+    tags: ['pngt-py-v*', 'pngt-js-v*']
+    paths:
+      - 'lib/pngt/**'
+      - 'lib-ts/pngt/**'
+      - 'tests/pngt_sample_data/**'
+      - 'tests/tests_pngt_sample_data.py'
+      - '.github/workflows/pngt-packages.yml'
+  pull_request:
+    paths:
+      - 'lib/pngt/**'
+      - 'lib-ts/pngt/**'
+      - 'tests/pngt_sample_data/**'
+      - 'tests/tests_pngt_sample_data.py'
+      - '.github/workflows/pngt-packages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-build:
+    name: Build Python package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      # pypa/build reads lib/pngt/pyproject.toml alone; uv would also parse the app's root pyproject
+      - name: Build wheel and sdist
+        run: pipx run build lib/pngt --outdir dist-py
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: python-package
+          path: dist-py/
+          if-no-files-found: error
+
+  python-test:
+    name: Test Python package (py${{ matrix.python }}, ${{ matrix.numpy }})
+    needs: python-build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: '3.10'           # the package's floor
+            numpy: 'numpy==1.24.*'
+          - python: '3.14'
+            numpy: 'numpy'
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: python-package
+          path: dist-py
+
+      - name: Install the wheel into a clean environment
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install dist-py/*.whl "${{ matrix.numpy }}" pytest allure-pytest
+
+      - name: Import every exported name
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" - <<'EOF'
+          import sys
+          import pngt
+          for name in pngt.__all__:
+              getattr(pngt, name)
+          shipped = {"pngt", "pngt.archive", "pngt.dto", "pngt.exceptions", "pngt.reader"}
+          extra = sorted(m for m in sys.modules if m.split(".")[0] == "pngt" and m not in shipped)
+          assert not extra, extra
+          print(f"{len(pngt.__all__)} names from {pngt.__file__}")
+          EOF
+
+      - name: Sample data against the installed package
+        env:
+          PNGT_MODULE: pngt
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" -m pytest tests/tests_pngt_sample_data.py \
+            --noconftest -o addopts="" -p no:cacheprovider -q
+
+  js-build:
+    name: Build npm package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10'
+
+      # prepack runs the build
+      - name: Pack
+        working-directory: lib-ts/pngt
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm pack --pack-destination "$GITHUB_WORKSPACE/dist-js"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: npm-package
+          path: dist-js/
+          if-no-files-found: error
+
+  js-test:
+    name: Test npm package (Node ${{ matrix.node }})
+    needs: js-build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20', '24']           # 20.19 is the package's floor
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: npm-package
+          path: dist-js
+
+      - name: Install the tarball into a clean project
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir smoke && cd smoke
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "$GITHUB_WORKSPACE"/dist-js/pngt-*.tgz tsx fflate@^0.8
+
+      # The source tests, pointed at the installed package. A path that no longer matches leaves an import of
+      # ../src, which doesn't exist here, so the run fails rather than testing nothing
+      - name: Copy the sample data tests
+        working-directory: ${{ runner.temp }}/smoke
+        run: |
+          mkdir tests
+          sed -e 's#"\.\./src/index\.js"#"pngt"#' \
+              -e 's#"\.\./src/node\.js"#"pngt/node"#' \
+              -e "s#fileURLToPath(new URL(\"\.\./\.\./\.\./tests/pngt_sample_data/\", import\.meta\.url))#\"$GITHUB_WORKSPACE/tests/pngt_sample_data/\"#" \
+              "$GITHUB_WORKSPACE/lib-ts/pngt/tests/sampleData.test.ts" > tests/sampleData.test.ts
+
+      - name: Sample data, CommonJS project
+        working-directory: ${{ runner.temp }}/smoke
+        run: |
+          npx tsx --test tests/sampleData.test.ts
+          node -e 'const p = require("pngt"), n = require("pngt/node"); for (const f of [p.open, p.decodeLap, p.parseManifest, n.open]) if (typeof f !== "function") process.exit(1)'
+
+      - name: Sample data, ESM project
+        working-directory: ${{ runner.temp }}/smoke
+        run: |
+          npm pkg set type=module
+          npx tsx --test tests/sampleData.test.ts
+
+      - name: Browser build exports the API
+        working-directory: ${{ runner.temp }}/smoke
+        run: |
+          node --input-type=module -e '
+            const b = await import("./node_modules/pngt/dist/pngt.browser.js");
+            for (const name of ["open", "decodeLap", "parseManifest", "LAP_DISTANCE", "PngtError"]) {
+              if (!(name in b)) throw new Error(`pngt.browser.js lacks ${name}`);
+            }'
+
+  publish-pypi:
+    name: Publish to PyPI
+    if: startsWith(github.ref, 'refs/tags/pngt-py-v')
+    needs: python-test
+    runs-on: ubuntu-latest
+    environment: pngt-publish
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: python-package
+          path: dist-py
+
+      - name: Tag matches the package version
+        run: |
+          version="${GITHUB_REF_NAME#pngt-py-v}"
+          ls "dist-py/pngt-$version-py3-none-any.whl" "dist-py/pngt-$version.tar.gz"
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist-py/
+
+  publish-npm:
+    name: Publish to npm
+    if: startsWith(github.ref, 'refs/tags/pngt-js-v')
+    needs: js-test
+    runs-on: ubuntu-latest
+    environment: pngt-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      # Trusted publishing needs npm 11.5.1 or later
+      - name: Update npm
+        run: npm install -g npm@^11.5.1
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: npm-package
+          path: dist-js
+
+      # npm takes a trusted publisher only for a package that exists, so the first version is published by
+      # hand from this workflow's artifact; its tag then finds it published and stops here
+      - name: Publish
+        run: |
+          version="${GITHUB_REF_NAME#pngt-js-v}"
+          tarball="dist-js/pngt-$version.tgz"
+          test -f "$tarball" || { echo "No $tarball: the tag doesn't match package.json's version"; exit 1; }
+          if npm view "pngt@$version" version >/dev/null 2>&1; then
+            echo "pngt@$version is already on npm"
+            exit 0
+          fi
+          npm publish "$tarball" --access public
