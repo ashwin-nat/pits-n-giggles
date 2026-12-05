@@ -25,7 +25,9 @@
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
 
 import dataclasses
+import importlib
 import json
+import os
 import zipfile
 from pathlib import Path
 
@@ -33,10 +35,14 @@ import allure
 import numpy as np
 import pytest
 
-import lib.pngt as pngt
-from lib.pngt import (DriverNotFoundError, InvalidManifestError,
-                      SectionNotPresentError, UnsupportedVersionError,
-                      decode_lap, parse_manifest, read_lap_npz_bytes)
+# PNGT_MODULE=pngt runs these against an installed `pngt` package instead of the source
+pngt = importlib.import_module(os.environ.get("PNGT_MODULE", "lib.pngt"))
+DriverNotFoundError = pngt.DriverNotFoundError
+InvalidManifestError = pngt.InvalidManifestError
+SectionNotPresentError = pngt.SectionNotPresentError
+UnsupportedVersionError = pngt.UnsupportedVersionError
+decode_lap = pngt.decode_lap
+parse_manifest = pngt.parse_manifest
 
 # ------------------------- CONSTANTS ----------------------------------------------------------------------------------
 
@@ -74,6 +80,12 @@ def _raw_manifest(case: str) -> bytes:
     """manifest.json as stored, as a web server hands it to a client beside the lap bytes."""
     with zipfile.ZipFile(_path(case)) as zf:
         return zf.read("manifest.json")
+
+
+def _raw_lap(case: str, driver: int, lap: int) -> bytes:
+    """A lap's .npz entry as stored."""
+    with zipfile.ZipFile(_path(case)) as zf:
+        return zf.read(f"drivers/{driver:02d}/lap_{lap:03d}.npz")
 
 
 def _assert_arrays(decoded: dict[str, np.ndarray], expected: dict) -> None:
@@ -131,7 +143,7 @@ def test_decodes_lap_bytes_with_manifest(case: str) -> None:
     manifest = parse_manifest(_raw_manifest(case), EXPECTED[case]["version"])
     for lap_id, arrays in EXPECTED[case]["telemetry"].items():
         driver, lap = map(int, lap_id.split("/"))
-        _assert_arrays(decode_lap(read_lap_npz_bytes(_path(case), driver, lap), manifest), arrays)
+        _assert_arrays(decode_lap(_raw_lap(case, driver, lap), manifest), arrays)
 
 
 @allure.story("Rejected files")
@@ -177,7 +189,7 @@ def test_reads_only_the_sensors_asked_for(case: str) -> None:
         for driver, lap in _lap_ids(case):
             full = f.read_lap(driver, lap)
             for limited in (f.read_lap(driver, lap, sensors=["speed", "no.such.sensor"]),
-                            decode_lap(read_lap_npz_bytes(_path(case), driver, lap), f.manifest, ["speed"])):
+                            decode_lap(_raw_lap(case, driver, lap), f.manifest, ["speed"])):
                 assert set(limited) == {"lap_distance", "lap_time_ms", "speed"}
                 for key, values in limited.items():
                     np.testing.assert_array_equal(values, full[key], err_msg=key)
