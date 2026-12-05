@@ -27,7 +27,7 @@ with pngt.open("race.pngt") as f:
 the recording settings. Missing samples are NaN. The library only reads: interpolating, resampling, and
 deciding whether a lap is complete enough are left to you.
 
-The [TypeScript reader](https://www.npmjs.com/package/pngt) has the same API and passes the same sample files.
+The [TypeScript reader](https://github.com/ashwin-nat/pits-n-giggles/tree/pngt-py-v0.1.0/lib-ts/pngt) has the same API and passes the same sample files.
 
 - Docs: <https://www.pitsngiggles.com/docs/pngt/>
 - Format spec: [SPEC.md](https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-py-v0.1.0/lib/pngt/SPEC.md)
