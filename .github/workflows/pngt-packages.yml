@@ -225,24 +225,25 @@ jobs:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
 
-      # Trusted publishing needs npm 11.5.1 or later
+      # Staged publishing needs npm 11.15.0 or later
       - name: Update npm
-        run: npm install -g npm@^11.5.1
+        run: npm install -g npm@^11.15.0
 
       - uses: actions/download-artifact@v5
         with:
           name: npm-package
           path: dist-js
 
-      # npm takes a trusted publisher only for a package that exists, so the first version is published by
-      # hand from this workflow's artifact; its tag then finds it published and stops here
-      - name: Publish
+      # Stages the version: it installs only once a maintainer approves it on npmjs.com with 2FA. The first
+      # version was published by hand (npm can't stage a new package); its tag finds it published and stops
+      - name: Stage for approval
         run: |
           version="${GITHUB_REF_NAME#pngt-js-v}"
-          tarball="dist-js/$(echo "${NPM_NAME#@}" | tr / -)-$version.tgz"
+          # The leading ./ stops npm reading dist-js/x.tgz as a GitHub user/repo
+          tarball="./dist-js/$(echo "${NPM_NAME#@}" | tr / -)-$version.tgz"
           test -f "$tarball" || { echo "No $tarball: the tag doesn't match package.json's version"; exit 1; }
           if npm view "$NPM_NAME@$version" version >/dev/null 2>&1; then
             echo "$NPM_NAME@$version is already on npm"
             exit 0
           fi
-          npm publish "$tarball" --access public
+          npm stage publish "$tarball" --access public
