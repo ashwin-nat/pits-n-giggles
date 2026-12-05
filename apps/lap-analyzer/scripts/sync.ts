@@ -1,6 +1,6 @@
 // Copies what lap-analyzer bundles from the main repo into gitignored folders under src/, so Vite bundles it:
 // assets/track-segments/*.json -> assets/track-data/segments/, assets/track-data/c<n>.npz -> assets/track-data/,
-// and the lib-ts/pngt reader's source -> vendor/pngt/ (README, "Track data" and "Reading .pngt files").
+// and the lib-ts/pngt reader's source -> synced/pngt/ (README, "Track data" and "Reading .pngt files").
 // Run via `pnpm sync` whenever any of them changes.
 import { readdirSync, readFileSync, copyFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -80,7 +80,7 @@ function main(): void {
   console.log(`Synced ${geometryCount} track geometry file(s) from ${geometrySrc} to ${geometryDest}`);
 
   const pngtSrc = join(repoRoot, "lib-ts", "pngt", "src");
-  const pngtDest = join(moduleDir, "..", "src", "vendor", "pngt");
+  const pngtDest = join(moduleDir, "..", "src", "synced", "pngt");
   const pngtCount = syncPngt(pngtSrc, pngtDest);
   console.log(`Synced ${pngtCount} pngt source file(s) from ${pngtSrc} to ${pngtDest}`);
 }

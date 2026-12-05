@@ -14,7 +14,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), tailwindcss()],
     // lib-ts/pngt's source, copied by `pnpm sync` (README, "Reading .pngt files"); tsconfig.json has the same path.
     resolve: {
-      alias: { pngt: fileURLToPath(new URL("./src/vendor/pngt/index.ts", import.meta.url)) },
+      alias: { pngt: fileURLToPath(new URL("./src/synced/pngt/index.ts", import.meta.url)) },
     },
   };
 });

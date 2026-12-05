@@ -7,7 +7,7 @@
 ```bash
 pnpm install
 pnpm sync   # copies assets/track-segments/*.json and assets/track-data/*.npz from the main repo into
-             # src/assets/track-data/, and lib-ts/pngt/src into src/vendor/pngt/ (both gitignored)
+             # src/assets/track-data/, and lib-ts/pngt/src into src/synced/pngt/ (both gitignored)
 ```
 
 ## Scripts
@@ -34,7 +34,7 @@ The release build fails if a layout has no geometry file (`--strict`). Python re
 
 Whoever holds the file decodes it, through the repo's reader for its language.
 `LocalFileProvider` opens a dropped file with `lib-ts/pngt`: `pnpm sync` copies its
-source into `src/vendor/pngt/`, and `pngt` resolves there through an alias in
+source into `src/synced/pngt/`, and `pngt` resolves there through an alias in
 `vite.config.ts` and `paths` in `tsconfig.json`. In remote mode the server decodes
 each lap with `lib/pngt` and sends it as an `.npz` of float32 arrays, NaN for a
 missing sample, so `RemoteApiProvider` needs no format knowledge. Shaping a lap into

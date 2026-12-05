@@ -127,7 +127,7 @@ test("geometry: not strict skips missing files and a missing folder", () => {
 
 test("pngt: copies the .ts sources except node.ts", () => {
   const source = makeTempDir();
-  const dest = join(makeTempDir(), "vendor", "pngt");
+  const dest = join(makeTempDir(), "synced", "pngt");
   for (const f of ["index.ts", "archive.ts", "node.ts", "README.md"]) {
     writeFileSync(join(source, f), f);
   }

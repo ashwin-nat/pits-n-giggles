@@ -212,7 +212,7 @@ def main():
         "MSYS2_ARG_CONV_EXCL": "*",
     }
     subprocess.run("pnpm install", cwd=analyzer_source, check=True, shell=True)
-    # Bundled track data (src/assets/track-data/) and pngt reader (src/vendor/pngt/), both
+    # Bundled track data (src/assets/track-data/) and pngt reader (src/synced/pngt/), both
     # gitignored. Without the track data the progress bar renders empty; without pngt the build fails.
     subprocess.run("pnpm sync --strict", cwd=analyzer_source, check=True, shell=True)
     subprocess.run(

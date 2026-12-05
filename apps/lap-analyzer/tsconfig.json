@@ -10,7 +10,7 @@
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "moduleDetection": "force",
-    "paths": { "pngt": ["./src/vendor/pngt/index.ts"] },
+    "paths": { "pngt": ["./src/synced/pngt/index.ts"] },
     "noEmit": true,
     "jsx": "react-jsx",
 
