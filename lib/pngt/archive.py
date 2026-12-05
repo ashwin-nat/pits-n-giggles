@@ -38,7 +38,7 @@ from .exceptions import (InvalidHeaderError, MalformedSessionError,
 
 HEADER_FORMAT = "pngt"
 READABLE_VERSIONS = (1, 2)
-WRITE_VERSION = 1
+WRITE_VERSION = 2
 HEADER_ENTRY = "header.json"
 SENSOR_MANIFEST_ENTRY = "manifest.json"
 ZIP_MAGIC = b"PK\x03\x04"

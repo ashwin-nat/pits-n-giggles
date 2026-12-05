@@ -16,6 +16,7 @@ Everything the writer changed in this version bump. The format is described in [
 - `laps.json`: `pit_in_lap` and `pit_out_lap` are recorded. Version 1 files hold `false` whatever
   happened, so readers report them as unknown there.
 - `laps.json`: `valid` is always a boolean. Version 1 files may hold `0`/`1`.
+- A file with session data only is written as version 2 too, though its content is the same as in version 1.
 
 ## Version 1
 

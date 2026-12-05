@@ -286,10 +286,12 @@ def _header_lap_telemetry_paths():
                _written(1, session_data=_SESSION_DATA))
 
 
-def _session_data_only():
+def _session_data_only(version: int):
     with tempfile.TemporaryDirectory() as tmp:
         entries = _read_entries(write_session_data_only(Path(tmp) / "case.pngt", _SESSION_DATA))
-    return _ok("`contents.lap_telemetry` is null: session data only, no session, drivers or laps", entries)
+    _patch_json(entries, "header.json", lambda header: header.update(version=version))
+    return _ok(f"v{version}, `contents.lap_telemetry` is null: session data only, no session, drivers or laps",
+               entries)
 
 
 def _restricted_driver():
@@ -464,7 +466,8 @@ CASES: dict[str, Callable[[], tuple[Entries, dict]]] = {
     "header_no_contents": _header_no_contents,
     "header_lap_telemetry_empty_object": _header_lap_telemetry_empty_object,
     "header_lap_telemetry_paths": _header_lap_telemetry_paths,
-    "session_data_only": _session_data_only,
+    "session_data_only": lambda: _session_data_only(2),
+    "session_data_only_v1": lambda: _session_data_only(1),
     "restricted_driver": _restricted_driver,
     "in_progress_lap": _in_progress_lap,
     "valid_as_int": _valid_as_int,

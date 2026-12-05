@@ -1048,6 +1048,40 @@ def test_rename_session_malformed_session_json_raises_malformed(tmp_path):
         rename_session(patched, "New Name")
 
 
+_MUTATIONS = {
+    "delete_laps": lambda dest: delete_laps(dest, 1, [1]),
+    "mark_lap_good": lambda dest: mark_lap_good(dest, 1, 1),
+    "rename_session": lambda dest: rename_session(dest, "Renamed"),
+}
+
+
+@allure.story("Archive edits")
+@allure.title("{op} keeps the manifest and every remaining lap byte for byte (format version {format_version})")
+@pytest.mark.parametrize("format_version", [1, 2])
+@pytest.mark.parametrize("op", list(_MUTATIONS))
+def test_mutation_keeps_laps_and_manifest_byte_identical(tmp_path, op, format_version):
+    """Write the sample session, then delete lap 1, mark lap 1 good or rename the session.
+
+    Expected: the header, manifest (encodings included) and every lap .npz left in the file are
+    the bytes written; the laps still decode to what they did before."""
+    dest = tmp_path / "session.pngt"
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
+                  format_version=format_version)
+    with zipfile.ZipFile(dest) as zf:
+        before = {name: zf.read(name) for name in zf.namelist()
+                  if name.endswith(".npz") or name in ("header.json", "manifest.json")}
+    decoded_before = {n: read_lap_telemetry(dest, 1, n) for n in (2, 3)}
+
+    _MUTATIONS[op](dest)
+
+    with zipfile.ZipFile(dest) as zf:
+        after = {name: zf.read(name) for name in zf.namelist() if name in before}
+    deleted = {"drivers/01/lap_001.npz"} if op == "delete_laps" else set()
+    assert after == {name: data for name, data in before.items() if name not in deleted}
+    for n, expected in decoded_before.items():
+        assert all(np.array_equal(read_lap_telemetry(dest, 1, n)[k], v, equal_nan=True) for k, v in expected.items())
+
+
 # ----------------------------------------------------------------------------------------------------------------------
 # Session data section (unified save)
 # ----------------------------------------------------------------------------------------------------------------------
@@ -1065,23 +1099,32 @@ def _header(path):
 
 
 @allure.story("Session data section")
+@allure.title("A lap-telemetry-only file's header lists its sections, session data null")
 def test_lap_only_header_lists_null_session_data(tmp_path):
+    """Write the sample session with no session data.
+
+    Expected: a version 2 header naming the lap telemetry paths, with session_data null."""
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
     assert _header(dest) == {
-        "format": "pngt", "version": 1,
+        "format": "pngt", "version": 2,
         "contents": {"lap_telemetry": DEFAULT_PATHS, "session_data": None},
     }
 
 
 @allure.story("Session data section")
+@allure.title("A file with both sections lists both in its header")
 def test_write_session_with_session_data_lists_both_sections(tmp_path):
+    """Write the sample session with session data.
+
+    Expected: a version 2 header naming both sections, the session data stored as given, and the
+    lap telemetry still readable."""
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
                   session_data=SESSION_DATA)
 
     assert _header(dest) == {
-        "format": "pngt", "version": 1,
+        "format": "pngt", "version": 2,
         "contents": {
             "lap_telemetry": DEFAULT_PATHS,
             "session_data": {"path": SESSION_DATA.entry_name},
@@ -1094,16 +1137,20 @@ def test_write_session_with_session_data_lists_both_sections(tmp_path):
 
 
 @allure.story("Session data section")
+@allure.title("A session-data-only file holds the header and its one entry")
 def test_session_data_only_container_has_two_entries(tmp_path):
+    """Write a container with session data and no lap telemetry.
+
+    Expected: two entries, a version 2 header with lap_telemetry null, the payload stored as given."""
     dest = tmp_path / "session.pngt"
     write_session_data_only(dest, SESSION_DATA)
 
     with zipfile.ZipFile(dest) as zf:
         assert set(zf.namelist()) == {"header.json", SESSION_DATA.entry_name}
         assert zf.read(SESSION_DATA.entry_name) == SESSION_DATA.payload
-    assert _header(dest)["contents"] == {
-        "lap_telemetry": None,
-        "session_data": {"path": SESSION_DATA.entry_name},
+    assert _header(dest) == {
+        "format": "pngt", "version": 2,
+        "contents": {"lap_telemetry": None, "session_data": {"path": SESSION_DATA.entry_name}},
     }
 
 
@@ -1387,12 +1434,17 @@ def test_session_and_lap_facts_round_trip_and_default_to_none(tmp_path):
 
 
 @allure.story("Raw lap bytes")
-def test_read_lap_npz_bytes_matches_stored_arrays(tmp_path):
+@allure.title("read_lap_npz_bytes() returns a lap's entry as stored (format version {format_version})")
+@pytest.mark.parametrize("format_version", [1, 2])
+def test_read_lap_npz_bytes_matches_stored_arrays(tmp_path, format_version):
+    """Read lap 2's raw bytes, then ask for a lap the driver doesn't have.
+
+    Expected: the archive entry byte for byte, undecoded; the missing lap raises DriverNotFoundError."""
     path = tmp_path / "s.pngt"
-    write_session(path, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
-    raw = read_lap_npz_bytes(path, 1, 2)
-    with np.load(BytesIO(raw)) as npz:
-        assert npz["lap_distance"].tolist() == [0.0, 150.0, 300.0]
+    write_session(path, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
+                  format_version=format_version)
+    with zipfile.ZipFile(path) as zf:
+        assert read_lap_npz_bytes(path, 1, 2) == zf.read("drivers/01/lap_002.npz")
     with pytest.raises(DriverNotFoundError):
         read_lap_npz_bytes(path, 1, 99)
 
@@ -1560,15 +1612,15 @@ def test_format_version_written(tmp_path, format_version):
 
 
 @allure.story("Format version")
-@allure.title("write_session() writes v1 unless asked for v2")
-def test_default_format_version_is_1(tmp_path):
+@allure.title("write_session() writes v2 unless asked for v1")
+def test_default_format_version_is_2(tmp_path):
     """Write the sample session without naming a format version.
 
-    Expected: a v1 file."""
+    Expected: a v2 file."""
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
 
-    assert read_manifest(dest).version == 1
+    assert read_manifest(dest).version == 2
 
 
 @allure.story("Format version")

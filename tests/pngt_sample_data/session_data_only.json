@@ -1,5 +1,5 @@
 {
-  "description": "`contents.lap_telemetry` is null: session data only, no session, drivers or laps",
+  "description": "v2, `contents.lap_telemetry` is null: session data only, no session, drivers or laps",
   "contents": {
     "lap_telemetry": false,
     "session_data": "session_data/sample.json"
