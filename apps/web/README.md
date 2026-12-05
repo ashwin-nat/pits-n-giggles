@@ -13,7 +13,7 @@ Never run the managed mode standalone: it fails the heartbeat check and self-ter
 
 ## Lap recording API
 
-`/lap-analyzer/api/v1` serves `.pngt` lap recordings: sessions, drivers, laps and raw per-lap `.npz` telemetry. It is the single API for both the lap analyzer and the bundled save-viewer. Loose recordings are paired to save-viewer sessions by filename (`link_recordings_to_sessions`).
+`/lap-analyzer/api/v1` serves `.pngt` lap recordings: sessions, drivers, laps and per-lap telemetry. A lap is decoded on the server with `lib/pngt` and sent as an `.npz` of float32 arrays, NaN kept, whatever the file's version, so clients need no format knowledge. It is the single API for both the lap analyzer and the bundled save-viewer. Loose recordings are paired to save-viewer sessions by filename (`link_recordings_to_sessions`).
 
 ## Headless mode
 

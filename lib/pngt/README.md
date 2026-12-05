@@ -16,8 +16,8 @@ catalog and the concrete snapshot type it reads from both live in
 The full format, versions 1 and 2, is in [SPEC.md](SPEC.md). A `.pngt` file is a ZIP archive:
 
 ```
-header.json                      # {"format": "pngt", "version": 1, "contents": {...}} -- format identity + which sections exist
-manifest.json                    # sensor registry: {"sensors": {key: {label, unit, type, should_display, encoding, range?}, ...}}
+header.json                      # {"format": "pngt", "version": 2, "contents": {...}} -- format identity + which sections exist
+manifest.json                    # sensor registry: {"mandatory_channels": {...}, "sensors": {key: {label, unit, type, should_display, encoding, range?}, ...}}
 session.json                     # session facts: track, timestamp, laps count/best, track length, player index,
                                  # sector starts, ERS capacity (all nullable; see CHANGELOG.md)
 drivers.json                     # all drivers, including Restricted ones
@@ -41,7 +41,8 @@ not an error. JSON entries are `ZIP_DEFLATED`; `.npz` entries are `ZIP_STORED`
 would just waste CPU). In a version 1 file every array in a lap's `.npz` is
 `float32`; version 2 stores each by its sensor's `encoding` as integers, with
 NaN positions in `<key>.nan.npy`. Readers return float32 either way, and `NaN`
-is the only missing value.
+is the only missing value. `write_session()` and `write_session_data_only()` write version 2;
+`write_session(..., format_version=1)` writes a version 1 file, for tests and sample data.
 
 ## Structure
 
@@ -135,7 +136,7 @@ export = recorder.export()  # -> DriverExportData
 ```
 
 A sensor's `field` holding `None` means "unavailable this packet" — stored as
-`NaN`, never raised. Samples are stored as float32. The real F1 catalog (`F1_SENSORS`) lives next to the real
+`NaN`, never raised. Samples are held as float32 until written. The real F1 catalog (`F1_SENSORS`) lives next to the real
 `TelemetrySnapshot` in `apps/backend/state_mgmt_layer/data_per_driver`, not here.
 
 `export()` hands out each telemetry column as a read-only float32 array, without copying. numpy refuses to make
