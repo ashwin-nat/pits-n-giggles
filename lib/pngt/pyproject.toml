@@ -1,0 +1,48 @@
+# The published `pngt` reader package. The app builds with the Poetry pyproject.toml at the repo root;
+# this file only builds the wheel and sdist, which take the read modules as a top-level `pngt/`.
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pngt"
+version = "0.1.0"
+description = "Reader for .pngt lap telemetry files recorded by Pits n' Giggles"
+readme = "package/README.md"
+license = "MIT"
+license-files = ["package/LICENSE"]
+authors = [{ name = "Ashwin Natarajan" }]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+keywords = ["telemetry", "f1", "sim-racing", "pits-n-giggles", "pngt"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Games/Entertainment :: Simulation",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
+
+[project.urls]
+Homepage = "https://www.pitsngiggles.com"
+Source = "https://github.com/ashwin-nat/pits-n-giggles"
+Issues = "https://github.com/ashwin-nat/pits-n-giggles/issues"
+# Pinned to the release tag: lib/pngt is not on main yet. Bump with the version
+Changelog = "https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-py-v0.1.0/lib/pngt/package/CHANGELOG.md"
+
+[tool.hatch.build.targets.sdist]
+only-include = ["archive.py", "dto.py", "exceptions.py", "reader.py", "public.py", "package", "pyproject.toml"]
+
+[tool.hatch.build.targets.wheel]
+bypass-selection = true
+
+[tool.hatch.build.targets.wheel.force-include]
+"archive.py" = "pngt/archive.py"
+"dto.py" = "pngt/dto.py"
+"exceptions.py" = "pngt/exceptions.py"
+"reader.py" = "pngt/reader.py"
+"public.py" = "pngt/__init__.py"
+"package/py.typed" = "pngt/py.typed"

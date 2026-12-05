@@ -51,6 +51,8 @@ from lib.pngt import (DEFAULT_ENCODING, MANDATORY_TELEMETRY_ENCODINGS,
                       read_lap_telemetry, read_session, read_session_data,
                       rename_session, write_container, write_session,
                       write_session_data_only)
+import lib.pngt
+from lib.pngt import public as pngt_public
 from lib.pngt.dto import INT32_MAX
 
 pytestmark = [allure.epic("Lap telemetry recording"), allure.feature(".pngt file format")]
@@ -1865,3 +1867,16 @@ def test_invalid_encoding_rejected(case):
         else:
             what, value = case.split()
             SensorEncoding(scale=float(value) if what == "scale" else 1, order=int(value) if what == "order" else 0)
+
+
+@allure.story("Published package")
+@allure.title("The published package's exports are lib.pngt's own objects")
+def test_public_exports_are_lib_pngt_exports():
+    """Compare lib/pngt/public.py, which the pngt wheel ships as its __init__.py, with lib.pngt.
+
+    Expected: every name in public.__all__ is also in lib.pngt.__all__ and is the same object, so the two
+    inits can't drift apart."""
+    missing = sorted(set(pngt_public.__all__) - set(lib.pngt.__all__))
+    assert not missing
+    for name in pngt_public.__all__:
+        assert getattr(pngt_public, name) is getattr(lib.pngt, name), name
