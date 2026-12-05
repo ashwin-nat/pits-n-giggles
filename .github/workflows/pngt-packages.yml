@@ -26,6 +26,10 @@ on:
 permissions:
   contents: read
 
+# npm refused the bare name pngt as too close to png-t
+env:
+  NPM_NAME: '@pits_n_giggles/pngt'
+
 jobs:
   python-build:
     name: Build Python package
@@ -149,7 +153,7 @@ jobs:
         run: |
           mkdir smoke && cd smoke
           npm init -y >/dev/null
-          npm install --no-audit --no-fund "$GITHUB_WORKSPACE"/dist-js/pngt-*.tgz tsx fflate@^0.8
+          npm install --no-audit --no-fund "$GITHUB_WORKSPACE"/dist-js/*.tgz tsx fflate@^0.8
 
       # The source tests, pointed at the installed package. A path that no longer matches leaves an import of
       # ../src, which doesn't exist here, so the run fails rather than testing nothing
@@ -157,8 +161,8 @@ jobs:
         working-directory: ${{ runner.temp }}/smoke
         run: |
           mkdir tests
-          sed -e 's#"\.\./src/index\.js"#"pngt"#' \
-              -e 's#"\.\./src/node\.js"#"pngt/node"#' \
+          sed -e "s#\"\.\./src/index\.js\"#\"$NPM_NAME\"#" \
+              -e "s#\"\.\./src/node\.js\"#\"$NPM_NAME/node\"#" \
               -e "s#fileURLToPath(new URL(\"\.\./\.\./\.\./tests/pngt_sample_data/\", import\.meta\.url))#\"$GITHUB_WORKSPACE/tests/pngt_sample_data/\"#" \
               "$GITHUB_WORKSPACE/lib-ts/pngt/tests/sampleData.test.ts" > tests/sampleData.test.ts
 
@@ -166,7 +170,7 @@ jobs:
         working-directory: ${{ runner.temp }}/smoke
         run: |
           npx tsx --test tests/sampleData.test.ts
-          node -e 'const p = require("pngt"), n = require("pngt/node"); for (const f of [p.open, p.decodeLap, p.parseManifest, n.open]) if (typeof f !== "function") process.exit(1)'
+          node -e 'const p = require(process.env.NPM_NAME), n = require(`${process.env.NPM_NAME}/node`); for (const f of [p.open, p.decodeLap, p.parseManifest, n.open]) if (typeof f !== "function") process.exit(1)'
 
       - name: Sample data, ESM project
         working-directory: ${{ runner.temp }}/smoke
@@ -178,7 +182,7 @@ jobs:
         working-directory: ${{ runner.temp }}/smoke
         run: |
           node --input-type=module -e '
-            const b = await import("./node_modules/pngt/dist/pngt.browser.js");
+            const b = await import(`./node_modules/${process.env.NPM_NAME}/dist/pngt.browser.js`);
             for (const name of ["open", "decodeLap", "parseManifest", "LAP_DISTANCE", "PngtError"]) {
               if (!(name in b)) throw new Error(`pngt.browser.js lacks ${name}`);
             }'
@@ -235,10 +239,10 @@ jobs:
       - name: Publish
         run: |
           version="${GITHUB_REF_NAME#pngt-js-v}"
-          tarball="dist-js/pngt-$version.tgz"
+          tarball="dist-js/$(echo "${NPM_NAME#@}" | tr / -)-$version.tgz"
           test -f "$tarball" || { echo "No $tarball: the tag doesn't match package.json's version"; exit 1; }
-          if npm view "pngt@$version" version >/dev/null 2>&1; then
-            echo "pngt@$version is already on npm"
+          if npm view "$NPM_NAME@$version" version >/dev/null 2>&1; then
+            echo "$NPM_NAME@$version is already on npm"
             exit 0
           fi
           npm publish "$tarball" --access public

@@ -5,11 +5,12 @@ and 2. A lap comes back as a map of `Float32Array`s, one per sensor, keyed by se
 browsers, workers and Node, and has two dependencies: fflate (zip) and npyjs (`.npy`).
 
 ```
-npm install pngt
+npm install @pits_n_giggles/pngt
 ```
 
 ```ts
-import { open, LAP_DISTANCE } from "pngt";          // or "pngt/node" to open by path
+// "@pits_n_giggles/pngt/node" adds opening by path
+import { open, LAP_DISTANCE } from "@pits_n_giggles/pngt";
 
 const f = await open(file);                         // Blob | ArrayBuffer | Uint8Array
 console.log(f.session.track.name, f.session.session_type);
@@ -36,7 +37,7 @@ In a page with no build step, import the single-file build:
 
 ```html
 <script type="module">
-  import { open } from "https://cdn.jsdelivr.net/npm/pngt@0.1/dist/pngt.browser.js";
+  import { open } from "https://cdn.jsdelivr.net/npm/@pits_n_giggles/pngt@0.1/dist/pngt.browser.js";
 </script>
 ```
 

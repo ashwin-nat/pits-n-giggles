@@ -1,5 +1,5 @@
 {
-  "name": "pngt",
+  "name": "@pits_n_giggles/pngt",
   "version": "0.1.0",
   "description": "Reader for .pngt lap telemetry files recorded by Pits n' Giggles",
   "license": "MIT",
