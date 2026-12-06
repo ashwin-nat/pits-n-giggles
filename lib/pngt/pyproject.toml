@@ -7,7 +7,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pngt"
-version = "0.1.0"
+version = "0.2.0"
 description = "Reader for .pngt lap telemetry files recorded by Pits n' Giggles"
 readme = "package/README.md"
 license = "MIT"

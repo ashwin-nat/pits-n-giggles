@@ -3,6 +3,21 @@
 Releases of the `pngt` package on PyPI. Changes to the file format itself are in the
 [format changelog](../CHANGELOG.md).
 
+## 0.2.0
+
+The field names now match the file and the TypeScript reader. Breaking:
+
+- `session.laps_count` and `session.session_best` are `session.laps.count` and
+  `session.laps.session_best`. `session.laps` is a new `SessionLaps`.
+- `contents.has_lap_telemetry` and `contents.session_data_entry` are `contents.lap_telemetry` and
+  `contents.session_data`.
+- `parse_manifest().sensors` (and `PngtFile.manifest.sensors`) is a dict keyed by sensor key, in manifest
+  order, like `PngtFile.sensors`. It was a list.
+- `decode_lap()` raises `CorruptedTelemetryError` for bytes that don't decode. It raised `ValueError`;
+  `CorruptedTelemetryError` is now also a `ValueError`, so `except ValueError` still catches it.
+
+Also: `Lap` documents every field on itself, and the read-side docstrings no longer mention the writer.
+
 ## 0.1.0
 
 First release.
