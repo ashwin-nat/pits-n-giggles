@@ -44,7 +44,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        entry = read_contents(args.file).session_data_entry
+        entry = read_contents(args.file).session_data
         if entry is None:
             print(f"{args.file} has no session data", file=sys.stderr)
             return 2

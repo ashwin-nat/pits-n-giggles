@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Iterator, Union
 
 from .archive import (read_json, rebuild_archive, recompute_totals,
-                      open_lap_telemetry_zip, session_best_to_dict)
+                      open_lap_telemetry_zip, session_laps_to_dict)
 from .dto import DeleteLapsResult, MarkLapGoodResult
 from .exceptions import DriverNotFoundError
 
@@ -86,7 +86,7 @@ def delete_laps(
         # (not introduced by this restructure). Not fixed for now: delete_laps() itself may
         # go away (no clear use case for it), so revisit only if it stays.
         drivers_raw = read_json(zf, "drivers.json", path)
-        new_laps_count, new_session_best = recompute_totals(
+        laps = recompute_totals(
             _other_drivers_laps(zf, path, drivers_raw, driver_index, remaining_laps, all_names)
         )
     finally:
@@ -94,8 +94,7 @@ def delete_laps(
         # blocks renaming over it on Windows.
         zf.close()
 
-    session_raw["laps"]["count"] = new_laps_count
-    session_raw["laps"]["session_best"] = session_best_to_dict(new_session_best)
+    session_raw["laps"] = session_laps_to_dict(laps)
 
     skip_names = {"session.json"}
     overrides = {"session.json": session_raw}
@@ -114,8 +113,7 @@ def delete_laps(
         driver_index=driver_index,
         deleted_lap_numbers=sorted(to_delete),
         driver_folder_removed=driver_folder_removed,
-        new_laps_count=new_laps_count,
-        new_session_best=new_session_best,
+        laps=laps,
     )
 
 

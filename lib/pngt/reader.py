@@ -42,7 +42,7 @@ from .archive import (CONTENT_LAP_TELEMETRY, CONTENT_SESSION_DATA,
 from .dto import (DEFAULT_ENCODING, MANDATORY_TELEMETRY_KEYS, Lap,
                   LapTelemetryPaths, ParsedDriver, ParsedSessionMetadata,
                   PngtContents, SensorConfig, SensorEncoding, SensorType,
-                  SessionBest, TrackInfo)
+                  SessionBest, SessionLaps, TrackInfo)
 from .exceptions import (CorruptedTelemetryError, DriverNotFoundError,
                          InvalidManifestError, MalformedSessionError,
                          SectionNotPresentError, UnsupportedVersionError)
@@ -54,6 +54,7 @@ _LAP_DTYPES = {1: ("<f4",), 2: ("|i1", "<i2", "<i4")}
 # numpy writes 1.0, or 2.0 for a header past 64 KiB; 3.0 is only for non-ASCII field names
 _NPY_HEADER_READERS = {(1, 0): np.lib.format.read_array_header_1_0, (2, 0): np.lib.format.read_array_header_2_0}
 _PATHS = LapTelemetryPaths()
+_LAP_BYTES = "lap bytes"  # names bytes given to decode_lap() in its errors, as the TS reader does
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -65,15 +66,16 @@ class ParsedSession:
 
 @dataclass(frozen=True)
 class ParsedManifest:
-    """A file's manifest.json, parsed: what decode_lap() needs to decode that file's laps."""
+    """A file's manifest.json, parsed: what decode_lap() needs to decode that file's laps. `sensors` is
+    keyed by sensor key, in manifest order."""
     version: int
-    sensors: list[SensorConfig]
+    sensors: dict[str, SensorConfig]
     mandatory_encodings: dict[str, SensorEncoding]
 
     @cached_property
     def encodings(self) -> dict[str, SensorEncoding]:
         """The encoding of every array a lap of this file may hold, by key."""
-        return {**self.mandatory_encodings, **{sensor.key: sensor.encoding for sensor in self.sensors}}
+        return {**self.mandatory_encodings, **{key: sensor.encoding for key, sensor in self.sensors.items()}}
 
 
 class Drivers:
@@ -110,7 +112,6 @@ class _LapTelemetrySection:
     session: ParsedSessionMetadata
     drivers: Drivers
     manifest: ParsedManifest
-    sensors: dict[str, SensorConfig]
     laps: dict[int, list[Lap]]
 
 
@@ -128,7 +129,7 @@ class PngtFile:
             self.version: int = read_version(self._zf)
             self.contents: PngtContents = read_contents_from_zip(self._zf, self.path)
             self._lap_telemetry = _read_lap_telemetry_section(self._zf, self.path, self.version) \
-                if self.contents.has_lap_telemetry else None
+                if self.contents.lap_telemetry else None
         except Exception:
             self._zf.close()
             raise
@@ -153,7 +154,7 @@ class PngtFile:
     @property
     def sensors(self) -> dict[str, SensorConfig]:
         """The file's sensors by key, in manifest order. A lap holds some or all of them."""
-        return self._section().sensors
+        return self._section().manifest.sensors
 
     @property
     def manifest(self) -> ParsedManifest:
@@ -182,14 +183,14 @@ class PngtFile:
         except KeyError as exc:
             raise DriverNotFoundError(self.path, driver_index) from exc
         try:
-            return decode_lap(raw, section.manifest, sensors)
+            return _decode_lap_bytes(raw, section.manifest, sensors)
         except ValueError as exc:
             raise CorruptedTelemetryError(self.path, driver_index, lap_number, str(exc)) from exc
 
     def session_data(self) -> Optional[dict]:
         """The session_data section as stored, parsed, or None when the file has none. Its contents
         are the caller's to check. Raises MalformedSessionError if it is missing or not a JSON object."""
-        entry = self.contents.session_data_entry
+        entry = self.contents.session_data
         return None if entry is None else _read_session_data_entry(self._zf, entry, self.path)
 
     def _section(self) -> _LapTelemetrySection:
@@ -238,7 +239,7 @@ def read_session_data(path: Union[Path, str]) -> dict:
     """
     zf = validate_pngt_zip(path)
     try:
-        entry = read_contents_from_zip(zf, path).session_data_entry
+        entry = read_contents_from_zip(zf, path).session_data
         if entry is None:
             raise SectionNotPresentError(path, CONTENT_SESSION_DATA)
         return _read_session_data_entry(zf, entry, path)
@@ -276,8 +277,17 @@ def decode_lap(raw: bytes, manifest: ParsedManifest,
     arrays by key with NaN restored: lap_distance, lap_time_ms and each sensor the lap holds, or only
     those of `sensors` it holds. `manifest` is the file's, from PngtFile.manifest or parse_manifest().
 
-    Raises ValueError when the bytes are not a readable lap .npz, or hold an array the manifest
-    doesn't list or in a dtype its format version doesn't allow."""
+    Raises CorruptedTelemetryError when the bytes are not a readable lap .npz, or hold an array the
+    manifest doesn't list or in a dtype its format version doesn't allow."""
+    try:
+        return _decode_lap_bytes(raw, manifest, sensors)
+    except ValueError as exc:
+        raise CorruptedTelemetryError(_LAP_BYTES, None, None, str(exc)) from exc
+
+
+def _decode_lap_bytes(raw: bytes, manifest: ParsedManifest,
+                      sensors: Optional[Iterable[str]]) -> dict[str, np.ndarray]:
+    """decode_lap() without the error wrapping. Raises ValueError for bytes that don't decode."""
     if isinstance(sensors, str):
         raise TypeError("sensors is a list of sensor keys, not a single key")
     wanted = None if sensors is None else {*MANDATORY_TELEMETRY_KEYS, *sensors}
@@ -370,8 +380,7 @@ def _read_lap_telemetry_section(zf: zipfile.ZipFile, path: Path, version: int) -
         if entry in names:  # a restricted driver has no folder
             laps_raw = read_json(zf, entry, path).get("laps", [])
             laps[driver.driver_index] = [_dict_to_lap_metadata(lap, path, version >= 2) for lap in laps_raw]
-    return _LapTelemetrySection(session=session, drivers=drivers, manifest=manifest,
-                                sensors={sensor.key: sensor for sensor in manifest.sensors}, laps=laps)
+    return _LapTelemetrySection(session=session, drivers=drivers, manifest=manifest, laps=laps)
 
 
 def _driver_index(driver: Union[int, ParsedDriver]) -> int:
@@ -419,8 +428,8 @@ def _parse_manifest(raw, version: int, path) -> ParsedManifest:
             mandatory = {key: _parse_encoding(channels[key]["encoding"]) for key in MANDATORY_TELEMETRY_KEYS}
         else:
             mandatory = dict.fromkeys(MANDATORY_TELEMETRY_KEYS, DEFAULT_ENCODING)
-        sensors = [
-            SensorConfig(
+        sensors = {
+            key: SensorConfig(
                 key=key,
                 label=meta["label"],
                 unit=meta["unit"],
@@ -430,7 +439,7 @@ def _parse_manifest(raw, version: int, path) -> ParsedManifest:
                 should_display=meta.get("should_display", True),
             )
             for key, meta in raw.get("sensors", {}).items()
-        ]
+        }
     except KeyError as exc:
         raise InvalidManifestError(path, f"entry missing required field {exc}") from exc
     except (TypeError, ValueError) as exc:
@@ -461,11 +470,13 @@ def _dict_to_session(raw: dict, path) -> ParsedSessionMetadata:
             player_index=raw.get("player_index"),
             sector_starts_m=None if raw.get("sector_starts_m") is None else tuple(raw["sector_starts_m"]),
             ers_max_capacity_j=raw.get("ers_max_capacity_j"),
-            laps_count=laps_raw["count"],
-            session_best=None if session_best_raw is None else SessionBest(
-                driver_index=session_best_raw["driver_index"],
-                lap_number=session_best_raw["lap_number"],
-                lap_time_ms=session_best_raw["lap_time_ms"],
+            laps=SessionLaps(
+                count=laps_raw["count"],
+                session_best=None if session_best_raw is None else SessionBest(
+                    driver_index=session_best_raw["driver_index"],
+                    lap_number=session_best_raw["lap_number"],
+                    lap_time_ms=session_best_raw["lap_time_ms"],
+                ),
             ),
         )
     except KeyError as exc:

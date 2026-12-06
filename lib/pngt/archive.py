@@ -28,7 +28,7 @@ import zipfile
 from pathlib import Path
 from typing import Iterable, Optional, Union
 
-from .dto import (LapTelemetryPaths, PngtContents, SessionBest,
+from .dto import (LapTelemetryPaths, PngtContents, SessionBest, SessionLaps,
                   SessionDataEntry)
 from .exceptions import (EntryTooLargeError, InvalidHeaderError,
                          MalformedSessionError, NotAZipFileError,
@@ -133,15 +133,15 @@ def read_contents_from_zip(zf: zipfile.ZipFile, path: Union[Path, str]) -> PngtC
     lap-telemetry-only file."""
     contents = json.loads(zf.read(HEADER_ENTRY)).get("contents")
     if contents is None:
-        return PngtContents(has_lap_telemetry=True, session_data_entry=None)
+        return PngtContents(lap_telemetry=True, session_data=None)
     if not isinstance(contents, dict):
         raise InvalidHeaderError(path, "'contents' is not an object")
     session_data = contents.get(CONTENT_SESSION_DATA)
     if session_data is not None and not (isinstance(session_data, dict) and isinstance(session_data.get("path"), str)):
         raise InvalidHeaderError(path, "'contents.session_data' has no 'path'")
     return PngtContents(
-        has_lap_telemetry=contents.get(CONTENT_LAP_TELEMETRY) is not None,
-        session_data_entry=None if session_data is None else session_data["path"],
+        lap_telemetry=contents.get(CONTENT_LAP_TELEMETRY) is not None,
+        session_data=None if session_data is None else session_data["path"],
     )
 
 
@@ -150,7 +150,7 @@ def open_lap_telemetry_zip(path: Union[Path, str]) -> zipfile.ZipFile:
     SectionNotPresentError if the file has none."""
     zf = validate_pngt_zip(path)
     try:
-        if not read_contents_from_zip(zf, path).has_lap_telemetry:
+        if not read_contents_from_zip(zf, path).lap_telemetry:
             raise SectionNotPresentError(path, CONTENT_LAP_TELEMETRY)
     except Exception:
         zf.close()
@@ -158,12 +158,10 @@ def open_lap_telemetry_zip(path: Union[Path, str]) -> zipfile.ZipFile:
     return zf
 
 
-def recompute_totals(driver_laps: Iterable[tuple[int, list[dict]]]) -> tuple[int, Optional[SessionBest]]:
-    """Given each driver's lap dicts (as written to laps.json), returns the total
-    lap count across all drivers and the fastest valid+timed lap as SessionBest (or
-    None if no lap qualifies). Used by both write_session() and delete_laps(), so
-    laps.count always means the same thing regardless of which one last touched
-    the file."""
+def recompute_totals(driver_laps: Iterable[tuple[int, list[dict]]]) -> SessionLaps:
+    """session.json's `laps` from each driver's lap dicts (as written to laps.json): the lap count
+    over every driver and the fastest valid timed lap, None if no lap qualifies. Used by
+    write_session() and delete_laps(), so laps.count means the same whichever last wrote the file."""
     total = 0
     best_driver = best_lap = best_time = None
 
@@ -179,16 +177,20 @@ def recompute_totals(driver_laps: Iterable[tuple[int, list[dict]]]) -> tuple[int
     session_best = None if best_time is None else SessionBest(
         driver_index=best_driver, lap_number=best_lap, lap_time_ms=best_time
     )
-    return total, session_best
+    return SessionLaps(count=total, session_best=session_best)
 
 
-def session_best_to_dict(best: Optional[SessionBest]) -> Optional[dict]:
-    """session.json's laps.session_best shape. Shared by write_session() and
-    delete_laps() so the two can't drift into writing different shapes for it."""
-    return None if best is None else {
-        "driver_index": best.driver_index,
-        "lap_number": best.lap_number,
-        "lap_time_ms": best.lap_time_ms,
+def session_laps_to_dict(laps: SessionLaps) -> dict:
+    """session.json's `laps` shape. Shared by write_session() and delete_laps() so the two can't
+    drift into writing different shapes for it."""
+    best = laps.session_best
+    return {
+        "count": laps.count,
+        "session_best": None if best is None else {
+            "driver_index": best.driver_index,
+            "lap_number": best.lap_number,
+            "lap_time_ms": best.lap_time_ms,
+        },
     }
 
 

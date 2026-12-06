@@ -99,10 +99,11 @@ def _track_length_m(entry: PngtSessionEntry) -> float:
 
 def session_to_api(entry: PngtSessionEntry, save_viewer_slug: Optional[str] = None) -> Dict[str, Any]:
     session = entry.session
-    session_best = None if session.session_best is None else {
-        'driverIndex': session.session_best.driver_index,
-        'lapNumber': session.session_best.lap_number,
-        'lapTimeMs': session.session_best.lap_time_ms,
+    best = session.laps.session_best
+    session_best = None if best is None else {
+        'driverIndex': best.driver_index,
+        'lapNumber': best.lap_number,
+        'lapTimeMs': best.lap_time_ms,
     }
     return {
         'id': entry.slug,

@@ -33,12 +33,12 @@ import numpy as np
 
 from .archive import (MANIFEST_MANDATORY_CHANNELS, NAN_SUFFIX,
                       READABLE_VERSIONS, WRITE_VERSION, build_header,
-                      recompute_totals, session_best_to_dict, write_json)
+                      recompute_totals, session_laps_to_dict, write_json)
 from .completeness import measure_lap_coverage
 from .dto import (MANDATORY_TELEMETRY_ENCODINGS, MANDATORY_TELEMETRY_KEYS,
                   CompletedLap, DriverExportData, DriverRecord,
                   LapTelemetryPaths, SensorConfig, SensorEncoding,
-                  SessionDataEntry, SessionMetadata)
+                  SessionDataEntry, SessionLaps, SessionMetadata)
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
@@ -79,7 +79,7 @@ def write_session(
     is_telemetry_public (`driver_index in driver_data`), each lap's num_points
     (`len(telemetry["lap_distance"])`) and is_good (the fastest valid completed
     lap, unless overridden later via mark_lap_good()), and the session's
-    laps_count/session_best (recompute_totals() over every driver's laps).
+    `laps` (recompute_totals() over every driver's laps).
 
     Raises ValueError for anything that spans two independently-constructed
     arguments and so can't be caught by a constructor: a duplicate sensor key, an
@@ -94,14 +94,14 @@ def write_session(
     driver_laps = {driver_index: _laps_with_good_flags(data) for driver_index, data in driver_data.items()}
     lap_dicts = {driver_index: [_lap_dict(lap, is_good) for lap, is_good in laps]
                  for driver_index, laps in driver_laps.items()}
-    laps_count, session_best = recompute_totals(lap_dicts.items())
+    laps = recompute_totals(lap_dicts.items())
 
     with _atomic_zip(dest_path) as zf:
         write_json(zf, "header.json", build_header(session_data, has_lap_telemetry=True, version=format_version))
         if session_data is not None:
             _write_session_data(zf, session_data)
         write_json(zf, paths.sensor_manifest, _manifest(sensors, with_encodings=encodings is not None))
-        write_json(zf, paths.session, _session_to_dict(session, laps_count, session_best))
+        write_json(zf, paths.session, _session_to_dict(session, laps))
         write_json(zf, paths.drivers,
                    {"drivers": [_driver_to_dict(d, d.driver_index in driver_data) for d in drivers]})
         unencodable = _write_driver_laps(zf, paths, driver_laps, lap_dicts, encodings)
@@ -294,7 +294,7 @@ def _validate_lap(lap: CompletedLap, sensor_keys: set) -> None:
         )
 
 
-def _session_to_dict(session: SessionMetadata, laps_count: int, session_best) -> dict:
+def _session_to_dict(session: SessionMetadata, laps: SessionLaps) -> dict:
     return {
         "session_uid": session.session_uid,
         "session_name": session.session_name,
@@ -312,10 +312,7 @@ def _session_to_dict(session: SessionMetadata, laps_count: int, session_best) ->
         "player_index": session.player_index,
         "sector_starts_m": None if session.sector_starts_m is None else list(session.sector_starts_m),
         "ers_max_capacity_j": session.ers_max_capacity_j,
-        "laps": {
-            "count": laps_count,
-            "session_best": session_best_to_dict(session_best),
-        },
+        "laps": session_laps_to_dict(laps),
     }
 
 

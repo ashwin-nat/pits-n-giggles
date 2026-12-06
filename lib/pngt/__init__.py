@@ -45,6 +45,7 @@ from .dto import (
     SensorType,
     SessionBest,
     SessionDataEntry,
+    SessionLaps,
     SessionMetadata,
     TrackInfo,
 )
@@ -123,6 +124,7 @@ __all__ = [
     'SensorType',
     'SessionBest',
     'SessionDataEntry',
+    'SessionLaps',
     'SessionMetadata',
     'TrackInfo',
     'UnsupportedFormatError',

@@ -50,7 +50,7 @@ is the only missing value. `write_session()` and `write_session_data_only()` wri
 |---|---|
 | `dto.py` | Input dataclasses (`SessionMetadata`, `DriverRecord`, `LapMetadata`, `CompletedLap`, `DriverExportData`, `SensorConfig` + `SensorType`, `DeleteLapsResult`, `MarkLapGoodResult`) carrying only caller-filled fields, plus the `Parsed*` read-side subclasses (`ParsedSessionMetadata`, `ParsedDriver`, `Lap`) that add the fields `write_session()` derives |
 | `archive.py` | `header.json` validation (`validate_pngt_zip`), shared JSON read/write helpers, archive rebuild, and `recompute_totals()` (laps count + session best), used by both `writer.py` and `mutate.py` |
-| `writer.py` | `write_session()` — validates, derives `laps_count`/`session_best`/`is_telemetry_public`/`num_points`/`is_good`, then writes the ZIP |
+| `writer.py` | `write_session()` — validates, derives `laps` (count, session best)/`is_telemetry_public`/`num_points`/`is_good`, then writes the ZIP |
 | `reader.py` | `open()` -> `PngtFile`, the read API; `parse_manifest()` / `decode_lap()` for lap bytes held away from their file. The older one-call functions (`read_session()`, `read_driver_laps()`, `read_lap_telemetry()`, ...) open the file each call. Lap reads and `mutate.py` raise `SectionNotPresentError` on a file with no lap telemetry |
 | `mutate.py` | `delete_laps()` / `mark_lap_good()` / `rename_session()` — in-place archive rebuilds |
 | `recorder.py` | `BaseTelemetrySnapshot` (mandatory `lap_distance`/`lap_time_ms`), `RecordedSensor` (a sensor's manifest entry + the snapshot field it reads), `DriverTelemetryRecorder` (accumulation, lap rollover, flashback rollback, export; lap events are reported by the caller) |
@@ -153,7 +153,7 @@ column by column, with `NaN` equal to `NaN`.
   written to the manifest, defaults to true when absent on read, and the data is still
   recorded; the lap analyzer UI and web API just leave it out of the sensor list.
 - **Input types carry only what the caller fills; `write_session()` derives and
-  persists the rest.** `SessionMetadata` has no `laps_count`/`session_best`,
+  persists the rest.** `SessionMetadata` has no `laps` (`SessionLaps`),
   `DriverRecord` has no `is_telemetry_public`, `LapMetadata` has no `num_points`/
   `is_good` — those come back on the read side via `ParsedSessionMetadata`/
   `ParsedDriver`/`Lap`, which subclass the input types and add exactly those

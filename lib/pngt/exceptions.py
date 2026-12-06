@@ -77,10 +77,9 @@ class DriverNotFoundError(PngtError):
     def __init__(self, path, driver_index):
         super().__init__(f"No telemetry found for driver_index {driver_index} in {path}")
 
-class CorruptedTelemetryError(PngtError):
-    """Raised when a lap's .npz entry exists but isn't a valid/readable npz archive
-    (e.g. truncated mid-capture)."""
+class CorruptedTelemetryError(PngtError, ValueError):
+    """Raised when a lap's .npz bytes don't decode (e.g. truncated mid-capture). driver_index and
+    lap_number are None for bytes given to decode_lap()."""
     def __init__(self, path, driver_index, lap_number, reason):
-        super().__init__(
-            f"Corrupted telemetry for driver_index {driver_index}, lap {lap_number} in {path}: {reason}"
-        )
+        lap = "" if driver_index is None else f" for driver_index {driver_index}, lap {lap_number}"
+        super().__init__(f"Corrupted telemetry{lap} in {path}: {reason}")

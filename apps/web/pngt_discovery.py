@@ -41,7 +41,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 from lib.logger import PngLogger
 from lib.pngt import (DEFAULT_ENCODING, Lap, ParsedDriver,
                       ParsedSessionMetadata, PngtError, SensorConfig,
-                      SensorEncoding, SensorType, SessionBest, TrackInfo,
+                      SensorEncoding, SensorType, SessionBest, SessionLaps, TrackInfo,
                       read_contents, read_driver_laps, read_session)
 
 from lib.file_discovery import (DiscoveryConfig, SkipFile, discover_all,
@@ -122,17 +122,19 @@ def _session_to_dict(session: ParsedSessionMetadata) -> Dict[str, Any]:
         'player_index': session.player_index,
         'sector_starts_m': session.sector_starts_m,
         'ers_max_capacity_j': session.ers_max_capacity_j,
-        'laps_count': session.laps_count,
-        'session_best': None if session.session_best is None else {
-            'driver_index': session.session_best.driver_index,
-            'lap_number': session.session_best.lap_number,
-            'lap_time_ms': session.session_best.lap_time_ms,
+        'laps': {
+            'count': session.laps.count,
+            'session_best': None if session.laps.session_best is None else {
+                'driver_index': session.laps.session_best.driver_index,
+                'lap_number': session.laps.session_best.lap_number,
+                'lap_time_ms': session.laps.session_best.lap_time_ms,
+            },
         },
     }
 
 
 def _dict_to_session(raw: Dict[str, Any]) -> ParsedSessionMetadata:
-    session_best_raw = raw.get('session_best')
+    session_best_raw = raw['laps'].get('session_best')
     return ParsedSessionMetadata(
         session_uid=raw['session_uid'],
         session_name=raw['session_name'],
@@ -147,11 +149,13 @@ def _dict_to_session(raw: Dict[str, Any]) -> ParsedSessionMetadata:
         player_index=raw.get('player_index'),
         sector_starts_m=None if raw.get('sector_starts_m') is None else tuple(raw['sector_starts_m']),
         ers_max_capacity_j=raw.get('ers_max_capacity_j'),
-        laps_count=raw['laps_count'],
-        session_best=None if session_best_raw is None else SessionBest(
-            driver_index=session_best_raw['driver_index'],
-            lap_number=session_best_raw['lap_number'],
-            lap_time_ms=session_best_raw['lap_time_ms'],
+        laps=SessionLaps(
+            count=raw['laps']['count'],
+            session_best=None if session_best_raw is None else SessionBest(
+                driver_index=session_best_raw['driver_index'],
+                lap_number=session_best_raw['lap_number'],
+                lap_time_ms=session_best_raw['lap_time_ms'],
+            ),
         ),
     )
 
@@ -247,7 +251,7 @@ def _parse(full_path: Path) -> _ParsedPngtFile:
     state, which is exactly why slug assignment isn't done here (see `_make_entry`).
     Raises SkipFile for a container with no lap recording (e.g. only session data).
     """
-    if not read_contents(full_path).has_lap_telemetry:
+    if not read_contents(full_path).lap_telemetry:
         raise SkipFile(full_path)
     parsed = read_session(full_path)
     laps_by_driver = {

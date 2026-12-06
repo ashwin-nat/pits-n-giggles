@@ -218,12 +218,12 @@ def define_lap_analyzer_routes(server: "WebServer") -> None:
     async def apiLapAnalyzerSessions():
         await _cache_ready.wait()
         await wait_for_session_cache()
-        # "Sessions with no recorded laps are excluded" (API spec) -- laps_count is
+        # "Sessions with no recorded laps are excluded" (API spec) -- laps.count is
         # the file's own authoritative total across all drivers, not recomputed here.
         links = _recording_links()
         sessions = [
             session_to_api(entry, links.get(entry.rel_path)) for entry in _sessions_cache
-            if entry.session.laps_count > 0
+            if entry.session.laps.count > 0
         ]
         return server.jsonify(sessions), HTTPStatus.OK
 
@@ -235,7 +235,7 @@ def define_lap_analyzer_routes(server: "WebServer") -> None:
         links = _recording_links()
         summaries = [
             session_summary_to_api(entry, links.get(entry.rel_path))
-            for entry in _sessions_cache if entry.session.laps_count > 0
+            for entry in _sessions_cache if entry.session.laps.count > 0
         ]
         return server.jsonify(summaries), HTTPStatus.OK
 

@@ -145,14 +145,14 @@ class LapTelemetryPaths:
 
 @dataclass(frozen=True)
 class PngtContents:
-    """Which sections a .pngt file holds.
+    """Which sections a .pngt file holds, from header.json's `contents`.
 
     Attributes:
-        has_lap_telemetry (bool): The file holds a lap recording.
-        session_data_entry (Optional[str]): Archive entry name of the session JSON, None if the file has none.
+        lap_telemetry (bool): The file holds a lap recording.
+        session_data (Optional[str]): Archive entry name of the session JSON, None if the file has none.
     """
-    has_lap_telemetry: bool
-    session_data_entry: Optional[str]
+    lap_telemetry: bool
+    session_data: Optional[str]
 
 @dataclass(frozen=True)
 class TrackInfo:
@@ -166,9 +166,14 @@ class SessionBest:
     lap_time_ms: int
 
 @dataclass(frozen=True)
+class SessionLaps:
+    """session.json's `laps`: how many laps the file holds, over every driver, and the fastest valid one."""
+    count: int
+    session_best: Optional[SessionBest]
+
+@dataclass(frozen=True)
 class SessionMetadata:
-    """Caller-filled session identity. laps_count/session_best are write_session()-
-    derived, not part of this input type -- see ParsedSessionMetadata."""
+    """Caller-filled session identity. The writer works out `laps` from the laps; see ParsedSessionMetadata."""
     session_uid: int
     session_name: str
     session_type: str
@@ -189,8 +194,8 @@ class SessionMetadata:
 
 @dataclass(frozen=True)
 class DriverRecord:
-    """Caller-filled driver identity. is_telemetry_public is write_session()-derived
-    from whether driver_index is a key in driver_data -- see ParsedDriver."""
+    """Caller-filled driver identity. The writer sets is_telemetry_public from whether the driver has
+    telemetry; see ParsedDriver."""
     driver_index: int
     name: str
     team: str
@@ -200,8 +205,7 @@ class DriverRecord:
 
 @dataclass(frozen=True)
 class LapMetadata:
-    """Caller-filled lap facts. num_points/is_good are write_session()-derived --
-    see Lap."""
+    """Caller-filled lap facts. The writer adds num_points and is_good; see Lap."""
     lap_number: int
     lap_time_ms: Optional[int]
     valid: bool
@@ -254,8 +258,7 @@ class DeleteLapsResult:
     driver_index: int
     deleted_lap_numbers: list[int]
     driver_folder_removed: bool
-    new_laps_count: int
-    new_session_best: Optional[SessionBest]
+    laps: SessionLaps  # the session's laps after the delete
 
 @dataclass(frozen=True)
 class MarkLapGoodResult:
@@ -267,18 +270,35 @@ class MarkLapGoodResult:
 
 @dataclass(frozen=True)
 class ParsedSessionMetadata(SessionMetadata):
-    """SessionMetadata plus the fields write_session() derives and persists."""
-    laps_count: int
-    session_best: Optional[SessionBest]
+    """A file's session.json. Optional fields the file lacks are None."""
+    laps: SessionLaps
 
 @dataclass(frozen=True)
 class ParsedDriver(DriverRecord):
-    """DriverRecord plus the field write_session() derives and persists."""
+    """A drivers.json entry. is_telemetry_public is False when the driver's telemetry is restricted;
+    the file then holds no laps for them."""
     is_telemetry_public: bool
 
 @dataclass(frozen=True)
 class Lap(LapMetadata):
-    """One laps.json entry as read: LapMetadata plus the fields write_session() derives and persists."""
+    """A laps.json entry. Optional fields the file lacks are None.
+
+    Attributes:
+        lap_number (int): 1-based.
+        lap_time_ms (Optional[int]): None for a lap that wasn't completed.
+        valid (bool): False when the lap was invalidated, e.g. for track limits.
+        tyre_compound (str): As the sim names it, e.g. "Soft". Not a closed set.
+        tyre_laps (int): Laps on this tyre set at the start of the lap.
+        pit_in_lap (Optional[bool]): The lap ended in the pit lane. None in version 1 files.
+        pit_out_lap (Optional[bool]): The lap started in the pit lane. None in version 1 files.
+        ers_harvest_limit_j (Optional[float]): The lap's ERS harvest limit in joules.
+        sector_ends_ms (Optional[tuple[int, int]]): Elapsed ms at the end of sectors 1 and 2.
+        num_points (int): Samples in the lap's arrays.
+        is_good (bool): Marked good: the fastest valid lap by default, or set later.
+        start_distance_m (Optional[float]): The first lap_distance sample at or past the line.
+        end_distance_m (Optional[float]): The furthest lap_distance sample.
+        max_gap_m (Optional[float]): The largest step forward past the furthest distance so far.
+    """
     # None in v1 files: most v1 writers left both False whatever happened
     pit_in_lap: Optional[bool]
     pit_out_lap: Optional[bool]

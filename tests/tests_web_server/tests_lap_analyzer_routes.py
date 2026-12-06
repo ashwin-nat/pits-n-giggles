@@ -41,7 +41,7 @@ import apps.web.lap_analyzer_routes as routes
 from apps.web.pngt_discovery import PngtSessionEntry
 from lib.pngt import (CompletedLap, DriverExportData, DriverRecord,
                       LapMetadata, ParsedSessionMetadata, SensorConfig,
-                      SensorEncoding, SensorType, SessionMetadata, TrackInfo,
+                      SensorEncoding, SensorType, SessionLaps, SessionMetadata, TrackInfo,
                       read_lap_telemetry, write_session)
 
 pytestmark = [allure.epic("Web app"), allure.feature("Lap analyzer routes")]
@@ -51,7 +51,7 @@ def _entry(slug: str, name: str) -> PngtSessionEntry:
     session = ParsedSessionMetadata(
         session_uid=1, session_name=name, session_type="race", app_version="1.0",
         game_year=2026, formula="F1", game_version="1.0", timestamp="2024-01-01T00:00:00Z",
-        track=TrackInfo(id=1, name="Test Track"), laps_count=1, session_best=None,
+        track=TrackInfo(id=1, name="Test Track"), laps=SessionLaps(count=1, session_best=None),
     )
     return PngtSessionEntry(
         slug=slug, rel_path=f"{slug}.pngt", session=session, drivers=[], sensors=[], laps_by_driver={},

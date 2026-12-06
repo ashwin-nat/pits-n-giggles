@@ -51,6 +51,7 @@ EXPECTED = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in 
 READABLE = [name for name, expected in EXPECTED.items() if "error" not in expected]
 REJECTED = [name for name, expected in EXPECTED.items() if "error" in expected]
 WITH_LAPS = [name for name in READABLE if EXPECTED[name].get("telemetry")]
+REJECTED_AT_LAP = [name for name in REJECTED if EXPECTED[name]["at"] == "lap"]
 
 pytestmark = [allure.epic("Lap telemetry recording"), allure.feature(".pngt sample data")]
 
@@ -68,7 +69,6 @@ def _assert_same(actual, expected) -> None:
 def _session_view(session: pngt.ParsedSessionMetadata) -> dict:
     view = dataclasses.asdict(session)
     view["session_uid"] = str(view["session_uid"])
-    view["laps"] = {"count": view.pop("laps_count"), "session_best": view.pop("session_best")}
     return view
 
 
@@ -112,10 +112,9 @@ def test_reads_case(case: str) -> None:
     Expected: each matches the case's expected.json, arrays value for value after rounding to float32."""
     expected = EXPECTED[case]
     with pngt.open(_path(case)) as f:
-        _assert_same({"lap_telemetry": f.contents.has_lap_telemetry, "session_data": f.contents.session_data_entry},
-                     expected["contents"])
+        _assert_same(dataclasses.asdict(f.contents), expected["contents"])
         _assert_same(f.session_data(), expected["session_data"])
-        if not f.contents.has_lap_telemetry:
+        if not f.contents.lap_telemetry:
             with pytest.raises(SectionNotPresentError):
                 _ = f.session
             return
@@ -144,6 +143,24 @@ def test_decodes_lap_bytes_with_manifest(case: str) -> None:
     for lap_id, arrays in EXPECTED[case]["telemetry"].items():
         driver, lap = map(int, lap_id.split("/"))
         _assert_arrays(decode_lap(_raw_lap(case, driver, lap), manifest), arrays)
+
+
+@allure.story("Lap bytes on their own")
+@allure.title("decode_lap() rejects {case}'s lap bytes")
+@pytest.mark.parametrize("case", REJECTED_AT_LAP)
+def test_decode_lap_rejects_bad_lap_bytes(case: str) -> None:
+    """Take the bad lap's .npz bytes and manifest.json from a sample file whose break is in a lap, and decode them
+    with decode_lap(), away from the archive.
+
+    Expected: CorruptedTelemetryError naming the lap bytes, as reading the lap from the file raises. It is also a
+    ValueError, which decode_lap() raised before 0.2.0."""
+    with zipfile.ZipFile(_path(case)) as zf:
+        version = json.loads(zf.read("header.json"))["version"]
+    manifest = parse_manifest(_raw_manifest(case), version)
+    driver, lap = map(int, EXPECTED[case]["lap"].split("/"))
+    with pytest.raises(pngt.CorruptedTelemetryError, match="in lap bytes:") as exc:
+        decode_lap(_raw_lap(case, driver, lap), manifest)
+    assert isinstance(exc.value, ValueError)
 
 
 @allure.story("Rejected files")
@@ -243,7 +260,7 @@ def test_session_data_only_file_opens() -> None:
     Expected: it opens, session_data() returns the stored JSON, and session, drivers, sensors, manifest, laps() and
     read_lap() each raise SectionNotPresentError naming lap_telemetry."""
     with pngt.open(_path("session_data_only")) as f:
-        assert not f.contents.has_lap_telemetry
+        assert not f.contents.lap_telemetry
         _assert_same(f.session_data(), EXPECTED["session_data_only"]["session_data"])
         for call in (lambda: f.session, lambda: f.drivers, lambda: f.sensors, lambda: f.manifest,
                      lambda: f.laps(0), lambda: f.read_lap(0, 1)):

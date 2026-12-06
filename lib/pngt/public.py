@@ -35,7 +35,7 @@
 
 from .dto import (LAP_DISTANCE, LAP_TIME_MS, Lap, ParsedDriver,
                   ParsedSessionMetadata, PngtContents, SensorConfig,
-                  SensorType, SessionBest, TrackInfo)
+                  SensorType, SessionBest, SessionLaps, TrackInfo)
 from .exceptions import (CorruptedTelemetryError, DriverNotFoundError,
                          EntryTooLargeError, InvalidHeaderError,
                          InvalidManifestError, MalformedSessionError,
@@ -68,6 +68,7 @@ __all__ = [
     'SensorConfig',
     'SensorType',
     'SessionBest',
+    'SessionLaps',
     'TrackInfo',
     'UnsupportedFormatError',
     'UnsupportedVersionError',

@@ -42,7 +42,7 @@ from apps.web.lap_analyzer_api import (RenameSessionRequest, api_error,
                                        title_case_session_type)
 from apps.web.pngt_discovery import PngtSessionEntry
 from lib.pngt import (DEFAULT_ENCODING, Lap, ParsedDriver, ParsedSessionMetadata,
-                      SensorConfig, SensorType, SessionBest, TrackInfo)
+                      SensorConfig, SensorType, SessionBest, SessionLaps, TrackInfo)
 
 pytestmark = [allure.epic("Web app"), allure.feature("Lap analyzer API")]
 
@@ -64,7 +64,7 @@ def _entry(session_best=SessionBest(driver_index=1, lap_number=2, lap_time_ms=90
         session_uid=1, session_name="Test Session", session_type="time_trial",
         app_version="1.4.2", game_year=2026, formula="F1", game_version="1.05",
         timestamp="2024-06-01T14:32:00Z", track=TrackInfo(id=10, name="Spa-Francorchamps"),
-        laps_count=2, session_best=session_best,
+        laps=SessionLaps(count=2, session_best=session_best),
     )
     sensors = [SensorConfig(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS,
                             encoding=DEFAULT_ENCODING)]

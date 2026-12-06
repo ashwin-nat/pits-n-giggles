@@ -44,7 +44,7 @@ from lib.pngt import (DEFAULT_ENCODING, MANDATORY_TELEMETRY_ENCODINGS,
                       InvalidHeaderError, InvalidManifestError, LapMetadata,
                       MalformedSessionError, NotAZipFileError, PngtContents,
                       SectionNotPresentError, SensorConfig, SensorType,
-                      SessionBest, SessionDataEntry, SessionMetadata,
+                      SessionBest, SessionDataEntry, SessionLaps, SessionMetadata,
                       TrackInfo, UnsupportedFormatError,
                       UnsupportedVersionError, LapCoverage, delete_laps,
                       judge_lap_coverage, mark_lap_good, measure_lap_coverage,
@@ -196,8 +196,8 @@ def test_round_trip(tmp_path, format_version):
     assert parsed.session.game_version == session.game_version
     assert parsed.session.timestamp == session.timestamp
     assert parsed.session.track == session.track
-    assert parsed.session.laps_count == 3  # driver 1's 2 completed + 1 in-progress lap; driver 2 has none
-    assert parsed.session.session_best == SessionBest(driver_index=1, lap_number=2, lap_time_ms=90000)
+    assert parsed.session.laps == SessionLaps(  # driver 1's 2 completed + 1 in-progress lap; driver 2 has none
+        count=3, session_best=SessionBest(driver_index=1, lap_number=2, lap_time_ms=90000))
     assert parsed.sensors == (sensors if format_version == 2 else _as_v1(sensors))
     assert [d.driver_index for d in parsed.drivers] == [1, 2]
     assert parsed.drivers[0].is_telemetry_public is True
@@ -338,7 +338,7 @@ def test_read_session_returns_sensor_registry(tmp_path, format_version):
     expected = sensors if format_version == 2 else _as_v1(sensors)
     assert read_session(dest).sensors == expected
     manifest = read_manifest(dest)
-    assert (manifest.version, manifest.sensors) == (format_version, expected)
+    assert (manifest.version, manifest.sensors) == (format_version, {sensor.key: sensor for sensor in expected})
     assert manifest.mandatory_encodings == (MANDATORY_TELEMETRY_ENCODINGS if format_version == 2
                                             else dict.fromkeys(MANDATORY_TELEMETRY_ENCODINGS, DEFAULT_ENCODING))
 
@@ -878,7 +878,12 @@ def test_delete_laps_removes_specified_lap(tmp_path):
 
 
 @allure.story("delete_laps")
+@allure.title("Deleting a driver's last lap removes their folder and recomputes the session's laps")
 def test_delete_laps_removes_driver_folder_and_recomputes_session_best(tmp_path):
+    """Delete driver 2's only lap, which is the session best, then delete from a driver the file doesn't list.
+
+    Expected: driver 2's folder is gone, the result and session.json both give 2 laps with driver 1's 92 s lap
+    as the session best, and the unknown driver raises DriverNotFoundError."""
     session, sensors, drivers, driver_data = _two_driver_dataset()
     dest = tmp_path / "session.pngt"
     write_session(dest, session, sensors, drivers, driver_data)
@@ -887,16 +892,15 @@ def test_delete_laps_removes_driver_folder_and_recomputes_session_best(tmp_path)
     result = delete_laps(dest, 2, [1])
 
     assert result.driver_folder_removed is True
-    assert result.new_session_best == SessionBest(driver_index=1, lap_number=2, lap_time_ms=92000)
-    assert result.new_laps_count == 2  # driver 1's remaining 2 laps, driver 2 has none left
+    expected = SessionLaps(count=2, session_best=SessionBest(driver_index=1, lap_number=2, lap_time_ms=92000))
+    assert result.laps == expected  # driver 1's remaining 2 laps, driver 2 has none left
 
     assert read_driver_laps(dest, 2) == []
     with zipfile.ZipFile(dest) as zf:
         assert not any(name.startswith("drivers/02/") for name in zf.namelist())
 
     parsed = read_session(dest)
-    assert parsed.session.laps_count == 2
-    assert parsed.session.session_best == SessionBest(driver_index=1, lap_number=2, lap_time_ms=92000)
+    assert parsed.session.laps == expected
     # drivers.json entry for driver 2 is unchanged even though their folder is gone
     assert any(d.driver_index == 2 for d in parsed.drivers)
 
@@ -948,15 +952,17 @@ def test_delete_laps_raises_for_unknown_driver(tmp_path):
 
 
 @allure.story("delete_laps")
+@allure.title("Recounting laps after a delete skips a restricted driver")
 def test_delete_laps_skips_restricted_driver_during_recompute(tmp_path):
-    # recompute_totals() must skip drivers with no drivers/{idx}/ folder at all, not
-    # treat that as a malformed/missing laps.json.
+    """Delete one of driver 1's laps in a file where driver 2 is restricted and has no folder.
+
+    Expected: the count is driver 1's remaining 2 laps, with no error for driver 2's missing laps.json."""
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
 
     result = delete_laps(dest, 1, [1])
 
-    assert result.new_laps_count == 2  # driver 1's remaining laps only; driver 2 contributes nothing
+    assert result.laps.count == 2  # driver 1's remaining laps only; driver 2 contributes nothing
 
 # ----------------------------------------------------------------------------------------------------------------------
 # mark_lap_good
@@ -1230,33 +1236,49 @@ def _both_sections(tmp_path):
 
 
 @allure.story("Section-aware reads")
+@allure.title("read_contents() on a file with only lap telemetry")
 def test_read_contents_lap_telemetry_only(tmp_path):
+    """Write a session with write_session() and no session data.
+
+    Expected: lap_telemetry is True and session_data is None."""
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
-    assert read_contents(dest) == PngtContents(has_lap_telemetry=True, session_data_entry=None)
+    assert read_contents(dest) == PngtContents(lap_telemetry=True, session_data=None)
 
 
 @allure.story("Section-aware reads")
+@allure.title("read_contents() on a file with only session data")
 def test_read_contents_session_data_only(tmp_path):
+    """Write a file with write_session_data_only().
+
+    Expected: lap_telemetry is False and session_data names the session data entry."""
     assert read_contents(_session_data_only(tmp_path)) == PngtContents(
-        has_lap_telemetry=False, session_data_entry=SESSION_DATA.entry_name)
+        lap_telemetry=False, session_data=SESSION_DATA.entry_name)
 
 
 @allure.story("Section-aware reads")
+@allure.title("read_contents() on a file with both sections")
 def test_read_contents_both_sections(tmp_path):
+    """Write a session with write_session() and session data.
+
+    Expected: lap_telemetry is True and session_data names the session data entry."""
     assert read_contents(_both_sections(tmp_path)) == PngtContents(
-        has_lap_telemetry=True, session_data_entry=SESSION_DATA.entry_name)
+        lap_telemetry=True, session_data=SESSION_DATA.entry_name)
 
 
 @allure.story("Section-aware reads")
+@allure.title("A header without contents reads as lap telemetry only")
 def test_read_contents_header_without_contents_is_lap_telemetry_only(tmp_path):
+    """Rewrite header.json as an older file's, with format and version but no contents.
+
+    Expected: lap_telemetry is True, session_data is None, and the session still reads."""
     src = tmp_path / "session.pngt"
     write_session(src, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
     old = tmp_path / "old.pngt"
     _rebuild_zip(src, old, lambda n, d: json.dumps({"format": "pngt", "version": 1}).encode()
                  if n == "header.json" else d)
 
-    assert read_contents(old) == PngtContents(has_lap_telemetry=True, session_data_entry=None)
+    assert read_contents(old) == PngtContents(lap_telemetry=True, session_data=None)
     assert read_session(old).drivers
 
 
@@ -1332,13 +1354,17 @@ def test_mutations_on_session_data_only_file_raise_section_not_present(tmp_path)
 
 
 @allure.story("Section-aware reads")
+@allure.title("Renaming a session keeps its session data")
 def test_rename_session_keeps_session_data(tmp_path):
+    """Rename a session in a file that also holds session data.
+
+    Expected: the new name reads back, and the session data and its entry are unchanged."""
     dest = _both_sections(tmp_path)
     rename_session(dest, "Renamed")
 
     assert read_session(dest).session.session_name == "Renamed"
     assert read_session_data(dest) == {"a": 1}
-    assert read_contents(dest).session_data_entry == SESSION_DATA.entry_name
+    assert read_contents(dest).session_data == SESSION_DATA.entry_name
 
 
 # ----------------------------------------------------------------------------------------------------------------------
