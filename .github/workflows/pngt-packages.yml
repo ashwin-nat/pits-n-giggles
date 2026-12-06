@@ -45,6 +45,15 @@ jobs:
       - name: Build wheel and sdist
         run: pipx run build lib/pngt --outdir dist-py
 
+      # METADATA holds the README and the project URLs, so this checks what PyPI will show
+      - name: Pinned links match the version
+        run: |
+          whl=$(ls dist-py/*.whl)
+          version=$(basename "$whl" | cut -d- -f2)
+          bad=$(unzip -p "$whl" "pngt-$version.dist-info/METADATA" | grep -oE 'pngt-py-v[0-9]+(\.[0-9]+)*' \
+            | sort -u | grep -vx "pngt-py-v$version" || true)
+          test -z "$bad" || { echo "Links pinned to $bad, but the package is $version"; exit 1; }
+
       - uses: actions/upload-artifact@v7
         with:
           name: python-package
@@ -121,6 +130,14 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm pack --pack-destination "$GITHUB_WORKSPACE/dist-js"
+
+      - name: Pinned links match the version
+        run: |
+          tarball=$(ls dist-js/*.tgz)
+          version=$(tar -xzOf "$tarball" package/package.json | jq -r .version)
+          bad=$(tar -xzOf "$tarball" package/package.json package/README.md | grep -oE 'pngt-js-v[0-9]+(\.[0-9]+)*' \
+            | sort -u | grep -vx "pngt-js-v$version" || true)
+          test -z "$bad" || { echo "Links pinned to $bad, but the package is $version"; exit 1; }
 
       - uses: actions/upload-artifact@v7
         with:
