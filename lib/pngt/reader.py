@@ -307,19 +307,6 @@ def decode_array(stored: np.ndarray, scale: float, order: int) -> np.ndarray:
     return (decoded * np.float64(scale)).astype(np.float32)
 
 
-def read_lap_npz_bytes(path: Union[Path, str], driver_index: int, lap_number: int) -> bytes:
-    """Returns one lap's `.npz` exactly as stored, for clients that decode it themselves.
-    Raises DriverNotFoundError when that driver/lap entry does not exist."""
-    zf = validate_pngt_zip(path)
-    try:
-        try:
-            return read_entry(zf, _PATHS.lap_entry(driver_index, lap_number), path)
-        except KeyError as exc:
-            raise DriverNotFoundError(path, driver_index) from exc
-    finally:
-        zf.close()
-
-
 def _decode_npz(npz: zipfile.ZipFile, manifest: ParsedManifest,
                 wanted: Optional[set[str]]) -> dict[str, np.ndarray]:
     allowed = _LAP_DTYPES[manifest.version]

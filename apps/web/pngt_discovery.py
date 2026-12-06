@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from lib.logger import PngLogger
-from lib.pngt import (DEFAULT_ENCODING, Lap, ParsedDriver,
+from lib.pngt import (Lap, ParsedDriver,
                       ParsedSessionMetadata, PngtError, SensorConfig,
                       SensorEncoding, SensorType, SessionBest, SessionLaps, TrackInfo,
                       read_contents, read_driver_laps, read_session)
@@ -237,8 +237,7 @@ def _dict_to_sensor(raw: Dict[str, Any]) -> SensorConfig:
         label=raw['label'],
         unit=raw['unit'],
         type=SensorType(raw['type']),
-        # Absent in entries cached before encodings existed, all from v1 files
-        encoding=SensorEncoding(**raw['encoding']) if 'encoding' in raw else DEFAULT_ENCODING,
+        encoding=SensorEncoding(**raw['encoding']),
         range=tuple(raw['range']) if 'range' in raw else None,
         should_display=raw.get('should_display', True),
     )

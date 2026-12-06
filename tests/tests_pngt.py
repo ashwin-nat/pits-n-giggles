@@ -48,7 +48,7 @@ from lib.pngt import (DEFAULT_ENCODING, MANDATORY_TELEMETRY_ENCODINGS,
                       TrackInfo, UnsupportedFormatError,
                       UnsupportedVersionError, LapCoverage, delete_laps,
                       judge_lap_coverage, mark_lap_good, measure_lap_coverage,
-                      read_contents, read_driver_laps, read_lap_npz_bytes,
+                      read_contents, read_driver_laps,
                       read_lap_telemetry, read_session, read_session_data,
                       rename_session, write_container, write_session,
                       write_session_data_only)
@@ -1462,22 +1462,6 @@ def test_session_and_lap_facts_round_trip_and_default_to_none(tmp_path):
     assert (bare.player_index, bare.sector_starts_m, bare.ers_max_capacity_j) == (None,) * 3
 
 
-@allure.story("Raw lap bytes")
-@allure.title("read_lap_npz_bytes() returns a lap's entry as stored (format version {format_version})")
-@pytest.mark.parametrize("format_version", [1, 2])
-def test_read_lap_npz_bytes_matches_stored_arrays(tmp_path, format_version):
-    """Read lap 2's raw bytes, then ask for a lap the driver doesn't have.
-
-    Expected: the archive entry byte for byte, undecoded; the missing lap raises DriverNotFoundError."""
-    path = tmp_path / "s.pngt"
-    write_session(path, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
-                  format_version=format_version)
-    with zipfile.ZipFile(path) as zf:
-        assert read_lap_npz_bytes(path, 1, 2) == zf.read("drivers/01/lap_002.npz")
-    with pytest.raises(DriverNotFoundError):
-        read_lap_npz_bytes(path, 1, 99)
-
-
 @allure.story("Manifest and lap metadata")
 @allure.title("A lap's valid flag is written as a bool (valid={valid})")
 @pytest.mark.parametrize("valid", [0, 1])
@@ -1519,9 +1503,15 @@ def _write_one_lap(path, telemetry, sensors, format_version=2):
                          {1: DriverExportData(driver_index=1, completed_laps=[lap])}, format_version=format_version)
 
 
+def _lap_bytes(path, lap_number):
+    """Driver 1's lap_number .npz entry, as stored."""
+    with zipfile.ZipFile(path) as zf:
+        return zf.read(f"drivers/01/lap_{lap_number:03d}.npz")
+
+
 def _stored(path, lap_number=1):
     """Lap lap_number's arrays exactly as stored, by .npz entry name minus .npy."""
-    with np.load(BytesIO(read_lap_npz_bytes(path, 1, lap_number))) as npz:
+    with np.load(BytesIO(_lap_bytes(path, lap_number))) as npz:
         return {name: npz[name] for name in npz.files}
 
 
@@ -1763,7 +1753,7 @@ def test_v1_lap_decodes_to_stored_values(tmp_path):
 @allure.title("decode_lap() on served lap bytes equals read_lap_telemetry() (format version {format_version})")
 @pytest.mark.parametrize("format_version", [1, 2])
 def test_decode_lap_matches_read_lap_telemetry(tmp_path, format_version):
-    """Decode each lap's bytes from read_lap_npz_bytes() with the file's read_manifest().
+    """Decode each lap's bytes, read from the archive, with the file's read_manifest().
 
     Expected: the same arrays read_lap_telemetry() returns, NaN included."""
     dest = tmp_path / "session.pngt"
@@ -1772,7 +1762,7 @@ def test_decode_lap_matches_read_lap_telemetry(tmp_path, format_version):
     manifest = read_manifest(dest)
 
     for lap_number in (1, 2, 3):
-        decoded = decode_lap(read_lap_npz_bytes(dest, 1, lap_number), manifest)
+        decoded = decode_lap(_lap_bytes(dest, lap_number), manifest)
         expected = read_lap_telemetry(dest, 1, lap_number)
         assert decoded.keys() == expected.keys()
         assert all(np.array_equal(decoded[key], expected[key], equal_nan=True) for key in expected)
