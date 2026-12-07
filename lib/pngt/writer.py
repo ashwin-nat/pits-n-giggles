@@ -37,7 +37,7 @@ from .archive import (MANIFEST_MANDATORY_CHANNELS, NAN_SUFFIX,
 from .completeness import measure_lap_coverage
 from .dto import (MANDATORY_TELEMETRY_ENCODINGS, MANDATORY_TELEMETRY_KEYS,
                   CompletedLap, DriverExportData, DriverRecord,
-                  LapTelemetryPaths, SensorConfig, SensorEncoding,
+                  LapTelemetryPaths, Sensor, SensorEncoding,
                   SessionDataEntry, SessionLaps, SessionMetadata)
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
@@ -51,7 +51,7 @@ _INT_DTYPES = tuple(np.dtype(dtype) for dtype in ("|i1", "<i2", "<i4"))
 def write_session(
     dest_path: Union[Path, str],
     session: SessionMetadata,
-    sensors: list[SensorConfig],
+    sensors: list[Sensor],
     drivers: list[DriverRecord],
     driver_data: dict[int, DriverExportData],
     session_data: Optional[SessionDataEntry] = None,
@@ -157,7 +157,7 @@ def _atomic_zip(dest_path: Path) -> Generator[zipfile.ZipFile, None, None]:
     os.replace(tmp_path, dest_path)
 
 
-def _validate_args(format_version: int, sensors: list[SensorConfig], drivers: list[DriverRecord],
+def _validate_args(format_version: int, sensors: list[Sensor], drivers: list[DriverRecord],
                    driver_data: dict[int, DriverExportData]) -> None:
     if format_version not in READABLE_VERSIONS:
         raise ValueError(f"Can't write format version {format_version!r}; expected one of {READABLE_VERSIONS}")
@@ -165,7 +165,7 @@ def _validate_args(format_version: int, sensors: list[SensorConfig], drivers: li
     _validate_driver_data(sensors, drivers, driver_data)
 
 
-def _lap_encodings(sensors: list[SensorConfig]) -> dict[str, SensorEncoding]:
+def _lap_encodings(sensors: list[Sensor]) -> dict[str, SensorEncoding]:
     """Every lap array's v2 encoding, by key: the mandatory columns' and each sensor's."""
     return {**MANDATORY_TELEMETRY_ENCODINGS, **{sensor.key: sensor.encoding for sensor in sensors}}
 
@@ -221,7 +221,7 @@ def _default_good_flags(laps: list[CompletedLap]) -> list[bool]:
     return [lap is fastest for lap in laps]
 
 
-def _manifest(sensors: list[SensorConfig], with_encodings: bool) -> dict:
+def _manifest(sensors: list[Sensor], with_encodings: bool) -> dict:
     """manifest.json's content. v2 (`with_encodings`) adds each sensor's encoding and the mandatory columns'."""
     manifest = {"sensors": {sensor.key: _sensor_manifest_entry(sensor, with_encodings) for sensor in sensors}}
     if with_encodings:
@@ -233,7 +233,7 @@ def _manifest(sensors: list[SensorConfig], with_encodings: bool) -> dict:
     return manifest
 
 
-def _sensor_manifest_entry(sensor: SensorConfig, with_encoding: bool) -> dict:
+def _sensor_manifest_entry(sensor: Sensor, with_encoding: bool) -> dict:
     entry = {"label": sensor.label, "unit": sensor.unit, "type": sensor.type.value,
              "should_display": sensor.should_display}
     if with_encoding:
@@ -247,9 +247,9 @@ def _encoding_dict(encoding: SensorEncoding) -> dict:
     return {"scale": encoding.scale, "order": encoding.order}
 
 
-def _validate_sensors(sensors: list[SensorConfig]) -> None:
-    # sensor.type's own validity is enforced by SensorConfig.__post_init__. Duplicate
-    # keys are a property of the whole list, not any one SensorConfig, so that's all
+def _validate_sensors(sensors: list[Sensor]) -> None:
+    # sensor.type's own validity is enforced by Sensor.__post_init__. Duplicate
+    # keys are a property of the whole list, not any one Sensor, so that's all
     # that's left to check here.
     seen_keys = set()
     for sensor in sensors:
@@ -259,7 +259,7 @@ def _validate_sensors(sensors: list[SensorConfig]) -> None:
 
 
 def _validate_driver_data(
-    sensors: list[SensorConfig],
+    sensors: list[Sensor],
     drivers: list[DriverRecord],
     driver_data: dict[int, DriverExportData],
 ) -> None:
@@ -291,6 +291,12 @@ def _validate_lap(lap: CompletedLap, sensor_keys: set) -> None:
     if unknown_keys:
         raise ValueError(
             f"Unregistered sensor key(s) in telemetry for lap {lap.metadata.lap_number}: {sorted(unknown_keys)}"
+        )
+    # Readers rely on every lap holding every manifest sensor; a sample with no value is NaN
+    missing_keys = (sensor_keys | set(MANDATORY_TELEMETRY_KEYS)) - set(lap.telemetry.keys())
+    if missing_keys:
+        raise ValueError(
+            f"Lap {lap.metadata.lap_number} telemetry is missing registered key(s): {sorted(missing_keys)}"
         )
 
 

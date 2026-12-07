@@ -24,17 +24,17 @@ Ask the user (use `AskUserQuestion` for the enumerable ones, plain questions for
 | Group | `SensorGroup` | existing member, or a new one (then optionally a `SENSOR_GROUP_INFO` tooltip) |
 | Restricted | `sensor_field(restricted=...)` | `True` if other cars send zeros when their telemetry is set to Restricted (ERS, tyre wear, damage, fuel, etc.) |
 | Presets | `sensor_field(presets=...)` | any of the `SensorPreset` members. `ALL` must always be included. In `DEFAULT` means on by default |
-| Manifest key | `SensorConfig(key=...)` | dotted keys form groups in the frontend tree (`tyre_wear.fl` -> Tyre Wear > FL). **On-disk format: never rename once shipped** |
-| Unit | `SensorConfig(unit=...)` | `""` for unitless |
+| Manifest key | `Sensor(key=...)` | dotted keys form groups in the frontend tree (`tyre_wear.fl` -> Tyre Wear > FL). **On-disk format: never rename once shipped** |
+| Unit | `Sensor(unit=...)` | `""` for unitless |
 | Type | `SensorType` | `CONTINUOUS` (interpolated) or `DISCRETE` (stepped: gear, modes, flags) |
-| Encoding | `SensorConfig(encoding=SensorEncoding(scale=..., order=...))` | Required. Proposed by you, not asked for: see **Choosing the encoding** below. A `DISCRETE` sensor must use scale 1, order 0 |
+| Encoding | `Sensor(encoding=SensorEncoding(scale=..., order=...))` | Required. Proposed by you, not asked for: see **Choosing the encoding** below. A `DISCRETE` sensor must use scale 1, order 0 |
 
 **Optional**
 
 | Info | Notes |
 |---|---|
 | Range | `(min, max)` with min < max; a viewer axis hint, not enforced |
-| Hidden | `SensorConfig(should_display=False)`: recorded and stored, but left out of the lap analyzer UI (for data used by other features, e.g. world position). Default is shown, so omit it unless asked |
+| Hidden | `Sensor(should_display=False)`: recorded and stored, but left out of the lap analyzer UI (for data used by other features, e.g. world position). Default is shown, so omit it unless asked |
 | Tooltip | `sensor_field(info=...)` |
 | Source | packet + field to read it from, plus any transform (e.g. `m_throttle * 100`). Ask whether to hook it up now. If not, the snapshot field stays `None` and the sensor records NaN until wired |
 
@@ -50,7 +50,7 @@ If the user wants it wired, resolve the source in this order and put the chosen 
 
 **Scale.** If the source is a whole number (an integer packet field, an enum `.value`, a count), use `1`: lossless. Otherwise use the largest power of ten no viewer would notice, given the unit (0.1 for a percentage, 0.01 m for a distance). If a consumer differentiates the value (velocity from position), go finer: world position uses 0.001. Check that `max(|range|) / scale` fits in int32.
 
-**Order.** From the signal's shape: `0` for discrete values (gear, modes, flags; `SensorConfig` enforces scale 1, order 0), `1` for steps and ramps (pedals, speed, timers), `2` for smooth physical motion (position, heading, distance).
+**Order.** From the signal's shape: `0` for discrete values (gear, modes, flags; `Sensor` enforces scale 1, order 0), `1` for steps and ramps (pedals, speed, timers), `2` for smooth physical motion (position, heading, distance).
 
 **Measure it if a recording has the sensor.** The estimator suggests a scale and picks the order that deflates smallest:
 
@@ -98,7 +98,7 @@ Use `Optional[int]` for discrete/ordered values (store `.value` of an enum, neve
 
 ```python
     "oil_temp": RecordedSensor(
-        config=SensorConfig(
+        config=Sensor(
             key="engine.oil_temp",
             label=_label("oil_temp"),
             unit="°C",

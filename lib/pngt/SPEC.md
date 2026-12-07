@@ -214,7 +214,7 @@ Session-level facts.
 | `player_index` | Driver index of the player who recorded the session. Optional |
 | `sector_starts_m` | `[sector 2 start, sector 3 start]` as lap distances in metres. Optional |
 | `ers_max_capacity_j` | Battery capacity in joules. Optional, `null` outside F1 |
-| `laps.count` | Laps recorded across all drivers, in-progress laps included |
+| `laps.count` | Laps recorded across all drivers, in-progress laps included. It counts `laps.json` rows, including rows with no telemetry |
 | `laps.session_best` | The fastest valid timed lap across all drivers, or `null` if none |
 
 Fields marked optional are absent in older files and read as `null`.
@@ -292,7 +292,8 @@ One driver's laps, completed and in progress.
 | `max_gap_m` | The largest step forward past the furthest distance reached so far, so going backwards adds no gap. Optional, `null` as above |
 
 Invalid laps are included. An in-progress lap (the one the driver was on when the file was written) has
-`lap_time_ms: null` and `valid: false`.
+`lap_time_ms: null` and `valid: false`. An entry whose `lap_NNN.npz` is missing has no telemetry, and
+readers leave it out of the driver's laps.
 
 `is_good` means "fastest valid lap" or "marked by the user". It does not mean the trace is complete: use
 the coverage fields, or measure `lap_distance`, for that.
@@ -306,12 +307,14 @@ array in a lap has the same length, `num_points`.
 |---|---|
 | `lap_distance` | Metres from the start line, as the sim reports it. Always present. Can be negative before the line, e.g. at the start of a race |
 | `lap_time_ms` | Elapsed time in the lap, in milliseconds. Always present |
-| `<sensor key>` | One per recorded sensor |
+| `<sensor key>` | One per sensor the manifest lists. Always present |
 
-Producers write one sample per distinct track position, so `lap_distance` increases through the lap. A
-sensor recorded later in a session can be absent from earlier laps, so readers check which arrays a lap
-holds. An array whose name the manifest doesn't list makes the lap invalid, as does a `.npy` holding
-fewer bytes than its header's shape and dtype need. Readers check that before allocating the array.
+Producers write one sample per distinct track position, so `lap_distance` increases through the lap.
+Every lap holds `lap_distance`, `lap_time_ms` and an array for every sensor the manifest lists, so the
+manifest is the list of keys for every lap. A sample with no value is NaN; producers must not leave an
+array out instead. An array whose name the manifest doesn't list makes the lap invalid, as does a `.npy`
+holding fewer bytes than its header's shape and dtype need. Readers check that before allocating the
+array.
 
 NaN is the only missing value. A stored `-1` is a real value (e.g. reverse gear), never a sentinel.
 

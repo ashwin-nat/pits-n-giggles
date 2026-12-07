@@ -49,7 +49,9 @@ function openCase(name: string): Promise<pngt.PngtFile> {
   return pngt.open(bytesOf(name), { name });
 }
 
-/** One archive entry as stored, as a web server hands it to a client. */
+const MANDATORY_KEYS = ["lap_distance", "lap_time_ms"];
+
+/** One archive entry as stored. */
 function entryOf(name: string, entry: string): Uint8Array {
   const bytes = unzipSync(bytesOf(name), { filter: (f) => f.name === entry })[entry];
   assert.ok(bytes, `${name} has no ${entry}`);
@@ -60,8 +62,9 @@ function lapIds(name: string): [number, number][] {
   return Object.keys(EXPECTED[name]!.telemetry!).map((id) => id.split("/").map(Number) as [number, number]);
 }
 
-function lapNpzEntry(driver: number, lap: number): string {
-  return `drivers/${String(driver).padStart(2, "0")}/lap_${String(lap).padStart(3, "0")}.npz`;
+/** Every array of the lap by key: the two every lap has, then the file's sensors. */
+function allArrays(f: pngt.PngtFile, lap: pngt.Lap): Record<string, Float32Array> {
+  return Object.fromEntries([...MANDATORY_KEYS, ...Object.keys(f.sensors)].map((key) => [key, lap.getSensor(key)!]));
 }
 
 /** Equal as JSON text with sorted keys, so 1 and true differ. */
@@ -88,7 +91,7 @@ function spacing32(x: number): number {
   return view.getFloat32(0) - magnitude;
 }
 
-function assertArrays(decoded: pngt.LapArrays, expected: Record<string, ExpectedArray>): void {
+function assertArrays(decoded: Record<string, Float32Array>, expected: Record<string, ExpectedArray>): void {
   assert.deepEqual(Object.keys(decoded).sort(), Object.keys(expected).sort());
   for (const [key, want] of Object.entries(expected)) {
     const got = decoded[key]!;
@@ -111,6 +114,12 @@ function assertArrays(decoded: pngt.LapArrays, expected: Record<string, Expected
   }
 }
 
+/** The error's own fields, as JSON, equal `fields`. */
+function sameJson(err: object, fields: Record<string, unknown>): boolean {
+  const own = Object.fromEntries(Object.keys(fields).map((k) => [k, (err as Record<string, unknown>)[k]]));
+  return JSON.stringify(own) === JSON.stringify(fields);
+}
+
 function errorClass(name: string): new (...args: never[]) => Error {
   const cls = (pngt as Record<string, unknown>)[name];
   assert.equal(typeof cls, "function", `pngt exports no ${name}`);
@@ -131,7 +140,7 @@ describe("readable sample files", () => {
       const expected = EXPECTED[name]!;
       const f = await openCase(name);
       assertSame(f.contents, expected.contents);
-      assertSame(await f.sessionData(), expected.session_data);
+      assertSame(f.sessionData(), expected.session_data);
       if (!f.contents.lap_telemetry) {
         assert.throws(() => f.session, isError("SectionNotPresentError"));
         return;
@@ -148,19 +157,7 @@ describe("readable sample files", () => {
       }
       for (const [lapId, arrays] of Object.entries(expected.telemetry!)) {
         const [driver, lap] = lapId.split("/").map(Number) as [number, number];
-        assertArrays(await f.readLap(driver, lap), arrays);
-      }
-    });
-  }
-});
-
-describe("lap bytes on their own", () => {
-  for (const name of WITH_LAPS) {
-    test(`decodes ${name}'s lap bytes away from the archive, with its manifest`, () => {
-      const manifest = pngt.parseManifest(entryOf(name, "manifest.json"), EXPECTED[name]!.version!);
-      for (const [driver, lap] of lapIds(name)) {
-        assertArrays(pngt.decodeLap(entryOf(name, lapNpzEntry(driver, lap)), manifest),
-          EXPECTED[name]!.telemetry![`${driver}/${lap}`]!);
+        assertArrays(allArrays(f, f.lap(driver, lap)), arrays);
       }
     });
   }
@@ -174,9 +171,10 @@ describe("rejected sample files", () => {
         await assert.rejects(openCase(name), isError(expected.error!));
         return;
       }
-      const [driver, lap] = expected.lap!.split("/").map(Number) as [number, number];
+      const [driver, lapNumber] = expected.lap!.split("/").map(Number) as [number, number];
       const f = await openCase(name);
-      await assert.rejects(f.readLap(driver, lap), isError(expected.error!));
+      const lap = f.lap(driver, lapNumber);
+      assert.throws(() => allArrays(f, lap), isError(expected.error!));
     });
   }
 });
@@ -189,44 +187,107 @@ test("every sample file has its expected.json, and the reverse", () => {
 
 // ------------------------- READ API ----------------------------------------------------------------------------------
 
-describe("sensor selection", () => {
+describe("laps", () => {
   for (const name of ["same_lap_v1", "same_lap_v2"]) {
-    test(`readLap() and decodeLap() decode only the sensors asked for, on ${name}`, async () => {
+    test(`lap() and the matching laps() entry hold the same row and values, on ${name}`, async () => {
       const f = await openCase(name);
-      for (const [driver, lap] of lapIds(name)) {
-        const full = await f.readLap(driver, lap);
-        const limitedReads = [
-          await f.readLap(driver, lap, { sensors: ["speed", "no.such.sensor"] }),
-          pngt.decodeLap(entryOf(name, lapNpzEntry(driver, lap)), f.manifest, { sensors: ["speed"] }),
-        ];
-        for (const limited of limitedReads) {
-          assert.deepEqual(Object.keys(limited).sort(), ["lap_distance", "lap_time_ms", "speed"]);
-          for (const [key, values] of Object.entries(limited)) {
-            assert.deepEqual(values, full[key], key);
+      for (const driver of f.drivers) {
+        for (const listed of f.laps(driver)) {
+          for (const lookedUp of [f.lap(driver, listed.lap_number), f.lap(driver.driver_index, listed.lap_number)]) {
+            assert.notEqual(lookedUp, listed);
+            assertSame(lookedUp, listed);
+            assert.deepEqual(allArrays(f, lookedUp), allArrays(f, listed));
           }
         }
-        // A lone key would otherwise be read as a list of characters
-        await assert.rejects(f.readLap(driver, lap, { sensors: "speed" as unknown as string[] }), TypeError);
       }
     });
   }
+
+  test("a laps.json row without its lap file is not a lap", async () => {
+    const f = await openCase("lap_row_without_telemetry");
+    assert.deepEqual(f.laps(0).map((lap) => lap.lap_number), [2]);
+    assert.ok(f.isLapAvailable(0, 2) && !f.isLapAvailable(0, 1));
+    assert.throws(() => f.lap(0, 1), (err: unknown) => isError("LapNotFoundError")(err) &&
+      sameJson(err as pngt.LapNotFoundError, { driver_index: 0, lap: 1, available: [2] }));
+    const best = f.session.laps.session_best!;
+    assert.ok(f.isLapAvailable(best.driver_index, best.lap_number));
+  });
+
+  test("a driver whose laps.json rows all lack a lap file has no laps", async () => {
+    const entries = unzipSync(bytesOf("restricted_driver"));
+    delete entries["drivers/01/lap_001.npz"];
+    const f = await pngt.open(zipSync(entries));
+    assert.ok(!f.isDriverAvailable(1) && !f.isLapAvailable(1, 1));
+    assert.deepEqual(f.laps(1), []);
+    assert.throws(() => f.lap(1, 1), (err: unknown) => isError("LapNotFoundError")(err) &&
+      sameJson(err as pngt.LapNotFoundError, { driver_index: 1, lap: 1, available: [] }));
+    assert.throws(() => f.lap(7, 1), (err: unknown) => isError("DriverNotFoundError")(err) &&
+      sameJson(err as pngt.DriverNotFoundError, { driver_index: 7, available: [0] }));
+  });
+});
+
+describe("sensors", () => {
+  for (const name of WITH_LAPS) {
+    test(`every lap holds every sensor and the two mandatory keys, num_points long, on ${name}`, async () => {
+      const f = await openCase(name);
+      assert.ok(!MANDATORY_KEYS.some((key) => key in f.sensors));
+      for (const [driver, lapNumber] of lapIds(name)) {
+        const lap = f.lap(driver, lapNumber);
+        for (const [key, values] of Object.entries(allArrays(f, lap))) {
+          assert.ok(values instanceof Float32Array && values.length === lap.num_points, key);
+        }
+      }
+    });
+  }
+
+  for (const key of ["no.such.sensor", "Speed", "", "toString"]) {
+    test(`getSensor() returns null for ${JSON.stringify(key)}, a key the manifest doesn't list`, async () => {
+      assert.equal((await openCase("same_lap_v2")).lap(0, 1).getSensor(key), null);
+    });
+  }
+
+  test("getSensor() decodes a key once and returns the same array after", async () => {
+    const lap = (await openCase("same_lap_v2")).lap(0, 1);
+    const first = lap.getSensor("speed");
+    assert.equal(lap.getSensor("speed"), first);
+  });
+});
+
+describe("missing drivers and laps", () => {
+  test("unknown, restricted and stored drivers, by lap(), laps() and the availability checks", async () => {
+    const f = await openCase("restricted_driver");
+    for (const call of [() => f.lap(7, 1), () => f.laps(7)]) {
+      assert.throws(call, (err: unknown) => isError("DriverNotFoundError")(err) &&
+        sameJson(err as pngt.DriverNotFoundError, { driver_index: 7, available: [0, 1] }));
+    }
+    assert.ok(!f.isDriverAvailable(7) && !f.isLapAvailable(7, 1));
+
+    assert.deepEqual(f.laps(5), []);
+    assert.ok(!f.isDriverAvailable(5) && !f.isLapAvailable(5, 1));
+    assert.throws(() => f.lap(5, 1), (err: unknown) => isError("LapNotFoundError")(err) &&
+      sameJson(err as pngt.LapNotFoundError, { driver_index: 5, lap: 1, available: [] }));
+
+    assert.ok(f.isDriverAvailable(0) && f.isLapAvailable(0, 2) && !f.isLapAvailable(0, 99));
+    assert.throws(() => f.lap(0, 99), (err: unknown) => isError("LapNotFoundError")(err) &&
+      sameJson(err as pngt.LapNotFoundError, { driver_index: 0, lap: 99, available: [1, 2] }));
+    for (const name of ["DriverNotFoundError", "LapNotFoundError"]) {
+      assert.ok(errorClass(name).prototype instanceof pngt.PngtError, name);
+    }
+  });
 });
 
 describe("drivers", () => {
-  test("drivers by index, the player, and a restricted driver's laps", async () => {
+  test("drivers by index, the player, and laps by driver", async () => {
     const f = await openCase("restricted_driver");
     assert.deepEqual([...f.drivers].map((d) => d.driver_index), [0, 1, 5]);
     assert.ok(f.drivers.size === 3 && f.drivers.has(5) && !f.drivers.has(7));
     assert.ok(f.drivers.get(5).driver_index === 5 && !f.drivers.get(5).is_telemetry_public);
     assert.equal(f.drivers.player, f.drivers.get(0));
-    assert.deepEqual(f.laps(f.drivers.player!), f.laps(0));
+    assertSame(f.laps(f.drivers.player!), f.laps(0));
     assert.equal(f.laps(0).length, 2);
-    assert.deepEqual(f.laps(5), []);
-    assert.throws(() => f.drivers.get(7), isError("DriverNotFoundError"));
-    assert.throws(() => f.laps(7), isError("DriverNotFoundError"));
-    const lap = f.laps(0)[1]!;
-    assert.deepEqual(await f.readLap(f.drivers.get(0), lap), await f.readLap(0, lap.lap_number));
-    await assert.rejects(f.readLap(0, 99), isError("DriverNotFoundError"));
+    assertSame(f.lap(f.drivers.get(0), 2), f.lap(0, 2));
+    assert.throws(() => f.drivers.get(7), (err: unknown) => isError("DriverNotFoundError")(err) &&
+      sameJson(err as pngt.DriverNotFoundError, { driver_index: 7, available: [0, 1, 5] }));
   });
 
   test("no player in a file that doesn't name one", async () => {
@@ -239,49 +300,24 @@ describe("drivers", () => {
 test("a session-data-only file opens, and its lap reads throw SectionNotPresentError", async () => {
   const f = await openCase("session_data_only");
   assert.equal(f.contents.lap_telemetry, false);
-  assertSame(await f.sessionData(), EXPECTED["session_data_only"]!.session_data);
+  assertSame(f.sessionData(), EXPECTED["session_data_only"]!.session_data);
   const isLapTelemetryMissing = (err: unknown) =>
     isError("SectionNotPresentError")(err) && (err as pngt.SectionNotPresentError).section === "lap_telemetry";
-  for (const call of [() => f.session, () => f.drivers, () => f.sensors, () => f.manifest, () => f.laps(0)]) {
+  const calls = [() => f.session, () => f.drivers, () => f.sensors, () => f.manifest, () => f.lap(0, 1),
+    () => f.laps(0), () => f.isDriverAvailable(0), () => f.isLapAvailable(0, 1)];
+  for (const call of calls) {
     assert.throws(call, isLapTelemetryMissing);
   }
-  await assert.rejects(f.readLap(0, 1), isLapTelemetryMissing);
-});
-
-describe("parseManifest()", () => {
-  const wrongVersions: [string, number, unknown, string][] = [
-    ["same_lap_v2", 2, 3, "UnsupportedVersionError"],
-    ["same_lap_v2", 2, true, "UnsupportedVersionError"],
-    ["same_lap_v1", 1, 2, "InvalidManifestError"],
-  ];
-  for (const [name, fileVersion, version, error] of wrongVersions) {
-    test(`rejects version ${JSON.stringify(version)} for a version ${fileVersion} manifest`, () => {
-      assert.equal(EXPECTED[name]!.version, fileVersion);
-      assert.throws(() => pngt.parseManifest(entryOf(name, "manifest.json"), version as number), isError(error));
-    });
-  }
-
-  for (const text of ["{not json", "[]", '{"sensors": []}']) {
-    test(`rejects ${JSON.stringify(text)}, which is not a manifest`, () => {
-      assert.throws(() => pngt.parseManifest(text, 1), isError("InvalidManifestError"));
-    });
-  }
-
-  test("takes text as well as bytes", () => {
-    const bytes = entryOf("same_lap_v2", "manifest.json");
-    const fromText = pngt.parseManifest(new TextDecoder().decode(bytes), 2);
-    assert.deepEqual(fromText.sensors, pngt.parseManifest(bytes, 2).sensors);
-  });
 });
 
 test("fastest valid lap's speed trace in a few lines", async () => {
   const f = await openCase("header_no_contents");
   const best = f.laps(f.drivers.player!).filter((lap) => lap.valid)
     .reduce((a, b) => (b.lap_time_ms! < a.lap_time_ms! ? b : a));
-  const arrays = await f.readLap(f.drivers.player!, best, { sensors: ["speed"] });
+  const speed = best.getSensor("speed")!;
   assert.equal(best.lap_number, 2);
-  assert.ok(arrays["speed"] instanceof Float32Array);
-  assert.equal(arrays["speed"].length, arrays[pngt.LAP_DISTANCE]!.length);
+  assert.ok(speed instanceof Float32Array);
+  assert.equal(speed.length, best.getSensor("lap_distance")!.length);
 });
 
 // ------------------------- TS ONLY -----------------------------------------------------------------------------------
@@ -312,13 +348,13 @@ describe("inputs", () => {
 describe("session data text", () => {
   test("sessionDataText() is the entry as stored, and parses to sessionData()", async () => {
     const f = await openCase("session_data_only");
-    const text = await f.sessionDataText();
+    const text = f.sessionDataText();
     assert.equal(text, new TextDecoder().decode(entryOf("session_data_only", f.contents.session_data!)));
-    assert.deepEqual(JSON.parse(text!), await f.sessionData());
+    assert.deepEqual(JSON.parse(text!), f.sessionData());
   });
 
   test("sessionDataText() is null for a file without session data", async () => {
-    assert.equal(await (await openCase("restricted_driver")).sessionDataText(), null);
+    assert.equal((await openCase("restricted_driver")).sessionDataText(), null);
   });
 });
 

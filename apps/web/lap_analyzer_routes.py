@@ -46,7 +46,7 @@ from quart import url_for
 from watchfiles import awatch
 
 from lib.file_discovery import watch_filter
-from lib.pngt import (DriverNotFoundError, PngtError, read_lap_telemetry,
+from lib.pngt import (LapNotFoundError, PngtError, read_lap_telemetry,
                       rename_session)
 
 from .lap_analyzer_api import (RenameSessionRequest, api_error,
@@ -133,9 +133,7 @@ def _read_lap_npz(
     full_path = server.m_session_dir / entry.rel_path
     try:
         arrays = read_lap_telemetry(full_path, driver_index, lap_number)
-    except DriverNotFoundError as exc:
-        # Raised for any missing drivers/{i}/lap_{n}.npz entry, driver or lap alike;
-        # the driver is already validated by _check_telemetry_driver(), so it's the lap.
+    except LapNotFoundError as exc:
         raise _TelemetryRequestError(
             'LAP_NOT_FOUND', f'Lap {lap_number} not recorded for driver {driver_index}', HTTPStatus.NOT_FOUND
         ) from exc

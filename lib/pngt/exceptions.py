@@ -73,13 +73,28 @@ class EntryTooLargeError(PngtError):
         super().__init__(f"{entry} in {path} declares {size} bytes, above the {limit}-byte limit")
 
 class DriverNotFoundError(PngtError):
-    """Raised when telemetry for a driver_index/lap_number cannot be found in the archive."""
-    def __init__(self, path, driver_index):
-        super().__init__(f"No telemetry found for driver_index {driver_index} in {path}")
+    """Raised for a driver_index the file doesn't list. `available` is the driver indices with telemetry
+    (from PngtFile.lap()/laps()), or every listed one (from Drivers)."""
+    def __init__(self, path, driver_index, available):
+        super().__init__(f"No driver_index {driver_index} in {path} (available: {list(available)})")
+        self.driver_index = driver_index
+        self.available = list(available)
+
+class LapNotFoundError(PngtError):
+    """Raised for a lap the file holds no telemetry for. `available` is the driver's lap numbers that it does."""
+    def __init__(self, path, driver_index, lap, available):
+        super().__init__(f"No telemetry for driver_index {driver_index}, lap {lap} in {path} "
+                         f"(available: {list(available)})")
+        self.driver_index = driver_index
+        self.lap = lap
+        self.available = list(available)
+
+class FileClosedError(PngtError):
+    """Raised when a read needs the file after it was closed: a Lap's first get_sensor(), or session_data()."""
+    def __init__(self, path):
+        super().__init__(f"{path} is closed; read it inside the `with pngt.open(...)` block")
 
 class CorruptedTelemetryError(PngtError, ValueError):
-    """Raised when a lap's .npz bytes don't decode (e.g. truncated mid-capture). driver_index and
-    lap_number are None for bytes given to decode_lap()."""
+    """Raised when a lap's .npz bytes don't decode (e.g. truncated mid-capture)."""
     def __init__(self, path, driver_index, lap_number, reason):
-        lap = "" if driver_index is None else f" for driver_index {driver_index}, lap {lap_number}"
-        super().__init__(f"Corrupted telemetry{lap} in {path}: {reason}")
+        super().__init__(f"Corrupted telemetry for driver_index {driver_index}, lap {lap_number} in {path}: {reason}")

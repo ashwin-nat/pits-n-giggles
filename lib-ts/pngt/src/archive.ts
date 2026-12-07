@@ -11,11 +11,8 @@ import {
   UnsupportedVersionError,
 } from "./errors.js";
 
-/** Name of the lap distance array every lap holds, in metres. */
-export const LAP_DISTANCE = "lap_distance";
-/** Name of the elapsed lap time array every lap holds, in milliseconds. */
-export const LAP_TIME_MS = "lap_time_ms";
-export const MANDATORY_TELEMETRY_KEYS: readonly string[] = [LAP_DISTANCE, LAP_TIME_MS];
+// The two arrays every lap holds besides its sensors: lap distance in metres, elapsed lap time in milliseconds
+export const MANDATORY_TELEMETRY_KEYS: readonly string[] = ["lap_distance", "lap_time_ms"];
 
 export const READABLE_VERSIONS: readonly number[] = [1, 2];
 export const CONTENT_LAP_TELEMETRY = "lap_telemetry";
@@ -50,6 +47,12 @@ export interface SessionBest {
   readonly lap_time_ms: number;
 }
 
+/** session.json's `laps`: how many laps the file holds, over every driver, and the fastest valid one. */
+export interface SessionLaps {
+  readonly count: number;
+  readonly session_best: SessionBest | null;
+}
+
 /** session.json. Optional fields a file lacks are null. */
 export interface Session {
   /** An unsigned 64-bit integer, so a string: a JS number would round it. */
@@ -66,7 +69,7 @@ export interface Session {
   readonly player_index: number | null;
   readonly sector_starts_m: readonly [number, number] | null;
   readonly ers_max_capacity_j: number | null;
-  readonly laps: { readonly count: number; readonly session_best: SessionBest | null };
+  readonly laps: SessionLaps;
 }
 
 /** A drivers.json entry. */
@@ -81,7 +84,7 @@ export interface Driver {
 }
 
 /** A laps.json entry. Optional fields a file lacks are null; pit flags are null in version 1 files. */
-export interface Lap {
+export interface LapRow {
   readonly lap_number: number;
   readonly lap_time_ms: number | null;
   readonly valid: boolean;
@@ -240,7 +243,7 @@ export function toDriver(raw: unknown, path: string): Driver {
 }
 
 /** `pitFlagsKnown` is false for version 1 files, whose pit flags are unreliable. */
-export function toLap(raw: unknown, path: string, pitFlagsKnown: boolean): Lap {
+export function toLapRow(raw: unknown, path: string, pitFlagsKnown: boolean): LapRow {
   const where = "laps.json entry";
   const lap = object(raw, where, path);
   return deepFreeze({

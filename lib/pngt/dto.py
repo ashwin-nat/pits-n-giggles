@@ -74,7 +74,7 @@ MANDATORY_TELEMETRY_ENCODINGS = {
 }
 
 @dataclass(frozen=True)
-class SensorConfig:
+class Sensor:
     """A sensor registry entry: manifest.json's {key: {label, unit, type, encoding, range?}}. `range`, when
     given, is the sensor's known-fixed (min, max) -- e.g. throttle/brake are 0-100 -- and
     is a hint for viewers (axis scaling); it is not enforced against recorded values.
@@ -144,7 +144,7 @@ class LapTelemetryPaths:
         return f"{self.driver_dir(driver_index)}/lap_{lap_number:03d}.npz"
 
 @dataclass(frozen=True)
-class PngtContents:
+class Contents:
     """Which sections a .pngt file holds, from header.json's `contents`.
 
     Attributes:
@@ -155,7 +155,7 @@ class PngtContents:
     session_data: Optional[str]
 
 @dataclass(frozen=True)
-class TrackInfo:
+class Track:
     id: int  # the sim's own TrackID enum value, e.g. 10 = Spa
     name: str
 
@@ -173,7 +173,7 @@ class SessionLaps:
 
 @dataclass(frozen=True)
 class SessionMetadata:
-    """Caller-filled session identity. The writer works out `laps` from the laps; see ParsedSessionMetadata."""
+    """Caller-filled session identity. The writer works out `laps` from the laps; see Session."""
     session_uid: int
     session_name: str
     session_type: str
@@ -182,8 +182,8 @@ class SessionMetadata:
     formula: str
     game_version: str
     timestamp: str  # ISO-8601, passed through verbatim, never parsed
-    track: TrackInfo
-    # Lap length in metres. kw_only so ParsedSessionMetadata can keep adding required
+    track: Track
+    # Lap length in metres. kw_only so Session can keep adding required
     # fields after it; None in files written before this existed, or when unknown.
     track_length_m: Optional[int] = field(default=None, kw_only=True)
     # The recording player's driver index, the lap distances where sectors 2 and 3 start,
@@ -195,7 +195,7 @@ class SessionMetadata:
 @dataclass(frozen=True)
 class DriverRecord:
     """Caller-filled driver identity. The writer sets is_telemetry_public from whether the driver has
-    telemetry; see ParsedDriver."""
+    telemetry; see Driver."""
     driver_index: int
     name: str
     team: str
@@ -205,7 +205,7 @@ class DriverRecord:
 
 @dataclass(frozen=True)
 class LapMetadata:
-    """Caller-filled lap facts. The writer adds num_points and is_good; see Lap."""
+    """Caller-filled lap facts. The writer adds num_points and is_good; see LapRow."""
     lap_number: int
     lap_time_ms: Optional[int]
     valid: bool
@@ -269,19 +269,20 @@ class MarkLapGoodResult:
 # -------------------------------------- READ-SIDE TYPES ----------------------------------------------------------------
 
 @dataclass(frozen=True)
-class ParsedSessionMetadata(SessionMetadata):
+class Session(SessionMetadata):
     """A file's session.json. Optional fields the file lacks are None."""
     laps: SessionLaps
 
 @dataclass(frozen=True)
-class ParsedDriver(DriverRecord):
+class Driver(DriverRecord):
     """A drivers.json entry. is_telemetry_public is False when the driver's telemetry is restricted;
     the file then holds no laps for them."""
     is_telemetry_public: bool
 
 @dataclass(frozen=True)
-class Lap(LapMetadata):
-    """A laps.json entry. Optional fields the file lacks are None.
+class LapRow(LapMetadata):
+    """A laps.json entry, without the file it came from. Optional fields the file lacks are None. The
+    reader's Lap adds the lap's telemetry.
 
     Attributes:
         lap_number (int): 1-based.

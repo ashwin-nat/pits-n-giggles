@@ -33,6 +33,7 @@ apps/web/session_discovery.py already does for its own sync disk-heavy functions
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 import os
+import re
 from pathlib import Path
 from typing import Iterator, Union
 
@@ -40,6 +41,10 @@ from .archive import (read_json, rebuild_archive, recompute_totals,
                       open_lap_telemetry_zip, session_laps_to_dict)
 from .dto import DeleteLapsResult, MarkLapGoodResult
 from .exceptions import DriverNotFoundError
+
+# -------------------------------------- CONSTANTS ---------------------------------------------------------------------
+
+_LAPS_ENTRY = re.compile(r"drivers/\d+/laps\.json")
 
 # -------------------------------------- FUNCTIONS ----------------------------------------------------------------------
 
@@ -67,7 +72,7 @@ def delete_laps(
         folder = f"drivers/{driver_index:02d}"
         laps_entry = f"{folder}/laps.json"
         if laps_entry not in all_names:
-            raise DriverNotFoundError(path, driver_index)
+            raise DriverNotFoundError(path, driver_index, _drivers_with_laps(all_names))
 
         existing_laps = read_json(zf, laps_entry, path).get("laps", [])
         existing_numbers = {lap["lap_number"] for lap in existing_laps}
@@ -137,7 +142,7 @@ def mark_lap_good(
         folder = f"drivers/{driver_index:02d}"
         laps_entry = f"{folder}/laps.json"
         if laps_entry not in zf.namelist():
-            raise DriverNotFoundError(path, driver_index)
+            raise DriverNotFoundError(path, driver_index, _drivers_with_laps(zf.namelist()))
 
         laps = read_json(zf, laps_entry, path).get("laps", [])
     finally:
@@ -196,3 +201,7 @@ def _other_drivers_laps(
         if entry not in all_names:
             continue
         yield idx, read_json(zf, entry, path).get("laps", [])
+
+
+def _drivers_with_laps(names) -> list[int]:
+    return sorted(int(name.split("/")[1]) for name in names if _LAPS_ENTRY.fullmatch(name))

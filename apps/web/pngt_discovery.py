@@ -39,9 +39,8 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from lib.logger import PngLogger
-from lib.pngt import (Lap, ParsedDriver,
-                      ParsedSessionMetadata, PngtError, SensorConfig,
-                      SensorEncoding, SensorType, SessionBest, SessionLaps, TrackInfo,
+from lib.pngt import (Driver, LapRow, PngtError, Sensor, SensorEncoding,
+                      SensorType, Session, SessionBest, SessionLaps, Track,
                       read_contents, read_driver_laps, read_session)
 
 from lib.file_discovery import (DiscoveryConfig, SkipFile, discover_all,
@@ -62,20 +61,20 @@ class PngtSessionEntry:
     parsed once via lib.pngt.reader and cached by file mtime."""
     slug: str
     rel_path: str
-    session: ParsedSessionMetadata
-    drivers: List[ParsedDriver]
-    sensors: List[SensorConfig]
-    laps_by_driver: Dict[int, List[Lap]]
+    session: Session
+    drivers: List[Driver]
+    sensors: List[Sensor]
+    laps_by_driver: Dict[int, List[LapRow]]
 
 
 @dataclass(frozen=True)
 class _ParsedPngtFile:
     """Raw parse output, before slug assignment -- see `_make_entry` for why slug
     assignment is a separate step that never runs inside the threaded parse."""
-    session: ParsedSessionMetadata
-    drivers: List[ParsedDriver]
-    sensors: List[SensorConfig]
-    laps_by_driver: Dict[int, List[Lap]]
+    session: Session
+    drivers: List[Driver]
+    sensors: List[Sensor]
+    laps_by_driver: Dict[int, List[LapRow]]
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
 
@@ -101,13 +100,13 @@ def _unique_slug(base: str, taken: set) -> str:
         n += 1
     return f"{base}-{n}"
 
-# ---- ParsedSessionMetadata / ParsedDriver / Lap / SensorConfig <-> plain dict ----
+# ---- Session / Driver / Lap / Sensor <-> plain dict ----
 # Explicit field-by-field, mirroring lib/pngt/reader.py's own style, rather than
 # dataclasses.asdict()+reconstruct -- keeps this cache format decoupled from the
 # dataclass definitions' field order/shape and makes exactly what's persisted visible
 # at a glance.
 
-def _session_to_dict(session: ParsedSessionMetadata) -> Dict[str, Any]:
+def _session_to_dict(session: Session) -> Dict[str, Any]:
     return {
         'session_uid': session.session_uid,
         'session_name': session.session_name,
@@ -133,9 +132,9 @@ def _session_to_dict(session: ParsedSessionMetadata) -> Dict[str, Any]:
     }
 
 
-def _dict_to_session(raw: Dict[str, Any]) -> ParsedSessionMetadata:
+def _dict_to_session(raw: Dict[str, Any]) -> Session:
     session_best_raw = raw['laps'].get('session_best')
-    return ParsedSessionMetadata(
+    return Session(
         session_uid=raw['session_uid'],
         session_name=raw['session_name'],
         session_type=raw['session_type'],
@@ -144,7 +143,7 @@ def _dict_to_session(raw: Dict[str, Any]) -> ParsedSessionMetadata:
         formula=raw['formula'],
         game_version=raw['game_version'],
         timestamp=raw['timestamp'],
-        track=TrackInfo(id=raw['track']['id'], name=raw['track']['name']),
+        track=Track(id=raw['track']['id'], name=raw['track']['name']),
         track_length_m=raw.get('track_length_m'),
         player_index=raw.get('player_index'),
         sector_starts_m=None if raw.get('sector_starts_m') is None else tuple(raw['sector_starts_m']),
@@ -160,7 +159,7 @@ def _dict_to_session(raw: Dict[str, Any]) -> ParsedSessionMetadata:
     )
 
 
-def _driver_to_dict(driver: ParsedDriver) -> Dict[str, Any]:
+def _driver_to_dict(driver: Driver) -> Dict[str, Any]:
     return {
         'driver_index': driver.driver_index,
         'name': driver.name,
@@ -172,8 +171,8 @@ def _driver_to_dict(driver: ParsedDriver) -> Dict[str, Any]:
     }
 
 
-def _dict_to_driver(raw: Dict[str, Any]) -> ParsedDriver:
-    return ParsedDriver(
+def _dict_to_driver(raw: Dict[str, Any]) -> Driver:
+    return Driver(
         driver_index=raw['driver_index'],
         name=raw['name'],
         team=raw['team'],
@@ -184,7 +183,7 @@ def _dict_to_driver(raw: Dict[str, Any]) -> ParsedDriver:
     )
 
 
-def _lap_to_dict(lap: Lap) -> Dict[str, Any]:
+def _lap_to_dict(lap: LapRow) -> Dict[str, Any]:
     return {
         'lap_number': lap.lap_number,
         'lap_time_ms': lap.lap_time_ms,
@@ -203,8 +202,8 @@ def _lap_to_dict(lap: Lap) -> Dict[str, Any]:
     }
 
 
-def _dict_to_lap(raw: Dict[str, Any]) -> Lap:
-    return Lap(
+def _dict_to_lap(raw: Dict[str, Any]) -> LapRow:
+    return LapRow(
         lap_number=raw['lap_number'],
         lap_time_ms=raw.get('lap_time_ms'),
         valid=raw['valid'],
@@ -222,7 +221,7 @@ def _dict_to_lap(raw: Dict[str, Any]) -> Lap:
     )
 
 
-def _sensor_to_dict(sensor: SensorConfig) -> Dict[str, Any]:
+def _sensor_to_dict(sensor: Sensor) -> Dict[str, Any]:
     d = {'key': sensor.key, 'label': sensor.label, 'unit': sensor.unit, 'type': sensor.type.value,
          'should_display': sensor.should_display,
          'encoding': {'scale': sensor.encoding.scale, 'order': sensor.encoding.order}}
@@ -231,8 +230,8 @@ def _sensor_to_dict(sensor: SensorConfig) -> Dict[str, Any]:
     return d
 
 
-def _dict_to_sensor(raw: Dict[str, Any]) -> SensorConfig:
-    return SensorConfig(
+def _dict_to_sensor(raw: Dict[str, Any]) -> Sensor:
+    return Sensor(
         key=raw['key'],
         label=raw['label'],
         unit=raw['unit'],

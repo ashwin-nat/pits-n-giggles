@@ -34,8 +34,8 @@ from apps.dev_tools.pngt_sensor_encoding import (Candidate, SensorStats,
                                                  collect_stats, evaluate,
                                                  suggest_scale)
 from lib.pngt import (DEFAULT_ENCODING, CompletedLap, DriverExportData, DriverRecord,
-                      LapMetadata, SensorConfig, SensorType, SessionMetadata,
-                      TrackInfo, write_session)
+                      LapMetadata, Sensor, SensorType, SessionMetadata,
+                      Track, write_session)
 from lib.pngt.reader import decode_array as decode
 from lib.pngt.writer import encode_array as encode
 
@@ -54,10 +54,10 @@ def _write_pngt(path, laps):
     """A one-driver .pngt whose laps hold `widget_speed` (continuous) and `gizmo_state` (discrete)."""
     session = SessionMetadata(session_uid=1, session_name="Test", session_type="race", app_version="0.0.1-test",
                               game_year=2026, formula="F1", game_version="1.00",
-                              timestamp="2024-06-01T14:32:00Z", track=TrackInfo(id=999, name="Fake Circuit"))
-    sensors = [SensorConfig(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS,
+                              timestamp="2024-06-01T14:32:00Z", track=Track(id=999, name="Fake Circuit"))
+    sensors = [Sensor(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS,
                             encoding=DEFAULT_ENCODING),
-               SensorConfig(key="gizmo_state", label="Gizmo State", unit="", type=SensorType.DISCRETE,
+               Sensor(key="gizmo_state", label="Gizmo State", unit="", type=SensorType.DISCRETE,
                             encoding=DEFAULT_ENCODING)]
     drivers = [DriverRecord(driver_index=1, name="Test Driver A", team="Nullteam",
                             car_number=44, nationality=None, platform=None)]

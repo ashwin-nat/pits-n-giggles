@@ -48,8 +48,8 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from lib.pngt import (Lap, LapCoverage, LapVerdict, ParsedDriver,
-                      SensorConfig, judge_lap_coverage)
+from lib.pngt import (Driver, LapCoverage, LapRow, LapVerdict, Sensor,
+                      judge_lap_coverage)
 
 from .pngt_discovery import PngtSessionEntry
 
@@ -84,7 +84,7 @@ def api_error(code: str, message: str) -> Dict[str, Any]:
     return {'error': {'code': code, 'message': message}}
 
 
-def _sensor_to_api(sensor: SensorConfig) -> Dict[str, Any]:
+def _sensor_to_api(sensor: Sensor) -> Dict[str, Any]:
     d = {'key': sensor.key, 'label': sensor.label, 'unit': sensor.unit, 'type': sensor.type.value}
     if sensor.range is not None:
         d['range'] = list(sensor.range)
@@ -148,8 +148,8 @@ def session_summary_to_api(entry: PngtSessionEntry, save_viewer_slug: Optional[s
     for driver in entry.drivers:
         if not driver.is_telemetry_public:
             continue
-        best: Optional[Lap] = None
-        partial: Optional[Lap] = None
+        best: Optional[LapRow] = None
+        partial: Optional[LapRow] = None
         partial_reason = None
         for lap in entry.laps_by_driver.get(driver.driver_index, []):
             verdict = _lap_verdict(lap, track_length_m)
@@ -184,11 +184,11 @@ def session_summary_to_api(entry: PngtSessionEntry, save_viewer_slug: Optional[s
     }
 
 
-def _lap_summary(lap: Lap) -> Dict[str, Any]:
+def _lap_summary(lap: LapRow) -> Dict[str, Any]:
     return {'lapNumber': lap.lap_number, 'lapTime': lap.lap_time_ms, 'tyreCompound': lap.tyre_compound}
 
 
-def driver_to_api(driver: ParsedDriver) -> Dict[str, Any]:
+def driver_to_api(driver: Driver) -> Dict[str, Any]:
     return {
         'index': driver.driver_index,
         'name': driver.name,
@@ -200,13 +200,13 @@ def driver_to_api(driver: ParsedDriver) -> Dict[str, Any]:
     }
 
 
-def _lap_verdict(lap: Lap, track_length_m: float) -> LapVerdict:
+def _lap_verdict(lap: LapRow, track_length_m: float) -> LapVerdict:
     return judge_lap_coverage(
         lap.lap_time_ms, LapCoverage(lap.start_distance_m, lap.end_distance_m, lap.max_gap_m),
         track_length_m)
 
 
-def lap_to_api(lap: Lap, track_length_m: float) -> Dict[str, Any]:
+def lap_to_api(lap: LapRow, track_length_m: float) -> Dict[str, Any]:
     verdict = _lap_verdict(lap, track_length_m)
     return {
         'lapNumber': lap.lap_number,

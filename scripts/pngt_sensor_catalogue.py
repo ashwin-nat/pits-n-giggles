@@ -39,7 +39,7 @@ from apps.backend.state_mgmt_layer.data_per_driver.telemetry_recorder.telemetry_
     F1_SENSORS  # noqa: E402
 from lib.f1_types import CarStatusData, CarTelemetryData  # noqa: E402
 from lib.pngt import (LAP_DISTANCE, LAP_TIME_MS,  # noqa: E402
-                      MANDATORY_TELEMETRY_ENCODINGS, SensorConfig,
+                      MANDATORY_TELEMETRY_ENCODINGS, Sensor,
                       SensorEncoding, SensorType)
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
@@ -94,7 +94,7 @@ def render() -> str:
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
-def _sensor_row(sensor: SensorConfig) -> str:
+def _sensor_row(sensor: Sensor) -> str:
     value_range = "" if sensor.range is None else f"{_number(sensor.range[0])} to {_number(sensor.range[1])}"
     return (f"| `{sensor.key}` | {sensor.label} | {sensor.unit} | {sensor.type.value} | {value_range} | "
             f"{'exact' if sensor.type is SensorType.DISCRETE else _precision(sensor.encoding)} | "

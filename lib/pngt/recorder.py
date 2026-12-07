@@ -29,7 +29,7 @@ from typing import Generic, Optional, Sequence, TypeVar
 import numpy as np
 
 from .dto import (MANDATORY_TELEMETRY_KEYS, CompletedLap, DriverExportData,
-                  LapMetadata, SensorConfig)
+                  LapMetadata, Sensor)
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
@@ -54,7 +54,7 @@ class RecordedSensor(Generic[S]):
     (`field`). A None value means "unavailable this packet" and is stored as NaN. Which snapshot
     field backs which key is decided by whoever builds the `RecordedSensor` list (e.g.
     apps/backend's F1_SENSORS). A derived value belongs in its own snapshot field."""
-    config: SensorConfig
+    config: Sensor
     field: str
 
 @dataclass

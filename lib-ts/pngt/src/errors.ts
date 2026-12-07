@@ -72,20 +72,40 @@ export class EntryTooLargeError extends PngtError {
   }
 }
 
-/** The file doesn't list the driver, or holds no telemetry for the lap asked for. */
+/**
+ * The file doesn't list the driver. `available` is the driver indices with telemetry (from PngtFile.lap() and
+ * laps()), or every listed one (from Drivers.get()).
+ */
 export class DriverNotFoundError extends PngtError {
   override name = "DriverNotFoundError";
-  constructor(path: string, driverIndex: number) {
-    super(`No telemetry found for driver_index ${driverIndex} in ${path}`);
+  readonly driver_index: number;
+  readonly available: readonly number[];
+  constructor(path: string, driverIndex: number, available: readonly number[]) {
+    super(`No driver_index ${driverIndex} in ${path} (available: [${available.join(", ")}])`);
+    this.driver_index = driverIndex;
+    this.available = available;
   }
 }
 
-/** A lap's bytes are not a readable lap .npz. `driverIndex` and `lapNumber` are null from decodeLap(). */
+/** The file holds no telemetry for the lap. `available` is the driver's lap numbers that it does. */
+export class LapNotFoundError extends PngtError {
+  override name = "LapNotFoundError";
+  readonly driver_index: number;
+  readonly lap: number;
+  readonly available: readonly number[];
+  constructor(path: string, driverIndex: number, lap: number, available: readonly number[]) {
+    super(`No telemetry for driver_index ${driverIndex}, lap ${lap} in ${path} (available: [${available.join(", ")}])`);
+    this.driver_index = driverIndex;
+    this.lap = lap;
+    this.available = available;
+  }
+}
+
+/** A lap's bytes are not a readable lap .npz. */
 export class CorruptedTelemetryError extends PngtError {
   override name = "CorruptedTelemetryError";
-  constructor(path: string, driverIndex: number | null, lapNumber: number | null, reason: string) {
-    const lap = driverIndex === null ? "" : ` for driver_index ${driverIndex}, lap ${lapNumber}`;
-    super(`Corrupted telemetry${lap} in ${path}: ${reason}`);
+  constructor(path: string, driverIndex: number, lapNumber: number, reason: string) {
+    super(`Corrupted telemetry for driver_index ${driverIndex}, lap ${lapNumber} in ${path}: ${reason}`);
   }
 }
 

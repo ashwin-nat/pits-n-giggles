@@ -41,8 +41,8 @@ from apps.web.session_discovery import (CACHE_FILE, _normalize_saved_at,
                                         parse_filename, to_slug)
 from lib.logger import PngLogger
 from lib.pngt import (DEFAULT_ENCODING, CompletedLap, DriverExportData, DriverRecord,
-                      LapMetadata, SensorConfig, SensorType, SessionDataEntry,
-                      SessionMetadata, TrackInfo, write_session,
+                      LapMetadata, Sensor, SensorType, SessionDataEntry,
+                      SessionMetadata, Track, write_session,
                       write_session_data_only)
 
 pytestmark = [allure.epic("Web app"), allure.feature("Session discovery")]
@@ -81,11 +81,11 @@ def _save(saved_at: str = _SAVED_AT) -> dict:
 def _lap_session():
     return SessionMetadata(
         session_uid=1, session_name="Test", session_type="race", app_version="0.0.1-test", game_year=2026,
-        formula="F1", game_version="1.00", timestamp="2024-06-01T14:32:00Z", track=TrackInfo(id=999, name="Fake"))
+        formula="F1", game_version="1.00", timestamp="2024-06-01T14:32:00Z", track=Track(id=999, name="Fake"))
 
 
 def _lap_sensors():
-    return [SensorConfig(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS,
+    return [Sensor(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS,
                          encoding=DEFAULT_ENCODING)]
 
 
@@ -98,7 +98,7 @@ def _lap_driver_data():
     lap = CompletedLap(
         metadata=LapMetadata(lap_number=1, lap_time_ms=90000, valid=True, tyre_compound="Soft",
                              tyre_laps=1, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None),
-        telemetry={"lap_distance": [0.0, 100.0], "speed": [100.0, 110.0]})
+        telemetry={"lap_distance": [0.0, 100.0], "lap_time_ms": [0.0, 17.0], "speed": [100.0, 110.0]})
     return {1: DriverExportData(driver_index=1, completed_laps=[lap])}
 
 

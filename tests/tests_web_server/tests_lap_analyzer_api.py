@@ -41,8 +41,8 @@ from apps.web.lap_analyzer_api import (RenameSessionRequest, api_error,
                                        session_to_api,
                                        title_case_session_type)
 from apps.web.pngt_discovery import PngtSessionEntry
-from lib.pngt import (DEFAULT_ENCODING, Lap, ParsedDriver, ParsedSessionMetadata,
-                      SensorConfig, SensorType, SessionBest, SessionLaps, TrackInfo)
+from lib.pngt import (DEFAULT_ENCODING, LapRow, Driver, Session,
+                      Sensor, SensorType, SessionBest, SessionLaps, Track)
 
 pytestmark = [allure.epic("Web app"), allure.feature("Lap analyzer API")]
 
@@ -60,13 +60,13 @@ def test_title_case_session_type(raw, expected):
 
 
 def _entry(session_best=SessionBest(driver_index=1, lap_number=2, lap_time_ms=90000)):
-    session = ParsedSessionMetadata(
+    session = Session(
         session_uid=1, session_name="Test Session", session_type="time_trial",
         app_version="1.4.2", game_year=2026, formula="F1", game_version="1.05",
-        timestamp="2024-06-01T14:32:00Z", track=TrackInfo(id=10, name="Spa-Francorchamps"),
+        timestamp="2024-06-01T14:32:00Z", track=Track(id=10, name="Spa-Francorchamps"),
         laps=SessionLaps(count=2, session_best=session_best),
     )
-    sensors = [SensorConfig(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS,
+    sensors = [Sensor(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS,
                             encoding=DEFAULT_ENCODING)]
     return PngtSessionEntry(
         slug="test-session", rel_path="test.pngt", session=session,
@@ -110,9 +110,13 @@ def test_session_to_api_null_session_best():
 
 
 @allure.story("Driver mapping")
+@allure.title("A driver with public telemetry maps to the API's driver object")
 def test_driver_to_api_public_telemetry():
-    driver = ParsedDriver(driver_index=1, name="VERSTAPPEN", team="RED BULL RACING",
-                          car_number=1, nationality="NED", platform="PC", is_telemetry_public=True)
+    """Map a driver whose telemetry is public with driver_to_api().
+
+    Expected: every field under its API name, telemetrySettings "Public", and no isAi field."""
+    driver = Driver(driver_index=1, name="VERSTAPPEN", team="RED BULL RACING",
+                    car_number=1, nationality="NED", platform="PC", is_telemetry_public=True)
     assert driver_to_api(driver) == {
         'index': 1, 'name': "VERSTAPPEN", 'team': "RED BULL RACING", 'carNumber': 1,
         'nationality': "NED", 'platform': "PC", 'telemetrySettings': "Public",
@@ -121,19 +125,28 @@ def test_driver_to_api_public_telemetry():
 
 
 @allure.story("Driver mapping")
+@allure.title("A driver with restricted telemetry maps to telemetrySettings Restricted")
 def test_driver_to_api_restricted_telemetry():
-    driver = ParsedDriver(driver_index=16, name="LECLERC", team="FERRARI",
-                          car_number=16, nationality="MON", platform=None, is_telemetry_public=False)
+    """Map a driver whose telemetry is restricted and whose platform is unknown with driver_to_api().
+
+    Expected: telemetrySettings "Restricted" and platform None."""
+    driver = Driver(driver_index=16, name="LECLERC", team="FERRARI",
+                    car_number=16, nationality="MON", platform=None, is_telemetry_public=False)
     result = driver_to_api(driver)
     assert result['telemetrySettings'] == "Restricted"
     assert result['platform'] is None
 
 
 @allure.story("Lap mapping")
+@allure.title("A completed lap without coverage fields maps to the API's lap object")
 def test_lap_to_api_completed_lap():
-    lap = Lap(lap_number=12, lap_time_ms=75340, valid=True, tyre_compound="Soft",
-                    tyre_laps=5, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=4_000_000.0,
-                    num_points=100, is_good=True)
+    """Map a timed, valid lap whose row has no coverage fields with lap_to_api().
+
+    Expected: every field under its API name, the coverage fields None, and the lap incomplete as "not recorded
+    past the line"."""
+    lap = LapRow(lap_number=12, lap_time_ms=75340, valid=True, tyre_compound="Soft",
+                 tyre_laps=5, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=4_000_000.0,
+                 num_points=100, is_good=True)
     assert lap_to_api(lap, 5000.0) == {
         'lapNumber': 12, 'lapTime': 75340, 'valid': True, 'tyreCompound': "Soft",
         'tyreLaps': 5, 'pitInLap': False, 'pitOutLap': False, 'ersHarvestLimitJ': 4_000_000.0, 'isGood': True,
@@ -144,11 +157,15 @@ def test_lap_to_api_completed_lap():
 
 
 @allure.story("Lap mapping")
+@allure.title("lap_to_api() reports a lap's coverage and judges it against the track length")
 def test_lap_to_api_reports_coverage_and_verdict():
-    lap = Lap(lap_number=3, lap_time_ms=80000, valid=True, tyre_compound="Soft",
-                    tyre_laps=2, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None,
-                    num_points=5000, is_good=False,
-                    start_distance_m=2.0, end_distance_m=4379.0, max_gap_m=9.0)
+    """Map a lap covering 2 m to 4379 m with lap_to_api(), on a 4381 m track and on a 6000 m one.
+
+    Expected: the coverage fields as stored; complete on the 4381 m track, "first 4380 m only" on the longer one."""
+    lap = LapRow(lap_number=3, lap_time_ms=80000, valid=True, tyre_compound="Soft",
+                 tyre_laps=2, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None,
+                 num_points=5000, is_good=False,
+                 start_distance_m=2.0, end_distance_m=4379.0, max_gap_m=9.0)
     whole = lap_to_api(lap, 4381.0)
     assert (whole['complete'], whole['incompleteReason']) == (True, None)
     assert (whole['startDistanceM'], whole['endDistanceM'], whole['maxGapM']) == (2.0, 4379.0, 9.0)
@@ -183,10 +200,14 @@ def test_lap_to_api_reports_sector_ends():
 
 
 @allure.story("Lap mapping")
+@allure.title("An untimed out lap maps to lapTime None and is incomplete for having no time")
 def test_lap_to_api_out_lap_no_time():
-    lap = Lap(lap_number=1, lap_time_ms=None, valid=False, tyre_compound="Medium",
-                    tyre_laps=1, pit_in_lap=False, pit_out_lap=True, ers_harvest_limit_j=None,
-                    num_points=50, is_good=False)
+    """Map an invalid out lap with no lap time with lap_to_api().
+
+    Expected: lapTime None, valid False, and incompleteReason "no lap time"."""
+    lap = LapRow(lap_number=1, lap_time_ms=None, valid=False, tyre_compound="Medium",
+                 tyre_laps=1, pit_in_lap=False, pit_out_lap=True, ers_harvest_limit_j=None,
+                 num_points=50, is_good=False)
     result = lap_to_api(lap, 5000.0)
     assert result['lapTime'] is None
     assert result['incompleteReason'] == "no lap time"
@@ -241,7 +262,7 @@ def test_api_error_envelope_shape():
 
 
 def _cov_lap(number, time_ms, start, end, valid=True, pit_in=False, pit_out=False, compound="Soft"):
-    return Lap(lap_number=number, lap_time_ms=time_ms, valid=valid, tyre_compound=compound,
+    return LapRow(lap_number=number, lap_time_ms=time_ms, valid=valid, tyre_compound=compound,
                      tyre_laps=number, pit_in_lap=pit_in, pit_out_lap=pit_out, ers_harvest_limit_j=None,
                      num_points=100, is_good=False, start_distance_m=start, end_distance_m=end, max_gap_m=3.0)
 
@@ -249,7 +270,7 @@ def _cov_lap(number, time_ms, start, end, valid=True, pit_in=False, pit_out=Fals
 def _summary_entry(session_type="race"):
     base = _entry()
     session = dataclasses.replace(base.session, session_type=session_type, track_length_m=5000)
-    public = ParsedDriver(driver_index=1, name="A", team="T", car_number=1, nationality=None,
+    public = Driver(driver_index=1, name="A", team="T", car_number=1, nationality=None,
                           platform=None, is_telemetry_public=True)
     restricted = dataclasses.replace(public, driver_index=2, name="B", is_telemetry_public=False)
     laps = [

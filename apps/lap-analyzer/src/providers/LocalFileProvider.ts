@@ -111,6 +111,14 @@ export class LocalFileProvider implements LapAnalyzerProvider {
     sensors: string[]
   ): Promise<TelemetryPoint[]> {
     const { file } = await this.init();
-    return arraysToTelemetryPoints(await file.readLap(driverIndex, lapNumber, { sensors }), sensors, file.name);
+    const lap = file.lap(driverIndex, lapNumber);
+    const arrays: Record<string, Float32Array> = {};
+    for (const key of ["lap_distance", "lap_time_ms", ...sensors]) {
+      const values = lap.getSensor(key);
+      if (values !== null) {
+        arrays[key] = values;
+      }
+    }
+    return arraysToTelemetryPoints(arrays, sensors, file.name);
   }
 }

@@ -28,7 +28,7 @@ import zipfile
 from pathlib import Path
 from typing import Iterable, Optional, Union
 
-from .dto import (LapTelemetryPaths, PngtContents, SessionBest, SessionLaps,
+from .dto import (LapTelemetryPaths, Contents, SessionBest, SessionLaps,
                   SessionDataEntry)
 from .exceptions import (EntryTooLargeError, InvalidHeaderError,
                          MalformedSessionError, NotAZipFileError,
@@ -128,18 +128,18 @@ def read_version(zf: zipfile.ZipFile) -> int:
     return json.loads(zf.read(HEADER_ENTRY))["version"]
 
 
-def read_contents_from_zip(zf: zipfile.ZipFile, path: Union[Path, str]) -> PngtContents:
+def read_contents_from_zip(zf: zipfile.ZipFile, path: Union[Path, str]) -> Contents:
     """Which sections an already-validated archive holds. A header without `contents` is an older
     lap-telemetry-only file."""
     contents = json.loads(zf.read(HEADER_ENTRY)).get("contents")
     if contents is None:
-        return PngtContents(lap_telemetry=True, session_data=None)
+        return Contents(lap_telemetry=True, session_data=None)
     if not isinstance(contents, dict):
         raise InvalidHeaderError(path, "'contents' is not an object")
     session_data = contents.get(CONTENT_SESSION_DATA)
     if session_data is not None and not (isinstance(session_data, dict) and isinstance(session_data.get("path"), str)):
         raise InvalidHeaderError(path, "'contents.session_data' has no 'path'")
-    return PngtContents(
+    return Contents(
         lap_telemetry=contents.get(CONTENT_LAP_TELEMETRY) is not None,
         session_data=None if session_data is None else session_data["path"],
     )

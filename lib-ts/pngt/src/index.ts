@@ -15,21 +15,21 @@ import {
   readHeader,
   readJson,
   toDriver,
-  toLap,
+  toLapRow,
   toSession,
   type Contents,
   type Driver,
-  type Lap,
+  type LapRow,
   type Session,
   type ZipEntries,
 } from "./archive.js";
 import {
   LapDecodeError,
   buildManifest,
-  decodeLapNpz,
-  wantedKeys,
-  type DecodeOptions,
-  type LapArrays,
+  decodeLapKey,
+  listsKey,
+  openLapNpz,
+  type LapNpz,
   type Manifest,
   type Sensor,
 } from "./encoding.js";
@@ -38,20 +38,20 @@ import {
   DriverNotFoundError,
   EntryTooLargeError,
   InvalidManifestError,
+  LapNotFoundError,
   MalformedSessionError,
   SectionNotPresentError,
 } from "./errors.js";
 
-export { LAP_DISTANCE, LAP_TIME_MS } from "./archive.js";
-export type { Contents, Driver, Lap, Session, SessionBest, Track } from "./archive.js";
-export { decodeLap, parseManifest } from "./encoding.js";
-export type { DecodeOptions, LapArrays, Manifest, Sensor, SensorType } from "./encoding.js";
+export type { Contents, Driver, Session, SessionBest, SessionLaps, Track } from "./archive.js";
+export type { Manifest, Sensor, SensorType } from "./encoding.js";
 export {
   CorruptedTelemetryError,
   DriverNotFoundError,
   EntryTooLargeError,
   InvalidHeaderError,
   InvalidManifestError,
+  LapNotFoundError,
   MalformedSessionError,
   NotAZipFileError,
   PngtError,
@@ -87,7 +87,7 @@ class Drivers implements Iterable<Driver> {
   get(driverIndex: number): Driver {
     const driver = this.#byIndex.get(driverIndex);
     if (driver === undefined) {
-      throw new DriverNotFoundError(this.#path, driverIndex);
+      throw new DriverNotFoundError(this.#path, driverIndex, [...this.#byIndex.keys()]);
     }
     return driver;
   }
@@ -113,16 +113,102 @@ interface LapTelemetrySection {
   session: Session;
   drivers: Drivers;
   manifest: Manifest;
-  laps: Map<number, readonly Lap[]>;
+  /** By driver_index, only the laps with telemetry. */
+  laps: Map<number, readonly LapRow[]>;
+}
+
+/** What a Lap reads its telemetry from. */
+interface LapSource {
+  readonly path: string;
+  readonly driverIndex: number;
+  readonly manifest: Manifest;
+  readonly bytes: Uint8Array;
+}
+
+/**
+ * One lap with telemetry, from PngtFile.lap() or laps(): its laps.json fields, and getSensor() for its arrays.
+ * Every lap holds every key of PngtFile.sensors, plus lap_distance and lap_time_ms. Each lap() or laps() call
+ * returns new Laps, so decoded arrays live as long as the Lap does.
+ */
+class Lap implements LapRow {
+  declare readonly lap_number: number;
+  declare readonly lap_time_ms: number | null;
+  declare readonly valid: boolean;
+  declare readonly tyre_compound: string;
+  declare readonly tyre_laps: number;
+  declare readonly pit_in_lap: boolean | null;
+  declare readonly pit_out_lap: boolean | null;
+  declare readonly ers_harvest_limit_j: number | null;
+  declare readonly sector_ends_ms: readonly [number, number] | null;
+  declare readonly num_points: number;
+  declare readonly is_good: boolean;
+  declare readonly start_distance_m: number | null;
+  declare readonly end_distance_m: number | null;
+  declare readonly max_gap_m: number | null;
+  readonly #source: LapSource;
+  readonly #arrays = new Map<string, Float32Array>();
+  #npz: LapNpz | null = null;
+
+  constructor(row: LapRow, source: LapSource) {
+    Object.assign(this, row);
+    this.#source = source;
+    Object.freeze(this);
+  }
+
+  /**
+   * The key's samples as a Float32Array of num_points, NaN where a sample has no value. null for a key the
+   * manifest doesn't list. The first call reads the lap from the file; each key is decoded once, and later calls
+   * return the same array. That array is a shared cache, so don't write to it. Throws CorruptedTelemetryError when the lap doesn't decode, and EntryTooLargeError for
+   * an entry that declares more than 256 MiB decompressed.
+   */
+  getSensor(key: string): Float32Array | null {
+    const cached = this.#arrays.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const { path, driverIndex, manifest } = this.#source;
+    if (!listsKey(manifest, key)) {
+      return null;
+    }
+    try {
+      this.#npz ??= openLapNpz(this.#readEntry(), manifest);
+      const array = decodeLapKey(this.#npz, manifest, key);
+      this.#arrays.set(key, array);
+      return array;
+    } catch (err) {
+      if (err instanceof LapDecodeError) {
+        throw new CorruptedTelemetryError(path, driverIndex, this.lap_number, err.message);
+      }
+      throw err;
+    }
+  }
+
+  #readEntry(): Uint8Array {
+    const { path, driverIndex, bytes } = this.#source;
+    const entry = lapEntry(driverIndex, this.lap_number);
+    let raw: Uint8Array | undefined;
+    try {
+      raw = readEntries(bytes, (name) => name === entry, path)[entry];
+    } catch (err) {
+      if (err instanceof EntryTooLargeError) {
+        throw err;
+      }
+      throw new CorruptedTelemetryError(path, driverIndex, this.lap_number, `unreadable entry: ${message(err)}`);
+    }
+    if (raw === undefined) {
+      throw new LapDecodeError(`${entry} is missing`);
+    }
+    return raw;
+  }
 }
 
 /**
  * An open .pngt file, from open(). The header, metadata and every driver's laps are read and checked on
- * open; lap telemetry is decoded on each readLap(). Any of them rejects with EntryTooLargeError for an
- * entry that declares more than 256 MiB decompressed.
+ * open; a lap's telemetry is read on its first getSensor(). The whole file is held in memory, so nothing
+ * needs closing.
  *
- * A file without lap telemetry opens too: `session`, `drivers`, `sensors`, `manifest`, laps() and
- * readLap() then throw SectionNotPresentError.
+ * A file without lap telemetry opens too: `session`, `drivers`, `sensors`, `manifest`, lap(), laps() and
+ * the is*Available() checks then throw SectionNotPresentError.
  */
 class PngtFile {
   readonly name: string;
@@ -130,6 +216,8 @@ class PngtFile {
   readonly contents: Contents;
   readonly #bytes: Uint8Array;
   readonly #lapTelemetry: LapTelemetrySection | null;
+  /** By driver_index, for drivers with telemetry: the lap source and the rows by lap_number. */
+  readonly #rows = new Map<number, { source: LapSource; byNumber: Map<number, LapRow> }>();
 
   constructor(bytes: Uint8Array, name: string) {
     const header = readHeader(bytes, name);
@@ -138,6 +226,12 @@ class PngtFile {
     this.contents = header.contents;
     this.#bytes = bytes;
     this.#lapTelemetry = header.contents.lap_telemetry ? readLapTelemetry(bytes, name, header.version) : null;
+    for (const [driverIndex, rows] of this.#lapTelemetry?.laps ?? []) {
+      const source = { path: name, driverIndex, manifest: this.#lapTelemetry!.manifest, bytes };
+      if (rows.length > 0) {
+        this.#rows.set(driverIndex, { source, byNumber: new Map(rows.map((row) => [row.lap_number, row])) });
+      }
+    }
   }
 
   get session(): Session {
@@ -148,68 +242,60 @@ class PngtFile {
     return this.#section().drivers;
   }
 
-  /** The file's sensors by key, in manifest order. A lap holds some or all of them. */
+  /** The file's sensors by key, in manifest order. Every lap holds all of them, plus lap_distance and lap_time_ms. */
   get sensors(): Readonly<Record<string, Sensor>> {
     return this.#section().manifest.sensors;
   }
 
-  /** The parsed manifest, for decodeLap() on this file's lap bytes. */
+  /** The parsed manifest: the format version and the sensors. */
   get manifest(): Manifest {
     return this.#section().manifest;
   }
 
   /**
-   * A driver's laps, by driver_index or driver. [] for a driver with no telemetry (restricted). Throws
-   * DriverNotFoundError for a driver the file doesn't list.
+   * Whether the file holds telemetry for the driver: false for one it doesn't list, or whose telemetry is
+   * restricted and not stored.
    */
-  laps(driver: number | Driver): Lap[] {
-    const section = this.#section();
-    const driverIndex = typeof driver === "number" ? driver : driver.driver_index;
-    if (!section.drivers.has(driverIndex)) {
-      throw new DriverNotFoundError(this.name, driverIndex);
-    }
-    return [...(section.laps.get(driverIndex) ?? [])];
+  isDriverAvailable(driver: number | Driver): boolean {
+    this.#section();
+    return this.#rows.has(driverIndexOf(driver));
+  }
+
+  /** Whether lap() would return this lap. */
+  isLapAvailable(driver: number | Driver, lap: number): boolean {
+    this.#section();
+    return this.#rows.get(driverIndexOf(driver))?.byNumber.has(lap) ?? false;
   }
 
   /**
-   * One lap's arrays, decoded to float32, as decodeLap() returns them. `options.sensors` limits which
-   * sensors are decoded. Rejects with DriverNotFoundError when the lap has no telemetry, and
-   * CorruptedTelemetryError when its bytes don't decode.
+   * One lap, by driver_index or driver and lap_number, as a new Lap. Throws DriverNotFoundError for a driver the
+   * file doesn't list, LapNotFoundError for a lap it holds no telemetry for.
    */
-  async readLap(driver: number | Driver, lap: number | Lap, options: DecodeOptions = {}): Promise<LapArrays> {
-    const section = this.#section();
-    const wanted = wantedKeys(options.sensors);
-    const driverIndex = typeof driver === "number" ? driver : driver.driver_index;
-    const lapNumber = typeof lap === "number" ? lap : lap.lap_number;
-    const entry = lapEntry(driverIndex, lapNumber);
-    let raw: Uint8Array | undefined;
-    try {
-      raw = readEntries(this.#bytes, (name) => name === entry, this.name)[entry];
-    } catch (err) {
-      if (err instanceof EntryTooLargeError) {
-        throw err;
-      }
-      throw new CorruptedTelemetryError(this.name, driverIndex, lapNumber, `unreadable entry: ${message(err)}`);
+  lap(driver: number | Driver, lap: number): Lap {
+    const driverIndex = this.#listed(driver);
+    const rows = this.#rows.get(driverIndex);
+    const row = rows?.byNumber.get(lap);
+    if (rows === undefined || row === undefined) {
+      throw new LapNotFoundError(this.name, driverIndex, lap, [...(rows?.byNumber.keys() ?? [])]);
     }
-    if (raw === undefined) {
-      throw new DriverNotFoundError(this.name, driverIndex);
-    }
-    try {
-      return decodeLapNpz(raw, section.manifest, wanted);
-    } catch (err) {
-      if (err instanceof LapDecodeError) {
-        throw new CorruptedTelemetryError(this.name, driverIndex, lapNumber, err.message);
-      }
-      throw err;
-    }
+    return new Lap(row, rows.source);
+  }
+
+  /**
+   * A driver's laps with telemetry, in laps.json order, as new Laps. [] for a driver with none (restricted).
+   * Throws DriverNotFoundError for a driver the file doesn't list.
+   */
+  laps(driver: number | Driver): Lap[] {
+    const rows = this.#rows.get(this.#listed(driver));
+    return rows === undefined ? [] : [...rows.byNumber.values()].map((row) => new Lap(row, rows.source));
   }
 
   /**
    * The session data section as stored, parsed, or null when the file has none. Its contents are the
-   * caller's to check. Rejects with MalformedSessionError if it is missing or not a JSON object.
+   * caller's to check. Throws MalformedSessionError if it is missing or not a JSON object.
    */
-  async sessionData(): Promise<Record<string, unknown> | null> {
-    const text = await this.sessionDataText();
+  sessionData(): Record<string, unknown> | null {
+    const text = this.sessionDataText();
     if (text === null) {
       return null;
     }
@@ -228,9 +314,9 @@ class PngtFile {
 
   /**
    * The session data section's text as stored, or null when the file has none. For a parser that keeps
-   * integers above 2^53 exact, which JSON.parse rounds. Rejects with MalformedSessionError if it is missing.
+   * integers above 2^53 exact, which JSON.parse rounds. Throws MalformedSessionError if it is missing.
    */
-  async sessionDataText(): Promise<string | null> {
+  sessionDataText(): string | null {
     const entry = this.contents.session_data;
     if (entry === null) {
       return null;
@@ -256,9 +342,17 @@ class PngtFile {
     }
     return this.#lapTelemetry;
   }
+
+  #listed(driver: number | Driver): number {
+    const driverIndex = driverIndexOf(driver);
+    if (!this.#section().drivers.has(driverIndex)) {
+      throw new DriverNotFoundError(this.name, driverIndex, [...this.#rows.keys()]);
+    }
+    return driverIndex;
+  }
 }
 
-export type { Drivers, PngtFile };
+export type { Drivers, Lap, PngtFile };
 
 /**
  * Opens a .pngt file, checking its header and metadata. The whole file is held in memory. Rejects with
@@ -273,8 +367,9 @@ export async function open(input: PngtInput, options: OpenOptions = {}): Promise
 
 function readLapTelemetry(bytes: Uint8Array, path: string, version: number): LapTelemetrySection {
   let entries: ZipEntries;
+  const names = new Set<string>();
   try {
-    entries = readEntries(bytes, isMetadataEntry, path);
+    entries = readEntries(bytes, (name) => { names.add(name); return isMetadataEntry(name); }, path);
   } catch (err) {
     if (err instanceof EntryTooLargeError) {
       throw err;
@@ -293,7 +388,7 @@ function readLapTelemetry(bytes: Uint8Array, path: string, version: number): Lap
 
   const manifest = buildManifest(readManifestJson(entries, path), version, path);
 
-  const laps = new Map<number, readonly Lap[]>();
+  const laps = new Map<number, readonly LapRow[]>();
   for (const driver of drivers) {
     const entry = lapsEntry(driver.driver_index);
     if (entries[entry] === undefined) {
@@ -304,7 +399,8 @@ function readLapTelemetry(bytes: Uint8Array, path: string, version: number): Lap
     if (!Array.isArray(lapList)) {
       throw new MalformedSessionError(path, `${entry} has no 'laps' list`);
     }
-    laps.set(driver.driver_index, Object.freeze(lapList.map((lap) => toLap(lap, path, version >= 2))));
+    const rows = lapList.map((lap) => toLapRow(lap, path, version >= 2));
+    laps.set(driver.driver_index, rows.filter((row) => names.has(lapEntry(driver.driver_index, row.lap_number))));
   }
   return { session, drivers, manifest, laps };
 }
@@ -319,6 +415,10 @@ function readManifestJson(entries: ZipEntries, path: string): unknown {
   } catch (err) {
     throw new InvalidManifestError(path, `${MANIFEST_ENTRY} is not valid JSON: ${message(err)}`);
   }
+}
+
+function driverIndexOf(driver: number | Driver): number {
+  return typeof driver === "number" ? driver : driver.driver_index;
 }
 
 function isBlob(input: unknown): input is Blob {

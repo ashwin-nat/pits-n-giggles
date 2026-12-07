@@ -26,53 +26,51 @@
 
     with pngt.open("race.pngt") as f:
         f.session, f.drivers, f.sensors, f.laps(5)
-        arrays = f.read_lap(5, 12, sensors=["throttle"])   # dict of float32 arrays
+        lap = f.lap(5, 12)
+        speed = lap.get_sensor("speed")   # float32 array, NaN where a sample has no value
 """
 
 # The published package's __init__.py: the wheel ships it as pngt/__init__.py. The app imports lib.pngt.
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
-from .dto import (LAP_DISTANCE, LAP_TIME_MS, Lap, ParsedDriver,
-                  ParsedSessionMetadata, PngtContents, SensorConfig,
-                  SensorType, SessionBest, SessionLaps, TrackInfo)
+from .dto import (Contents, Driver, Sensor, SensorType, Session, SessionBest,
+                  SessionLaps, Track)
 from .exceptions import (CorruptedTelemetryError, DriverNotFoundError,
-                         EntryTooLargeError, InvalidHeaderError,
-                         InvalidManifestError, MalformedSessionError,
+                         EntryTooLargeError, FileClosedError,
+                         InvalidHeaderError, InvalidManifestError,
+                         LapNotFoundError, MalformedSessionError,
                          NotAZipFileError, PngtError, SectionNotPresentError,
                          UnsupportedFormatError, UnsupportedVersionError)
-from .reader import (  # pylint: disable=redefined-builtin
-    Drivers, ParsedManifest, PngtFile, decode_lap, open, parse_manifest)
+from .reader import Drivers, Lap, Manifest, PngtFile, open  # pylint: disable=redefined-builtin
 
 # -------------------------------------- EXPORTS -----------------------------------------------------------------------
 
 __all__ = [
+    'Contents',
     'CorruptedTelemetryError',
+    'Driver',
     'DriverNotFoundError',
     'Drivers',
     'EntryTooLargeError',
+    'FileClosedError',
     'InvalidHeaderError',
     'InvalidManifestError',
-    'LAP_DISTANCE',
-    'LAP_TIME_MS',
     'Lap',
+    'LapNotFoundError',
     'MalformedSessionError',
+    'Manifest',
     'NotAZipFileError',
-    'ParsedDriver',
-    'ParsedManifest',
-    'ParsedSessionMetadata',
-    'PngtContents',
     'PngtError',
     'PngtFile',
     'SectionNotPresentError',
-    'SensorConfig',
+    'Sensor',
     'SensorType',
+    'Session',
     'SessionBest',
     'SessionLaps',
-    'TrackInfo',
+    'Track',
     'UnsupportedFormatError',
     'UnsupportedVersionError',
-    'decode_lap',
     'open',
-    'parse_manifest',
 ]

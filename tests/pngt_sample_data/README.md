@@ -46,15 +46,14 @@ Normalised means what a reader returns, not what the file stores:
 - `pit_in_lap` and `pit_out_lap` are `null` in version 1 files.
 - A sensor's `should_display` defaults to `true`, its `range` to `null`. Encodings are not part of what a
   reader returns.
-- `laps` has an entry for every driver; a driver without a folder has `[]`.
+- `laps` has an entry for every driver, listing only the laps with a lap file; a driver without a
+  folder has `[]`.
 
 `telemetry` is keyed `"<driver_index>/<lap_number>"`, one entry per lap file. Each lap lists exactly the
-arrays a reader must return. `values` are float32 values, written as the shortest decimal that rounds back
+arrays a reader must return: every sensor in `sensors`, plus `lap_distance` and `lap_time_ms`. `values` are float32 values, written as the shortest decimal that rounds back
 to them, with `null` for NaN: round each to float32 and compare exactly. Version 2 arrays also carry
 `written`, the float32 values the producer recorded, and `bound`, half the encoding's scale; `values` are
 within `bound` of `written`, plus float32 rounding. `same_lap_v1` and `same_lap_v2` hold the same lap.
-
-Each lap must decode the same way from the file and from its `.npz` bytes alone with the file's manifest.
 
 ## Rejected cases
 
@@ -64,4 +63,4 @@ Each lap must decode the same way from the file and from its `.npz` bytes alone 
 
 `error` is the error class name, shared by every reader. `at` is `"open"` when opening the file must
 fail (header, manifest, or session, driver and lap metadata), or `"lap"` when the file opens and only
-reading the lap named by `lap` fails.
+reading the arrays of the lap named by `lap` fails.

@@ -43,8 +43,8 @@ from apps.web.pngt_discovery import (CACHE_FILE, build_pngt_session_list,
                                      find_pngt_files, slugify)
 from lib.logger import PngLogger
 from lib.pngt import (DEFAULT_ENCODING, CompletedLap, DriverExportData, DriverRecord,
-                      LapMetadata, SensorConfig, SensorType, SessionDataEntry,
-                      SessionMetadata, TrackInfo, write_session,
+                      LapMetadata, Sensor, SensorType, SessionDataEntry,
+                      SessionMetadata, Track, write_session,
                       write_session_data_only)
 
 pytestmark = [allure.epic("Web app"), allure.feature("pngt discovery")]
@@ -66,12 +66,12 @@ def _session(name="Test Session", timestamp="2024-06-01T14:32:00Z"):
         formula="F1",
         game_version="1.00",
         timestamp=timestamp,
-        track=TrackInfo(id=999, name="Fake Circuit"),
+        track=Track(id=999, name="Fake Circuit"),
     )
 
 
 def _sensors():
-    return [SensorConfig(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS,
+    return [Sensor(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS,
                          encoding=DEFAULT_ENCODING)]
 
 
@@ -84,7 +84,7 @@ def _driver_data():
     lap = CompletedLap(
         metadata=LapMetadata(lap_number=1, lap_time_ms=90000, valid=True, tyre_compound="Soft",
                              tyre_laps=1, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None),
-        telemetry={"lap_distance": [0.0, 100.0], "speed": [100.0, 110.0]},
+        telemetry={"lap_distance": [0.0, 100.0], "lap_time_ms": [0.0, 17.0], "speed": [100.0, 110.0]},
     )
     return {1: DriverExportData(driver_index=1, completed_laps=[lap])}
 

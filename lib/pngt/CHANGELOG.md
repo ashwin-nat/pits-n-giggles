@@ -7,6 +7,9 @@ version they landed in; see the versioning policy in [README.md](README.md).
 
 Everything the writer changed in this version bump. The format is described in [SPEC.md](SPEC.md).
 
+- Every lap holds an array for every sensor the manifest lists, plus `lap_distance` and `lap_time_ms`,
+  with NaN for a sample that has no value. The writer now refuses a lap without one. Version 1 files the
+  app wrote already did, so readers rely on it for both versions.
 - Lap arrays are integer encoded per sensor: `round(v / scale)`, differenced `order` times, stored in the
   narrowest of `|i1`, `<i2`, `<i4` per lap. Version 1 stored float32.
 - Missing samples are listed in `<key>.nan.npy` (uint32 indices) inside the lap's `.npz`, which is

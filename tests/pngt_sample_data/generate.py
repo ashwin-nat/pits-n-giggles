@@ -45,8 +45,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 # pylint: disable=wrong-import-position
 from lib.pngt import (MANDATORY_TELEMETRY_ENCODINGS, CompletedLap,  # noqa: E402
                       DriverExportData, DriverRecord, LapMetadata,
-                      SensorConfig, SensorEncoding, SensorType,
-                      SessionDataEntry, SessionMetadata, TrackInfo,
+                      Sensor, SensorEncoding, SensorType,
+                      SessionDataEntry, SessionMetadata, Track,
                       write_session, write_session_data_only)
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
@@ -63,7 +63,7 @@ Entries = dict[str, bytes]
 def _session(**overrides) -> SessionMetadata:
     fields = dict(session_uid=8723641095837261824, session_name="Sample session", session_type="Race",
                   app_version="sample", game_year=25, formula="F1 Modern", game_version="1.0",
-                  timestamp="2026-12-04T10:00:00+00:00", track=TrackInfo(id=10, name="Spa"),
+                  timestamp="2026-12-04T10:00:00+00:00", track=Track(id=10, name="Spa"),
                   track_length_m=7004, player_index=0, sector_starts_m=(2000.5, 4500.25),
                   ers_max_capacity_j=4000000.0)
     fields.update(overrides)
@@ -75,13 +75,13 @@ def _drivers() -> list[DriverRecord]:
             DriverRecord(1, "Driver B", "Team B", 22, "NL", "Steam")]
 
 
-def _sensor(key: str, scale: float, order: int, discrete: bool = False, **extra) -> SensorConfig:
-    return SensorConfig(key=key, label=key.replace(".", " ").title(), unit="" if discrete else "u",
+def _sensor(key: str, scale: float, order: int, discrete: bool = False, **extra) -> Sensor:
+    return Sensor(key=key, label=key.replace(".", " ").title(), unit="" if discrete else "u",
                         type=SensorType.DISCRETE if discrete else SensorType.CONTINUOUS,
                         encoding=SensorEncoding(scale=scale, order=order), **extra)
 
 
-def _sensors() -> list[SensorConfig]:
+def _sensors() -> list[Sensor]:
     return [_sensor("speed", 1, 1), _sensor("throttle", 0.1, 1, range=(0, 100)), _sensor("gear", 1, 0, True),
             _sensor("tyre_temp.surface.fl", 1, 1, should_display=False)]
 
@@ -119,7 +119,7 @@ def _driver_data() -> dict[int, DriverExportData]:
 
 # -------------------------------------- ARCHIVES ----------------------------------------------------------------------
 
-def _written(version: int, *, session: Optional[SessionMetadata] = None, sensors: Optional[list[SensorConfig]] = None,
+def _written(version: int, *, session: Optional[SessionMetadata] = None, sensors: Optional[list[Sensor]] = None,
              drivers: Optional[list[DriverRecord]] = None, data: Optional[dict[int, DriverExportData]] = None,
              session_data: Optional[SessionDataEntry] = None) -> Entries:
     """The entries write_session() produces, lap files repacked deterministically."""
@@ -174,7 +174,7 @@ def _lap_arrays(entries: Entries, name: str) -> dict[str, np.ndarray]:
 # -------------------------------------- EXPECTATIONS ------------------------------------------------------------------
 
 def _expected(description: str, entries: Entries, data: Optional[dict[int, DriverExportData]],
-              sensors: Optional[list[SensorConfig]]) -> dict:
+              sensors: Optional[list[Sensor]]) -> dict:
     """What a reader must return for a readable file, from its JSON entries and the source telemetry."""
     header = json.loads(entries["header.json"])
     contents = header.get("contents")
@@ -224,10 +224,11 @@ def _laps_view(entries: Entries, driver_index: int, version: int) -> list[dict]:
         "valid": bool(lap["valid"]),
         "pit_in_lap": lap["pit_in_lap"] if version >= 2 else None,
         "pit_out_lap": lap["pit_out_lap"] if version >= 2 else None,
-    } for lap in json.loads(entries[name])["laps"]]
+    } for lap in json.loads(entries[name])["laps"]
+        if f"drivers/{driver_index:02d}/lap_{lap['lap_number']:03d}.npz" in entries]
 
 
-def _telemetry_expected(data: Optional[dict[int, DriverExportData]], sensors: Optional[list[SensorConfig]],
+def _telemetry_expected(data: Optional[dict[int, DriverExportData]], sensors: Optional[list[Sensor]],
                         version: int) -> dict:
     data = _driver_data() if data is None else data
     encodings = {**MANDATORY_TELEMETRY_ENCODINGS, **{s.key: s.encoding for s in (_sensors() if sensors is None
@@ -337,13 +338,13 @@ def _negative_lap_distance():
     return _ok("A lap that starts 250 m before the line, as race starts do", _written(1, data=data), data)
 
 
-def _missing_optional_sensor():
+def _lap_row_without_telemetry():
     data = _driver_data()
-    lap = data[0].completed_laps[0]
-    without = {key: values for key, values in lap.telemetry.items() if key != "tyre_temp.surface.fl"}
-    data[0] = DriverExportData(0, [CompletedLap(lap.metadata, without), data[0].completed_laps[1]])
-    return _ok("Driver 0 lap 1 lacks the `tyre_temp.surface.fl` array the manifest lists. Its other laps have it",
-               _written(1, data=data), data)
+    entries = _written(2, data=data)
+    del entries["drivers/00/lap_001.npz"]
+    listed = {**data, 0: DriverExportData(0, data[0].completed_laps[1:])}
+    return _ok("Driver 0's laps.json lists laps 1 and 2, but lap 1 has no .npz. Readers list only lap 2, the "
+               "session best", entries, listed)
 
 
 def _older_optional_fields_absent():
@@ -518,7 +519,7 @@ CASES: dict[str, Callable[[], tuple[Entries, dict]]] = {
     "session_uid_above_int64": _session_uid_above_int64,
     "nan_samples_v1": lambda: _nan_samples(1),
     "negative_lap_distance": _negative_lap_distance,
-    "missing_optional_sensor": _missing_optional_sensor,
+    "lap_row_without_telemetry": _lap_row_without_telemetry,
     "older_optional_fields_absent": _older_optional_fields_absent,
     # v2
     "v2_orders": _v2_orders,

@@ -187,7 +187,7 @@ jobs:
         working-directory: ${{ runner.temp }}/smoke
         run: |
           npx tsx --test tests/sampleData.test.ts
-          node -e 'const p = require(process.env.NPM_NAME), n = require(`${process.env.NPM_NAME}/node`); for (const f of [p.open, p.decodeLap, p.parseManifest, n.open]) if (typeof f !== "function") process.exit(1)'
+          node -e 'const p = require(process.env.NPM_NAME), n = require(`${process.env.NPM_NAME}/node`); for (const f of [p.open, p.LapNotFoundError, n.open]) if (typeof f !== "function") process.exit(1)'
 
       - name: Sample data, ESM project
         working-directory: ${{ runner.temp }}/smoke
@@ -200,7 +200,7 @@ jobs:
         run: |
           node --input-type=module -e '
             const b = await import(`./node_modules/${process.env.NPM_NAME}/dist/pngt.browser.js`);
-            for (const name of ["open", "decodeLap", "parseManifest", "LAP_DISTANCE", "PngtError"]) {
+            for (const name of ["open", "LapNotFoundError", "PngtError"]) {
               if (!(name in b)) throw new Error(`pngt.browser.js lacks ${name}`);
             }'
 

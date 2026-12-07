@@ -38,14 +38,14 @@ import pytest
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from lib.pngt import (DEFAULT_ENCODING, MANDATORY_TELEMETRY_ENCODINGS,
-                      SensorEncoding, decode_lap, read_manifest,
+                      SensorEncoding, read_manifest,
                       CompletedLap, CorruptedTelemetryError,
                       DriverExportData, DriverNotFoundError, DriverRecord,
-                      InvalidHeaderError, InvalidManifestError, LapMetadata,
-                      MalformedSessionError, NotAZipFileError, PngtContents,
-                      SectionNotPresentError, SensorConfig, SensorType,
+                      InvalidHeaderError, InvalidManifestError, LapMetadata, LapNotFoundError,
+                      MalformedSessionError, NotAZipFileError, Contents,
+                      SectionNotPresentError, Sensor, SensorType,
                       SessionBest, SessionDataEntry, SessionLaps, SessionMetadata,
-                      TrackInfo, UnsupportedFormatError,
+                      Track, UnsupportedFormatError,
                       UnsupportedVersionError, LapCoverage, delete_laps,
                       judge_lap_coverage, mark_lap_good, measure_lap_coverage,
                       read_contents, read_driver_laps,
@@ -65,7 +65,7 @@ pytestmark = [allure.epic("Lap telemetry recording"), allure.feature(".pngt file
 # "Test Driver A"/"Nullteam", "fakecircuit") rather than real F1 terms. This is a structural
 # proof that lib/pngt carries zero embedded F1 domain knowledge -- using real sensor keys
 # here could make a future reader mistake this for hardcoded F1 awareness, which it deliberately
-# lacks: write_session() serializes whatever SensorConfig list it's given.
+# lacks: write_session() serializes whatever Sensor list it's given.
 # ----------------------------------------------------------------------------------------------------------------------
 
 def sample_session():
@@ -78,17 +78,17 @@ def sample_session():
         formula="F1",
         game_version="1.00",
         timestamp="2024-06-01T14:32:00Z",
-        track=TrackInfo(id=999, name="Fake Circuit"),
+        track=Track(id=999, name="Fake Circuit"),
     )
 
 
 def sample_sensors():
     return [
-        SensorConfig(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS,
+        Sensor(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS,
                      encoding=SensorEncoding(scale=0.01, order=1)),
-        SensorConfig(key="gizmo_state", label="Gizmo State", unit="", type=SensorType.DISCRETE,
+        Sensor(key="gizmo_state", label="Gizmo State", unit="", type=SensorType.DISCRETE,
                      encoding=SensorEncoding(scale=1, order=0)),
-        SensorConfig(key="gizmo.left.temp", label="Gizmo Left Temp", unit="C", type=SensorType.CONTINUOUS,
+        Sensor(key="gizmo.left.temp", label="Gizmo Left Temp", unit="C", type=SensorType.CONTINUOUS,
                      encoding=SensorEncoding(scale=0.1, order=2)),
     ]
 
@@ -117,6 +117,7 @@ def _lap(lap_number, lap_time_ms, valid, tyre_compound, tyre_laps, pit_in_lap, p
         ),
         telemetry={
             "lap_distance": distances,
+            "lap_time_ms": [i * 17.0 for i in range(len(distances))],
             "widget_speed": speeds,
             "gizmo_state": states,
             "gizmo.left.temp": temps,
@@ -217,7 +218,7 @@ def test_round_trip(tmp_path, format_version):
     assert pit_flags == ([(False, True), (False, False), (False, False)] if format_version == 2 else [(None, None)] * 3)
 
     telemetry1 = read_lap_telemetry(dest, 1, 1)
-    assert set(telemetry1.keys()) == {"lap_distance", "widget_speed", "gizmo_state", "gizmo.left.temp"}
+    assert set(telemetry1.keys()) == {"lap_distance", "lap_time_ms", "widget_speed", "gizmo_state", "gizmo.left.temp"}
     assert telemetry1["lap_distance"].dtype == np.float32
     np.testing.assert_allclose(telemetry1["lap_distance"], [0.0, 100.0, 200.0, 300.0])
     assert telemetry1["widget_speed"].dtype == np.float32
@@ -503,14 +504,17 @@ def test_read_driver_laps_missing_required_field_raises_malformed(tmp_path):
 
 
 @allure.story("Malformed input")
-def test_read_lap_telemetry_missing_lap_raises_driver_not_found(tmp_path):
-    # Same exception as an unknown driver_index -- from read_lap_telemetry's point of
-    # view, a missing entry for either reason looks identical: the .npz just isn't there.
+@allure.title("A lap the file doesn't hold raises LapNotFoundError with the stored laps")
+def test_read_lap_telemetry_missing_lap_raises_lap_not_found(tmp_path):
+    """Read lap 99 of a driver whose file holds laps 1 to 3.
+
+    Expected: LapNotFoundError naming the driver and lap, with the stored lap numbers."""
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
 
-    with pytest.raises(DriverNotFoundError):
+    with pytest.raises(LapNotFoundError) as exc:
         read_lap_telemetry(dest, 1, 99)
+    assert (exc.value.driver_index, exc.value.lap, exc.value.available) == (1, 99, [1, 2, 3])
 
 
 @allure.story("Malformed input")
@@ -582,24 +586,28 @@ def test_lap_array_without_manifest_entry_raises(tmp_path, format_version):
         read_lap_telemetry(patched, 1, 1)
 
 
-@allure.story("Forward compatibility")
-def test_older_file_fewer_sensors(tmp_path):
-    sensors = [SensorConfig(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS,
-                            encoding=SensorEncoding(scale=0.01, order=1))]
+@allure.story("Lap keys")
+@allure.title("A lap holds exactly the manifest's sensors plus lap_distance and lap_time_ms")
+def test_lap_keys_are_manifest_sensors_and_mandatory(tmp_path):
+    """Write a file whose manifest lists one sensor, widget_speed, and read its one lap back.
+
+    Expected: the lap's arrays are lap_distance, lap_time_ms and widget_speed, nothing else."""
+    sensors = [Sensor(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS,
+                      encoding=SensorEncoding(scale=0.01, order=1))]
     drivers = sample_drivers()
     lap = CompletedLap(
         metadata=LapMetadata(
             lap_number=1, lap_time_ms=95000, valid=True, tyre_compound="Medium", tyre_laps=1,
             pit_in_lap=False, pit_out_lap=True, ers_harvest_limit_j=None,
         ),
-        telemetry={"lap_distance": [0.0, 100.0], "widget_speed": [100.0, 150.0]},
+        telemetry={"lap_distance": [0.0, 100.0], "lap_time_ms": [0.0, 17.0], "widget_speed": [100.0, 150.0]},
     )
     driver_data = {1: DriverExportData(driver_index=1, completed_laps=[lap], in_progress_lap=None)}
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sensors, drivers, driver_data)
 
     telemetry = read_lap_telemetry(dest, 1, 1)
-    assert set(telemetry.keys()) == {"lap_distance", "widget_speed"}
+    assert set(telemetry.keys()) == {"lap_distance", "lap_time_ms", "widget_speed"}
 
 
 @allure.story("Forward compatibility")
@@ -727,6 +735,24 @@ def test_write_session_rejects_unregistered_sensor_key(tmp_path):
 
 
 @allure.story("Write validation")
+@allure.title("write_session() rejects a lap without the {key} array")
+@pytest.mark.parametrize("key", ["widget_speed", "gizmo.left.temp", "lap_time_ms"])
+def test_write_session_rejects_lap_missing_a_key(tmp_path, key):
+    """Write a session whose first lap lacks one array: a registered sensor, or lap_time_ms.
+
+    Expected: ValueError naming the key, and no file, since readers rely on every lap holding every sensor."""
+    driver_data = sample_driver_data()
+    good_lap = driver_data[1].completed_laps[0]
+    bad_lap = dataclasses.replace(good_lap, telemetry={k: v for k, v in good_lap.telemetry.items() if k != key})
+    driver_data[1] = dataclasses.replace(driver_data[1], completed_laps=[bad_lap, *driver_data[1].completed_laps[1:]])
+    dest = tmp_path / "session.pngt"
+
+    with pytest.raises(ValueError, match=key):
+        write_session(dest, sample_session(), sample_sensors(), sample_drivers(), driver_data)
+    assert not dest.exists()
+
+
+@allure.story("Write validation")
 def test_write_session_rejects_lap_missing_lap_distance(tmp_path):
     # num_points is derived from telemetry["lap_distance"] -- a lap without that key
     # must fail fast, not silently write num_points=0 and an npz missing the axis
@@ -745,10 +771,10 @@ def test_write_session_rejects_lap_missing_lap_distance(tmp_path):
 
 
 @allure.story("Write validation")
-@allure.title("A SensorConfig whose {field} is a plain value fails its dev-time assert")
+@allure.title("A Sensor whose {field} is a plain value fails its dev-time assert")
 @pytest.mark.parametrize("field", ["type", "encoding"])
 def test_sensor_config_asserts_field_types(field):
-    """Build a SensorConfig with type as the string "continuous" instead of the enum, or encoding as a dict
+    """Build a Sensor with type as the string "continuous" instead of the enum, or encoding as a dict
     instead of a SensorEncoding: a coding mistake, since file data is parsed into both before construction.
 
     Expected: AssertionError at construction."""
@@ -942,13 +968,18 @@ def test_delete_laps_raises_for_unknown_lap_number(tmp_path):
 
 
 @allure.story("delete_laps")
+@allure.title("delete_laps() raises DriverNotFoundError for a driver with no folder")
 def test_delete_laps_raises_for_unknown_driver(tmp_path):
+    """Delete a lap of driver 55 from a file with drivers 1 and 2, both with laps.
+
+    Expected: DriverNotFoundError for driver 55, with drivers 1 and 2 available."""
     session, sensors, drivers, driver_data = _two_driver_dataset()
     dest = tmp_path / "session.pngt"
     write_session(dest, session, sensors, drivers, driver_data)
 
-    with pytest.raises(DriverNotFoundError):
+    with pytest.raises(DriverNotFoundError) as exc:
         delete_laps(dest, 55, [1])
+    assert (exc.value.driver_index, exc.value.available) == (55, [1, 2])
 
 
 @allure.story("delete_laps")
@@ -1004,12 +1035,17 @@ def test_mark_lap_good_raises_for_unknown_lap(tmp_path):
 
 
 @allure.story("mark_lap_good")
+@allure.title("mark_lap_good() raises DriverNotFoundError listing only drivers with a folder")
 def test_mark_lap_good_raises_for_unknown_driver(tmp_path):
+    """Mark a lap of driver 55 good in a file where driver 1 has laps and driver 2 is restricted, with no folder.
+
+    Expected: DriverNotFoundError for driver 55, with only driver 1 available."""
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
 
-    with pytest.raises(DriverNotFoundError):
+    with pytest.raises(DriverNotFoundError) as exc:
         mark_lap_good(dest, 55, 1)
+    assert (exc.value.driver_index, exc.value.available) == (55, [1])
 
 # ----------------------------------------------------------------------------------------------------------------------
 # rename_session
@@ -1243,7 +1279,7 @@ def test_read_contents_lap_telemetry_only(tmp_path):
     Expected: lap_telemetry is True and session_data is None."""
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
-    assert read_contents(dest) == PngtContents(lap_telemetry=True, session_data=None)
+    assert read_contents(dest) == Contents(lap_telemetry=True, session_data=None)
 
 
 @allure.story("Section-aware reads")
@@ -1252,7 +1288,7 @@ def test_read_contents_session_data_only(tmp_path):
     """Write a file with write_session_data_only().
 
     Expected: lap_telemetry is False and session_data names the session data entry."""
-    assert read_contents(_session_data_only(tmp_path)) == PngtContents(
+    assert read_contents(_session_data_only(tmp_path)) == Contents(
         lap_telemetry=False, session_data=SESSION_DATA.entry_name)
 
 
@@ -1262,7 +1298,7 @@ def test_read_contents_both_sections(tmp_path):
     """Write a session with write_session() and session data.
 
     Expected: lap_telemetry is True and session_data names the session data entry."""
-    assert read_contents(_both_sections(tmp_path)) == PngtContents(
+    assert read_contents(_both_sections(tmp_path)) == Contents(
         lap_telemetry=True, session_data=SESSION_DATA.entry_name)
 
 
@@ -1278,7 +1314,7 @@ def test_read_contents_header_without_contents_is_lap_telemetry_only(tmp_path):
     _rebuild_zip(src, old, lambda n, d: json.dumps({"format": "pngt", "version": 1}).encode()
                  if n == "header.json" else d)
 
-    assert read_contents(old) == PngtContents(lap_telemetry=True, session_data=None)
+    assert read_contents(old) == Contents(lap_telemetry=True, session_data=None)
     assert read_session(old).drivers
 
 
@@ -1488,7 +1524,7 @@ def test_valid_is_written_as_a_bool(tmp_path, valid):
 # ----------------------------------------------------------------------------------------------------------------------
 
 def _sensor(key, scale, order):
-    return SensorConfig(key=key, label=key, unit="", type=SensorType.CONTINUOUS,
+    return Sensor(key=key, label=key, unit="", type=SensorType.CONTINUOUS,
                         encoding=SensorEncoding(scale=scale, order=order))
 
 
@@ -1749,25 +1785,6 @@ def test_v1_lap_decodes_to_stored_values(tmp_path):
             assert np.array_equal(decoded[key], values, equal_nan=True)
 
 
-@allure.story("Lap decoding")
-@allure.title("decode_lap() on served lap bytes equals read_lap_telemetry() (format version {format_version})")
-@pytest.mark.parametrize("format_version", [1, 2])
-def test_decode_lap_matches_read_lap_telemetry(tmp_path, format_version):
-    """Decode each lap's bytes, read from the archive, with the file's read_manifest().
-
-    Expected: the same arrays read_lap_telemetry() returns, NaN included."""
-    dest = tmp_path / "session.pngt"
-    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
-                  format_version=format_version)
-    manifest = read_manifest(dest)
-
-    for lap_number in (1, 2, 3):
-        decoded = decode_lap(_lap_bytes(dest, lap_number), manifest)
-        expected = read_lap_telemetry(dest, 1, lap_number)
-        assert decoded.keys() == expected.keys()
-        assert all(np.array_equal(decoded[key], expected[key], equal_nan=True) for key in expected)
-
-
 @allure.story("Encoding round trip")
 @allure.title("v1 and v2 files of the same lap agree within the bound (lap starts at {start_m} m)")
 @pytest.mark.parametrize("start_m", [0.0, -250.0])
@@ -1873,13 +1890,13 @@ def test_lap_with_disallowed_storage_raises(tmp_path, case):
                                   "range past int32", "range past the order 2 limit"])
 def test_invalid_encoding_rejected(case):
     """Build a SensorEncoding with an order outside 0-2 or a scale that isn't a finite positive number, or a
-    SensorConfig whose range doesn't fit int32 at its scale, or fits int32 but not int32 max >> order.
+    Sensor whose range doesn't fit int32 at its scale, or fits int32 but not int32 max >> order.
 
     Expected: ValueError at construction."""
     with pytest.raises(ValueError):
         if case.startswith("range"):
             scale, order, high = (0.001, 1, 3e6) if case == "range past int32" else (1, 2, 6e8)
-            SensorConfig(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS,
+            Sensor(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS,
                          encoding=SensorEncoding(scale=scale, order=order), range=(0, high))
         else:
             what, value = case.split()

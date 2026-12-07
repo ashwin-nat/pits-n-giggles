@@ -4,15 +4,13 @@ import { unzipSync } from "fflate";
 import { parse as parseNpy, type NpyArray } from "npyjs";
 import {
   MANDATORY_TELEMETRY_KEYS,
-  MANIFEST_ENTRY,
   MAX_ENTRY_BYTES,
   READABLE_VERSIONS,
-  decodeText,
   isObject,
   isReadableVersion,
   message,
 } from "./archive.js";
-import { CorruptedTelemetryError, InvalidManifestError, UnsupportedVersionError } from "./errors.js";
+import { InvalidManifestError, UnsupportedVersionError } from "./errors.js";
 
 export type SensorType = "continuous" | "discrete";
 
@@ -29,23 +27,15 @@ export interface Sensor {
   readonly range: readonly [number, number] | null;
 }
 
-/** One lap's arrays by key, decoded to float32, NaN where a sample is missing. */
-export type LapArrays = Record<string, Float32Array>;
-
-export interface DecodeOptions {
-  /** Sensor keys to decode; lap_distance and lap_time_ms always come back. Keys a lap lacks are ignored. */
-  readonly sensors?: readonly string[];
-}
-
 interface Encoding {
   readonly scale: number;
   readonly order: number;
 }
 
-/** A file's manifest.json, parsed: what decodeLap() needs to decode that file's laps. */
+/** A file's manifest.json, parsed: the format version and the sensors. */
 export class Manifest {
   readonly version: number;
-  /** The file's sensors by key, in manifest order. A lap holds some or all of them. */
+  /** The file's sensors by key, in manifest order. Every lap holds all of them. */
   readonly sensors: Readonly<Record<string, Sensor>>;
 
   constructor(version: number, sensors: Sensor[], encodings: Map<string, Encoding>) {
@@ -68,113 +58,73 @@ const NAN_INDEX_DTYPE = "u4";
 const INT32_MAX = 2 ** 31 - 1;
 const MANDATORY_CHANNELS = "mandatory_channels";
 const NAN_SUFFIX = ".nan";
-const LAP_BYTES = "lap bytes";
 const SENSOR_TYPES: readonly string[] = ["continuous", "discrete"];
 
-/**
- * A manifest.json held away from its file, for decodeLap(). `version` is the file's header version.
- * Throws UnsupportedVersionError and InvalidManifestError.
- */
-export function parseManifest(manifestJson: string | Uint8Array, version: number): Manifest {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(typeof manifestJson === "string" ? manifestJson : decodeText(manifestJson));
-  } catch (err) {
-    throw new InvalidManifestError(MANIFEST_ENTRY, `not valid JSON: ${message(err)}`);
-  }
-  return buildManifest(raw, version, MANIFEST_ENTRY);
+/** A lap's .npz, its array names checked against the manifest. */
+export interface LapNpz {
+  readonly bytes: Uint8Array;
+  readonly names: ReadonlySet<string>;
 }
 
-/**
- * Decodes one lap's .npz bytes, v1 or v2, into float32 arrays by key with NaN restored: lap_distance,
- * lap_time_ms and each sensor the lap holds, or only those of `options.sensors` it holds. `manifest` is
- * the file's, from PngtFile.manifest or parseManifest(). Throws CorruptedTelemetryError when the bytes
- * are not a readable lap .npz, or hold an array the manifest doesn't list or in a dtype its version
- * doesn't allow.
- */
-export function decodeLap(bytes: Uint8Array | ArrayBuffer, manifest: Manifest, options: DecodeOptions = {}): LapArrays {
-  const wanted = wantedKeys(options.sensors);
+/** Whether a lap of this file holds `key`: a manifest sensor, lap_distance or lap_time_ms. */
+export function listsKey(manifest: Manifest, key: string): boolean {
+  return ENCODINGS.get(manifest)!.has(key);
+}
+
+/** Lists a lap's .npz without inflating it. Throws LapDecodeError. */
+export function openLapNpz(bytes: Uint8Array, manifest: Manifest): LapNpz {
+  const names = new Set<string>();
   try {
-    return decodeLapNpz(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), manifest, wanted);
+    unzipSync(bytes, { filter: ({ name }) => { names.add(name); return false; } });
   } catch (err) {
-    if (err instanceof LapDecodeError) {
-      throw new CorruptedTelemetryError(LAP_BYTES, null, null, err.message);
+    throw new LapDecodeError(`not a readable .npz: ${message(err)}`);
+  }
+  for (const name of names) {
+    const key = name.slice(0, -".npy".length);
+    const isNanIndex = key.endsWith(NAN_SUFFIX) && names.has(`${key.slice(0, -NAN_SUFFIX.length)}.npy`);
+    if (name.endsWith(".npy") && !isNanIndex && !listsKey(manifest, key)) {
+      throw new LapDecodeError(`'${key}' has no manifest entry`);
     }
-    throw err;
   }
+  return { bytes, names };
 }
 
-/** The keys a lap read decodes, or null for all. Throws TypeError for a lone key. */
-export function wantedKeys(sensors: readonly string[] | undefined): Set<string> | null {
-  if (sensors === undefined || sensors === null) {
-    return null;
+/** One array of a lap, decoded to float32 with NaN restored. `key` is one listsKey() accepts. Throws LapDecodeError. */
+export function decodeLapKey(npz: LapNpz, manifest: Manifest, key: string): Float32Array {
+  const name = `${key}.npy`;
+  const nanName = `${key}${NAN_SUFFIX}.npy`;
+  if (!npz.names.has(name)) {
+    throw new LapDecodeError(`the lap has no '${key}' array`);
   }
-  if (typeof sensors === "string") {
-    throw new TypeError("sensors is a list of sensor keys, not a single key");
-  }
-  return new Set([...MANDATORY_TELEMETRY_KEYS, ...sensors]);
-}
-
-/** decodeLap() without the error wrapping. Throws LapDecodeError. */
-export function decodeLapNpz(bytes: Uint8Array, manifest: Manifest, wanted: Set<string> | null): LapArrays {
-  const encodings = ENCODINGS.get(manifest);
-  if (encodings === undefined) {
-    throw new TypeError("manifest is not one parseManifest() or PngtFile.manifest returned");
-  }
-  const allowed = LAP_DTYPES[manifest.version] ?? [];
-  const names: string[] = [];
   let entries: Record<string, Uint8Array>;
   try {
-    entries = unzipSync(bytes, {
-      filter: ({ name, originalSize }) => {
-        names.push(name);
-        const key = name.slice(0, -".npy".length);
-        const read = wanted === null || wanted.has(key) ||
-          (key.endsWith(NAN_SUFFIX) && wanted.has(key.slice(0, -NAN_SUFFIX.length)));
+    entries = unzipSync(npz.bytes, {
+      filter: ({ name: entry, originalSize }) => {
+        const read = entry === name || entry === nanName;
         if (read && originalSize > MAX_ENTRY_BYTES) {
-          throw new LapDecodeError(`${name} declares ${originalSize} bytes, above the ${MAX_ENTRY_BYTES}-byte limit`);
+          throw new LapDecodeError(`${entry} declares ${originalSize} bytes, above the ${MAX_ENTRY_BYTES}-byte limit`);
         }
         return read;
       },
     });
   } catch (err) {
-    throw new LapDecodeError(`not a readable .npz: ${message(err)}`);
+    throw err instanceof LapDecodeError ? err : new LapDecodeError(`not a readable .npz: ${message(err)}`);
   }
-
-  const present = new Set(names);
-  const arrays: [string, Float32Array][] = [];
-  for (const name of names) {
-    if (!name.endsWith(".npy")) {
-      continue;
-    }
-    const key = name.slice(0, -".npy".length);
-    if (key.endsWith(NAN_SUFFIX) && present.has(`${key.slice(0, -NAN_SUFFIX.length)}.npy`)) {
-      continue;
-    }
-    const encoding = encodings.get(key);
-    if (encoding === undefined) {
-      throw new LapDecodeError(`'${key}' has no manifest entry`);
-    }
-    if (wanted !== null && !wanted.has(key)) {
-      continue;
-    }
-    const stored = readNpy(entries, name);
-    if (!allowed.includes(stored.dtype) || stored.shape.length !== 1 || stored.fortranOrder) {
-      throw new LapDecodeError(`'${key}' is stored as ${stored.dtype} (${stored.shape.join(", ")}); version ` +
-        `${manifest.version} allows 1-D ${allowed.join(", ")}`);
-    }
-    const decoded = decodeArray(storedValues(stored, name), encoding);
-    const nanName = `${key}${NAN_SUFFIX}.npy`;
-    if (present.has(nanName)) {
-      const indices = readNpy(entries, nanName);
-      if (indices.dtype !== NAN_INDEX_DTYPE || storedValues(indices, nanName).some((i) => i >= decoded.length)) {
-        throw new LapDecodeError(`${nanName} is not uint32 indices into '${key}'`);
-      }
-      storedValues(indices, nanName).forEach((i) => { decoded[i] = NaN; });
-    }
-    arrays.push([key, decoded]);
+  const allowed = LAP_DTYPES[manifest.version] ?? [];
+  const stored = readNpy(entries, name);
+  if (!allowed.includes(stored.dtype) || stored.shape.length !== 1 || stored.fortranOrder) {
+    throw new LapDecodeError(`'${key}' is stored as ${stored.dtype} (${stored.shape.join(", ")}); version ` +
+      `${manifest.version} allows 1-D ${allowed.join(", ")}`);
   }
-  return Object.fromEntries(arrays);
+  const decoded = decodeArray(storedValues(stored, name), ENCODINGS.get(manifest)!.get(key)!);
+  if (npz.names.has(nanName)) {
+    const indices = readNpy(entries, nanName);
+    if (indices.dtype !== NAN_INDEX_DTYPE || storedValues(indices, nanName).some((i) => i >= decoded.length)) {
+      throw new LapDecodeError(`${nanName} is not uint32 indices into '${key}'`);
+    }
+    storedValues(indices, nanName).forEach((i) => { decoded[i] = NaN; });
+  }
+  return decoded;
 }
 
 /** manifest.json, with each array's encoding: from the manifest in v2, the identity in v1. */

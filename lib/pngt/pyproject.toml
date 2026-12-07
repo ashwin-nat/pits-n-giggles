@@ -7,7 +7,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pngt"
-version = "0.2.0"
+version = "0.3.0"
 description = "Reader for .pngt lap telemetry files recorded by Pits n' Giggles"
 readme = "package/README.md"
 license = "MIT"
@@ -32,7 +32,7 @@ Documentation = "https://www.pitsngiggles.com/docs/pngt/"
 Source = "https://github.com/ashwin-nat/pits-n-giggles"
 Issues = "https://github.com/ashwin-nat/pits-n-giggles/issues"
 # Pinned to the release tag, since lib/pngt is not on main yet. pngt-packages.yml fails if it isn't the version
-Changelog = "https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-py-v0.2.0/lib/pngt/package/CHANGELOG.md"
+Changelog = "https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-py-v0.3.0/lib/pngt/package/CHANGELOG.md"
 
 [tool.hatch.build.targets.sdist]
 only-include = ["archive.py", "dto.py", "exceptions.py", "reader.py", "public.py", "package", "pyproject.toml"]

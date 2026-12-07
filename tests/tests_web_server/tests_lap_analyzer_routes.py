@@ -40,18 +40,18 @@ import pytest
 import apps.web.lap_analyzer_routes as routes
 from apps.web.pngt_discovery import PngtSessionEntry
 from lib.pngt import (CompletedLap, DriverExportData, DriverRecord,
-                      LapMetadata, ParsedSessionMetadata, SensorConfig,
-                      SensorEncoding, SensorType, SessionLaps, SessionMetadata, TrackInfo,
+                      LapMetadata, Session, Sensor,
+                      SensorEncoding, SensorType, SessionLaps, SessionMetadata, Track,
                       read_lap_telemetry, write_session)
 
 pytestmark = [allure.epic("Web app"), allure.feature("Lap analyzer routes")]
 
 
 def _entry(slug: str, name: str) -> PngtSessionEntry:
-    session = ParsedSessionMetadata(
+    session = Session(
         session_uid=1, session_name=name, session_type="race", app_version="1.0",
         game_year=2026, formula="F1", game_version="1.0", timestamp="2024-01-01T00:00:00Z",
-        track=TrackInfo(id=1, name="Test Track"), laps=SessionLaps(count=1, session_best=None),
+        track=Track(id=1, name="Test Track"), laps=SessionLaps(count=1, session_best=None),
     )
     return PngtSessionEntry(
         slug=slug, rel_path=f"{slug}.pngt", session=session, drivers=[], sensors=[], laps_by_driver={},
@@ -166,8 +166,8 @@ def _write_recording(session_dir, format_version: int):
     """One public driver (index 1) with one lap: a NaN speed sample, and a speed encoded at order 1 in v2."""
     session = SessionMetadata(
         session_uid=1, session_name="Spa Race", session_type="race", app_version="1.0", game_year=2026,
-        formula="F1", game_version="1.0", timestamp="2024-01-01T00:00:00Z", track=TrackInfo(id=1, name="Spa"))
-    sensors = [SensorConfig(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS,
+        formula="F1", game_version="1.0", timestamp="2024-01-01T00:00:00Z", track=Track(id=1, name="Spa"))
+    sensors = [Sensor(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS,
                             encoding=SensorEncoding(scale=1, order=1))]
     drivers = [DriverRecord(driver_index=1, name="A", team="T", car_number=1, nationality=None, platform=None)]
     lap = CompletedLap(
