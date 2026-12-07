@@ -36,7 +36,7 @@ Whoever holds the file decodes it, through the repo's reader for its language.
 `LocalFileProvider` opens a dropped file with `lib-ts/pngt`: `pnpm sync` copies its
 source into `src/synced/pngt/`, and `pngt` resolves there through an alias in
 `vite.config.ts` and `paths` in `tsconfig.json`. In remote mode the server decodes
-each lap with `lib/pngt` and sends it as an `.npz` of float32 arrays, NaN for a
+each lap with `lib/pngt` and sends it as JSON arrays of float32 values, `null` for a
 missing sample, so `RemoteApiProvider` needs no format knowledge. Shaping a lap into
 `TelemetryPoint[]` and interpolation stay here, not in the readers.
 

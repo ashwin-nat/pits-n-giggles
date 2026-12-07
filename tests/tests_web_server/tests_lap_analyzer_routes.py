@@ -30,11 +30,11 @@ convention -- see apps/web/test_viewer_api.py).
 import dataclasses
 import logging
 from http import HTTPStatus
-from io import BytesIO
 from types import SimpleNamespace
 
 import allure
 import numpy as np
+import orjson
 import pytest
 
 import apps.web.lap_analyzer_routes as routes
@@ -186,25 +186,24 @@ def _server(session_dir):
 
 
 @pytest.mark.parametrize("format_version", [1, 2])
-@allure.title("The telemetry route sends a v{format_version} lap decoded, as float32 arrays")
+@allure.title("The telemetry route sends a v{format_version} lap decoded, as JSON arrays of float32 values")
 @allure.story("Telemetry")
 def test_lap_is_sent_decoded_as_float32(tmp_path, format_version):
     """Read a lap through the telemetry route's helper from a v1 and a v2 recording.
 
-    Expected: an .npz holding every array read_lap_telemetry() decodes, float32, value for value with NaN kept,
-    whatever the file's format version."""
+    Expected: a JSON object holding every array read_lap_telemetry() decodes, each value reading back to the same
+    float32, with null for the NaN sample, whatever the file's format version."""
     path = _write_recording(tmp_path, format_version)
     entry = dataclasses.replace(_entry("spa-race", "Spa Race"), rel_path=path.name)
 
-    with np.load(BytesIO(routes._read_lap_npz(_server(tmp_path), entry, 1, 1))) as npz:
-        sent = {key: npz[key] for key in npz.files}
+    sent = orjson.loads(routes._read_lap_json(_server(tmp_path), entry, 1, 1))
 
     expected = read_lap_telemetry(path, 1, 1)
     assert sent.keys() == expected.keys()
     for key, values in expected.items():
-        assert sent[key].dtype == np.float32, key
-        np.testing.assert_array_equal(sent[key], values, err_msg=key)
-    assert np.isnan(sent["speed"][1])
+        as_float32 = np.array([np.nan if v is None else v for v in sent[key]], dtype=np.float32)
+        np.testing.assert_array_equal(as_float32, values, err_msg=key)
+    assert sent["speed"][1] is None
 
 
 @allure.title("The telemetry route answers a lap that isn't recorded with LAP_NOT_FOUND")
@@ -217,6 +216,6 @@ def test_unrecorded_lap_is_lap_not_found(tmp_path):
     entry = dataclasses.replace(_entry("spa-race", "Spa Race"), rel_path=path.name)
 
     with pytest.raises(routes._TelemetryRequestError) as exc:
-        routes._read_lap_npz(_server(tmp_path), entry, 1, 99)
+        routes._read_lap_json(_server(tmp_path), entry, 1, 99)
 
     assert (exc.value.code, exc.value.status) == ("LAP_NOT_FOUND", HTTPStatus.NOT_FOUND)

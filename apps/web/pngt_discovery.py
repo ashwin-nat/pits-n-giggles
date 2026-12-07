@@ -25,7 +25,7 @@ parsed metadata (session/drivers/laps/sensor manifest) on top of lib/file_discov
 generic scan/cache engine. No route handlers here -- this is the data layer the
 lap-analyzer API routes (a later commit) read from.
 
-Deliberately excluded from the cache: per-lap telemetry (the NPZ sensor arrays). Only
+Deliberately excluded from the cache: per-lap telemetry (the sensor arrays). Only
 one lap is ever being viewed at a time, so caching it here would mean holding
 potentially many megabytes per lap in memory for no benefit -- it's read fresh from
 the archive on every GET /telemetry/... call instead.

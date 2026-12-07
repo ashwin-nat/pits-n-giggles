@@ -1,4 +1,4 @@
-// Errors for what lap-analyzer reads itself: the server's lap NPZ, and a dropped
+// Errors for what lap-analyzer reads itself: the server's lap arrays, and a dropped
 // file with no lap recording. A dropped file's format errors come from pngt.
 
 export class PngtError extends Error {}

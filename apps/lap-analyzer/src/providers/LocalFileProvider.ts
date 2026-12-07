@@ -1,7 +1,7 @@
 import { open, type PngtFile } from "pngt";
 import type { Session, Driver, Lap, TelemetryPoint, SensorDefinition } from "../types/api";
 import type { LapAnalyzerProvider, ProviderCapabilities } from "./types";
-import { arraysToTelemetryPoints } from "../lib/parseNpy";
+import { arraysToTelemetryPoints } from "../lib/telemetryPoints";
 import { NoLapRecordingError } from "../lib/pngtErrors";
 
 interface ParsedArchive {

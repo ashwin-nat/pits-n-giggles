@@ -1,11 +1,11 @@
 // Both providers over the shared .pngt sample data (tests/pngt_sample_data/README.md): LocalFileProvider on the
-// file, RemoteApiProvider on a stubbed fetch serving what apps/web serves (each lap decoded, as float32 arrays).
+// file, RemoteApiProvider on a stubbed fetch serving what apps/web serves (each lap decoded, as JSON arrays).
 
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { strToU8, unzipSync, zipSync } from "fflate";
+import { unzipSync } from "fflate";
 import { LocalFileProvider } from "./LocalFileProvider";
 import { NoLapRecordingError } from "../lib/pngtErrors";
 import { RemoteApiProvider } from "./RemoteApiProvider";
@@ -79,20 +79,9 @@ function manifestKeys(name: string): string[] {
   return Object.keys(JSON.parse(new TextDecoder().decode(manifest)).sensors);
 }
 
-/** A 1-D little-endian float32 .npy, as numpy writes it: a header padded to 64 bytes, then the data. */
-function npy(values: Float32Array): Uint8Array {
-  const dict = `{'descr': '<f4', 'fortran_order': False, 'shape': (${values.length},), }`;
-  const header = dict + " ".repeat(63 - ((10 + dict.length) % 64)) + "\n";
-  const out = new Uint8Array(10 + header.length + values.byteLength);
-  out.set([0x93, ...strToU8("NUMPY"), 1, 0, header.length & 0xff, header.length >> 8]);
-  out.set(strToU8(header), 10);
-  out.set(new Uint8Array(values.buffer), 10 + header.length);
-  return out;
-}
-
 /**
- * Stubs fetch with apps/web's telemetry route as it answers: each lap decoded by lib/pngt, sent as an .npz of
- * float32 arrays with NaN kept. Here the decoded values are expected.json's; a lap the file lacks is a 404.
+ * Stubs fetch with apps/web's telemetry route as it answers: each lap decoded by lib/pngt, sent as JSON arrays of
+ * float32 values with null for NaN. Here the decoded values are expected.json's; a lap the file lacks is a 404.
  */
 function serve(name: string): void {
   globalThis.fetch = async (input: RequestInfo | URL) => {
@@ -102,9 +91,7 @@ function serve(name: string): void {
     if (!arrays) {
       return Response.json({ error: { code: "LAP_NOT_FOUND", message: path } }, { status: 404 });
     }
-    const npz = zipSync(Object.fromEntries(Object.entries(arrays).map(([key, { values }]) =>
-      [`${key}.npy`, npy(Float32Array.from(values, (v) => v ?? NaN))])));
-    return new Response(npz, { headers: { "Content-Type": "application/octet-stream" } });
+    return Response.json(Object.fromEntries(Object.entries(arrays).map(([key, { values }]) => [key, values])));
   };
 }
 

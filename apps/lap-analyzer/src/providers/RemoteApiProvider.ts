@@ -1,6 +1,6 @@
 import type { Session, Driver, Lap, TelemetryPoint } from "../types/api";
 import type { LapAnalyzerProvider, ProviderCapabilities } from "./types";
-import { npzToTelemetryPoints } from "../lib/parseNpy";
+import { arraysToTelemetryPoints } from "../lib/telemetryPoints";
 
 const API_ROOT = "/lap-analyzer/api/v1";
 
@@ -71,7 +71,14 @@ export class RemoteApiProvider implements LapAnalyzerProvider {
     sensors: string[]
   ): Promise<TelemetryPoint[]> {
     const path = `${API_ROOT}/telemetry/${encodeURIComponent(sessionId)}/${driverIndex}/${lapNumber}`;
-    const bytes = new Uint8Array(await (await fetchOk(path)).arrayBuffer());
-    return npzToTelemetryPoints(bytes, sensors, path);
+    const lap = await getJson<Record<string, (number | null)[]>>(path);
+    // The values are float32's shortest text, so Float32Array gives back exactly what getSensor() decodes.
+    const arrays: Record<string, Float32Array> = {};
+    for (const key of new Set(["lap_distance", "lap_time_ms", ...sensors])) {
+      if (lap[key] !== undefined) {
+        arrays[key] = Float32Array.from(lap[key], (v) => v ?? NaN);
+      }
+    }
+    return arraysToTelemetryPoints(arrays, sensors, path);
   }
 }
