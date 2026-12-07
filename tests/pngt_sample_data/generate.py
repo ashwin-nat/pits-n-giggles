@@ -29,7 +29,9 @@ back, so a reader or writer bug can't hide in its own expectations."""
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
+import base64
 import json
+import random
 import re
 import sys
 import tempfile
@@ -48,6 +50,7 @@ from lib.pngt import (MANDATORY_TELEMETRY_ENCODINGS, CompletedLap,  # noqa: E402
                       Sensor, SensorEncoding, SensorType,
                       SessionDataEntry, SessionMetadata, Track,
                       write_session, write_session_data_only)
+from lib.pngt.archive import MAX_ENTRY_BYTES  # noqa: E402
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
@@ -482,8 +485,17 @@ def _declare_size(data: bytes, name: str, size: int) -> bytes:
 
 
 def _oversized_entry():
-    raw = _declare_size(_zip(_written(2), stored=True), "session.json", _OVERSIZED)
-    return _rejected("session.json declares 1 GiB decompressed, above every reader's 256 MiB limit",
+    # fflate refuses a deflated entry declaring over 1032x its compressed size before any reader check runs,
+    # so session.json carries incompressible padding to keep one byte over the limit inside that.
+    declared = MAX_ENTRY_BYTES + 1
+    entries = _written(2)
+    session = json.loads(entries["session.json"])
+    session["padding"] = base64.b64encode(random.Random(0).randbytes(270_000)).decode()
+    entries["session.json"] = json.dumps(session).encode()
+    raw = _declare_size(_zip(entries, stored=True), "session.json", declared)
+    with zipfile.ZipFile(BytesIO(raw)) as zf:
+        assert declared <= zf.getinfo("session.json").compress_size * 1032
+    return _rejected("session.json declares one byte over every reader's 256 MiB limit decompressed",
                      {"": raw}, "EntryTooLargeError")
 
 

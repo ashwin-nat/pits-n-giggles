@@ -28,6 +28,9 @@ Also:
 - `lap()` and `laps()` return a new `Lap` on every call, so a lap's decoded arrays live as long as the caller
   keeps it.
 - `SessionLaps`, the type of `Session.laps`, is exported.
+- Needs fflate 0.8.4, which fixes a hang in `unzipSync`. It refuses a deflated entry that declares more than
+  1032 times its compressed size, so `open()` throws `NotAZipFileError` for one, where 0.1.1 threw
+  `EntryTooLargeError`.
 
 ## 0.1.1
 

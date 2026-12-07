@@ -1,5 +1,5 @@
 {
-  "description": "session.json declares 1 GiB decompressed, above every reader's 256 MiB limit",
+  "description": "session.json declares one byte over every reader's 256 MiB limit decompressed",
   "error": "EntryTooLargeError",
   "at": "open"
 }
