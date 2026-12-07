@@ -3,6 +3,12 @@
 Releases of the `@pits_n_giggles/pngt` package on npm. Changes to the file format itself are in the
 [format changelog](../../lib/pngt/CHANGELOG.md).
 
+## 0.2.1
+
+- Accepts fflate 0.8.3 again (`^0.8.3`). 0.2.0 required 0.8.4, released the same day, which projects that only
+  install packages after a waiting period couldn't take yet. Both versions read every file alike, apart from
+  the error for an entry declaring more than 1032 times its compressed size (see 0.2.0).
+
 ## 0.2.0
 
 A lap is one object: its laps.json fields plus `getSensor(key)`, which decodes that sensor on first use.

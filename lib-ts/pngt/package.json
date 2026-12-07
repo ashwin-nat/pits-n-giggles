@@ -1,6 +1,6 @@
 {
   "name": "@pits_n_giggles/pngt",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Reader for .pngt lap telemetry files recorded by Pits n' Giggles",
   "license": "MIT",
   "author": "Ashwin Natarajan",
@@ -49,7 +49,7 @@
     "prepack": "pnpm run build"
   },
   "dependencies": {
-    "fflate": "^0.8.4",
+    "fflate": "^0.8.3",
     "npyjs": "1.2.0"
   },
   "devDependencies": {

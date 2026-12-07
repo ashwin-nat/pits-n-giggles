@@ -9,7 +9,7 @@ importers:
   .:
     dependencies:
       fflate:
-        specifier: ^0.8.4
+        specifier: ^0.8.3
         version: 0.8.4
       npyjs:
         specifier: 1.2.0
