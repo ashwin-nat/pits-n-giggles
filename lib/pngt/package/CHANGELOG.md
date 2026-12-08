@@ -3,6 +3,11 @@
 Releases of the `pngt` package on PyPI. Changes to the file format itself are in the
 [format changelog](../CHANGELOG.md).
 
+## 0.3.1
+
+Documentation only: the docstrings of the public functions and methods describe every parameter, return
+value and error. No code changes.
+
 ## 0.3.0
 
 A lap is one object: its laps.json fields plus `get_sensor(key)`, which decodes that sensor on first use.

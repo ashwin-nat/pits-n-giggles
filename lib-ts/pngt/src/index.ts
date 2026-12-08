@@ -83,7 +83,13 @@ class Drivers implements Iterable<Driver> {
     this.#path = path;
   }
 
-  /** Throws DriverNotFoundError for an index the file doesn't list. */
+  /**
+   * The driver with a driver_index.
+   *
+   * @param driverIndex - The `driver_index` to look up.
+   * @returns The driver's drivers.json entry.
+   * @throws {@link DriverNotFoundError} if the file doesn't list the index.
+   */
   get(driverIndex: number): Driver {
     const driver = this.#byIndex.get(driverIndex);
     if (driver === undefined) {
@@ -92,6 +98,12 @@ class Drivers implements Iterable<Driver> {
     return driver;
   }
 
+  /**
+   * Whether the file lists a driver_index.
+   *
+   * @param driverIndex - The `driver_index` to look up.
+   * @returns true if the file lists the driver, with or without telemetry.
+   */
   has(driverIndex: number): boolean {
     return this.#byIndex.has(driverIndex);
   }
@@ -130,7 +142,7 @@ interface LapSource {
  * Every lap holds every key of PngtFile.sensors, plus lap_distance and lap_time_ms. Each lap() or laps() call
  * returns new Laps, so decoded arrays live as long as the Lap does.
  */
-class Lap implements LapRow {
+class Lap {
   declare readonly lap_number: number;
   declare readonly lap_time_ms: number | null;
   declare readonly valid: boolean;
@@ -156,10 +168,16 @@ class Lap implements LapRow {
   }
 
   /**
-   * The key's samples as a Float32Array of num_points, NaN where a sample has no value. null for a key the
-   * manifest doesn't list. The first call reads the lap from the file; each key is decoded once, and later calls
-   * return the same array. That array is a shared cache, so don't write to it. Throws CorruptedTelemetryError when the lap doesn't decode, and EntryTooLargeError for
-   * an entry that declares more than 256 MiB decompressed.
+   * One sensor's samples for this lap.
+   *
+   * The first call reads the lap from the file. Each key is decoded once, and later calls return the same
+   * array. That array is a shared cache, so don't write to it.
+   *
+   * @param key - A key of {@link PngtFile.sensors}, or `lap_distance` or `lap_time_ms`.
+   * @returns A Float32Array of `num_points` samples, NaN where a sample has no value, or null for a key the
+   * manifest doesn't list.
+   * @throws {@link CorruptedTelemetryError} if the lap doesn't decode.
+   * @throws {@link EntryTooLargeError} if the lap's entry declares more than 256 MiB decompressed.
    */
   getSensor(key: string): Float32Array | null {
     const cached = this.#arrays.get(key);
@@ -253,23 +271,41 @@ class PngtFile {
   }
 
   /**
-   * Whether the file holds telemetry for the driver: false for one it doesn't list, or whose telemetry is
-   * restricted and not stored.
+   * Whether the file holds telemetry for the driver.
+   *
+   * @param driver - The driver, as a `driver_index` or a {@link Driver} from {@link PngtFile.drivers}.
+   * @returns false for a driver the file doesn't list, or whose telemetry is restricted and not stored.
+   * @throws {@link SectionNotPresentError} if the file holds no lap telemetry.
    */
   isDriverAvailable(driver: number | Driver): boolean {
     this.#section();
     return this.#rows.has(driverIndexOf(driver));
   }
 
-  /** Whether lap() would return this lap. */
+  /**
+   * Whether {@link PngtFile.lap} would return this lap.
+   *
+   * @param driver - The driver, as a `driver_index` or a {@link Driver} from {@link PngtFile.drivers}.
+   * @param lap - The lap's `lap_number`, from 1.
+   * @returns true if the file holds telemetry for the lap.
+   * @throws {@link SectionNotPresentError} if the file holds no lap telemetry.
+   */
   isLapAvailable(driver: number | Driver, lap: number): boolean {
     this.#section();
     return this.#rows.get(driverIndexOf(driver))?.byNumber.has(lap) ?? false;
   }
 
   /**
-   * One lap, by driver_index or driver and lap_number, as a new Lap. Throws DriverNotFoundError for a driver the
-   * file doesn't list, LapNotFoundError for a lap it holds no telemetry for.
+   * One lap, by driver_index or driver and lap_number, as a new {@link Lap}.
+   * {@link PngtFile.isLapAvailable} checks first.
+   *
+   * @param driver - The driver, as a `driver_index` or a {@link Driver} from {@link PngtFile.drivers}.
+   * @param lap - The lap's `lap_number`, from 1.
+   * @returns The lap, as a new {@link Lap} on every call, so its decoded arrays live as long as you keep it.
+   * @throws {@link SectionNotPresentError} if the file holds no lap telemetry.
+   * @throws {@link DriverNotFoundError} if the file doesn't list the driver.
+   * @throws {@link LapNotFoundError} if the file holds no telemetry for the lap. Its `available` lists the
+   * laps it does.
    */
   lap(driver: number | Driver, lap: number): Lap {
     const driverIndex = this.#listed(driver);
@@ -282,8 +318,12 @@ class PngtFile {
   }
 
   /**
-   * A driver's laps with telemetry, in laps.json order, as new Laps. [] for a driver with none (restricted).
-   * Throws DriverNotFoundError for a driver the file doesn't list.
+   * A driver's laps with telemetry, in laps.json order.
+   *
+   * @param driver - The driver, as a `driver_index` or a {@link Driver} from {@link PngtFile.drivers}.
+   * @returns A new {@link Lap} per lap on every call. Empty for a driver with no telemetry (restricted).
+   * @throws {@link SectionNotPresentError} if the file holds no lap telemetry.
+   * @throws {@link DriverNotFoundError} if the file doesn't list the driver.
    */
   laps(driver: number | Driver): Lap[] {
     const rows = this.#rows.get(this.#listed(driver));
@@ -291,8 +331,11 @@ class PngtFile {
   }
 
   /**
-   * The session data section as stored, parsed, or null when the file has none. Its contents are the
-   * caller's to check. Throws MalformedSessionError if it is missing or not a JSON object.
+   * The session data section as stored, parsed. Its contents are the caller's to check.
+   *
+   * @returns The section's JSON object, or null when the file has none.
+   * @throws {@link MalformedSessionError} if the section is missing, or isn't a JSON object.
+   * @throws {@link EntryTooLargeError} if the section's entry declares more than 256 MiB decompressed.
    */
   sessionData(): Record<string, unknown> | null {
     const text = this.sessionDataText();
@@ -313,8 +356,12 @@ class PngtFile {
   }
 
   /**
-   * The session data section's text as stored, or null when the file has none. For a parser that keeps
-   * integers above 2^53 exact, which JSON.parse rounds. Throws MalformedSessionError if it is missing.
+   * The session data section's text as stored. For a parser that keeps integers above 2^53 exact, which
+   * `JSON.parse` rounds.
+   *
+   * @returns The section's text, or null when the file has none.
+   * @throws {@link MalformedSessionError} if the section is missing or unreadable.
+   * @throws {@link EntryTooLargeError} if the section's entry declares more than 256 MiB decompressed.
    */
   sessionDataText(): string | null {
     const entry = this.contents.session_data;
@@ -355,9 +402,20 @@ class PngtFile {
 export type { Drivers, Lap, PngtFile };
 
 /**
- * Opens a .pngt file, checking its header and metadata. The whole file is held in memory. Rejects with
- * NotAZipFileError, InvalidHeaderError, UnsupportedFormatError, UnsupportedVersionError,
- * InvalidManifestError or MalformedSessionError.
+ * Opens a .pngt file, checking its header and metadata. The whole file is held in memory. Rejects if the
+ * file can't be read as pngt.
+ *
+ * @param input - A File or other Blob, or the file's bytes.
+ * @param options - How to name the file in error messages.
+ * @returns The open {@link PngtFile}.
+ * @throws `TypeError` if the input isn't a Blob, an ArrayBuffer or a typed array.
+ * @throws {@link NotAZipFileError} if the file isn't a ZIP archive.
+ * @throws {@link InvalidHeaderError} if header.json is missing or invalid.
+ * @throws {@link UnsupportedFormatError} if header.json names a format other than pngt.
+ * @throws {@link UnsupportedVersionError} if this reader doesn't read the file's version.
+ * @throws {@link InvalidManifestError} if manifest.json is missing or invalid.
+ * @throws {@link MalformedSessionError} if the session, driver or lap metadata is missing or invalid.
+ * @throws {@link EntryTooLargeError} if a metadata entry declares more than 256 MiB decompressed.
  */
 export async function open(input: PngtInput, options: OpenOptions = {}): Promise<PngtFile> {
   const name = options.name ?? (isBlob(input) && "name" in input && typeof input.name === "string" && input.name

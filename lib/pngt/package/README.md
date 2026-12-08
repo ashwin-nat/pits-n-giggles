@@ -35,6 +35,6 @@ interpolating, resampling, and deciding whether a lap is complete enough are lef
 The [TypeScript reader](https://www.npmjs.com/package/@pits_n_giggles/pngt) has the same API and passes the same sample files.
 
 - Docs: <https://www.pitsngiggles.com/docs/pngt/>
-- Format spec: [SPEC.md](https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-py-v0.3.0/lib/pngt/SPEC.md)
-- Changelog: [CHANGELOG.md](https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-py-v0.3.0/lib/pngt/package/CHANGELOG.md)
+- Format spec: [SPEC.md](https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-py-v0.3.1/lib/pngt/SPEC.md)
+- Changelog: [CHANGELOG.md](https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-py-v0.3.1/lib/pngt/package/CHANGELOG.md)
 - Issues: <https://github.com/ashwin-nat/pits-n-giggles/issues/new?template=pngt.yml>

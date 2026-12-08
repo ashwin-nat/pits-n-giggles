@@ -140,10 +140,23 @@ class Lap(LapRow):
         return _open_npz(raw, self._file.manifest)
 
     def get_sensor(self, key: str) -> Optional[np.ndarray]:
-        """The key's samples as a read-only float32 array of num_points, NaN where a sample has no value.
-        None for a key the manifest doesn't list. The first call reads the lap from the file, so it raises
-        FileClosedError once the file is closed; each key is decoded once. Raises CorruptedTelemetryError
-        when the lap doesn't decode."""
+        """One sensor's samples for this lap.
+
+        The first call reads the lap from the file. Each key is decoded once, and later calls return the
+        same array.
+
+        Args:
+            key: A key of `PngtFile.sensors`, or `lap_distance` or `lap_time_ms`.
+
+        Returns:
+            A read-only float32 array of `num_points` samples, NaN where a sample has no value, or None
+                for a key the manifest doesn't list.
+
+        Raises:
+            FileClosedError: If the lap hasn't been read yet and the file is closed.
+            CorruptedTelemetryError: If the lap doesn't decode.
+            EntryTooLargeError: If the lap's entry declares more than 256 MiB decompressed.
+        """
         if key in self._arrays:
             return self._arrays[key]
         manifest = self._file.manifest
@@ -191,6 +204,10 @@ class PngtFile:
         self.close()
 
     def close(self) -> None:
+        """Closes the file. Calling it again does nothing.
+
+        Laps already read keep their data, but a read that needs the file raises `FileClosedError`.
+        """
         self._closed = True
         self._zf.close()
 
@@ -214,19 +231,54 @@ class PngtFile:
         return self._section().manifest
 
     def is_driver_available(self, driver: Union[int, Driver]) -> bool:
-        """Whether the file holds telemetry for the driver: False for one it doesn't list, or whose
-        telemetry is restricted and not stored."""
+        """Whether the file holds telemetry for the driver.
+
+        Args:
+            driver: The driver, as a `driver_index` or a `Driver` from `PngtFile.drivers`.
+
+        Returns:
+            False for a driver the file doesn't list, or whose telemetry is restricted and not stored.
+
+        Raises:
+            SectionNotPresentError: If the file holds no lap telemetry.
+        """
         self._section()
         return _driver_index(driver) in self._rows
 
     def is_lap_available(self, driver: Union[int, Driver], lap: int) -> bool:
-        """Whether lap() would return this lap."""
+        """Whether `PngtFile.lap()` would return this lap.
+
+        Args:
+            driver: The driver, as a `driver_index` or a `Driver` from `PngtFile.drivers`.
+            lap: The lap's `lap_number`, from 1.
+
+        Returns:
+            True if the file holds telemetry for the lap.
+
+        Raises:
+            SectionNotPresentError: If the file holds no lap telemetry.
+        """
         self._section()
         return lap in self._rows.get(_driver_index(driver), {})
 
     def lap(self, driver: Union[int, Driver], lap: int) -> Lap:
-        """One lap, by driver_index or driver and lap_number, as a new Lap. Raises DriverNotFoundError for a
-        driver the file doesn't list, LapNotFoundError for a lap it holds no telemetry for."""
+        """One lap, by driver_index or driver and lap_number, as a new `Lap`.
+
+        `PngtFile.is_lap_available()` checks first.
+
+        Args:
+            driver: The driver, as a `driver_index` or a `Driver` from `PngtFile.drivers`.
+            lap: The lap's `lap_number`, from 1.
+
+        Returns:
+            The lap, as a new `Lap` on every call, so its decoded arrays live as long as you keep it.
+
+        Raises:
+            SectionNotPresentError: If the file holds no lap telemetry.
+            DriverNotFoundError: If the file doesn't list the driver.
+            LapNotFoundError: If the file holds no telemetry for the lap. Its `available` lists the laps
+                it does.
+        """
         driver_index = self._listed(driver)
         rows = self._rows.get(driver_index, {})
         if lap not in rows:
@@ -234,15 +286,34 @@ class PngtFile:
         return Lap(rows[lap], self, driver_index)
 
     def laps(self, driver: Union[int, Driver]) -> list[Lap]:
-        """A driver's laps with telemetry, in laps.json order, as new Laps. [] for a driver with none
-        (restricted). Raises DriverNotFoundError for a driver the file doesn't list."""
+        """A driver's laps with telemetry, in laps.json order.
+
+        Args:
+            driver: The driver, as a `driver_index` or a `Driver` from `PngtFile.drivers`.
+
+        Returns:
+            A new `Lap` per lap on every call. Empty for a driver with no telemetry (restricted).
+
+        Raises:
+            SectionNotPresentError: If the file holds no lap telemetry.
+            DriverNotFoundError: If the file doesn't list the driver.
+        """
         driver_index = self._listed(driver)
         return [Lap(row, self, driver_index) for row in self._rows.get(driver_index, {}).values()]
 
     def session_data(self) -> Optional[dict]:
-        """The session_data section as stored, parsed, or None when the file has none. Its contents
-        are the caller's to check. Raises MalformedSessionError if it is missing or not a JSON object,
-        and FileClosedError once the file is closed."""
+        """The session_data section as stored, parsed.
+
+        Its contents are the caller's to check.
+
+        Returns:
+            The section's JSON object, or None when the file has none.
+
+        Raises:
+            FileClosedError: If the file has the section and is closed.
+            MalformedSessionError: If the section is missing, or isn't a JSON object.
+            EntryTooLargeError: If the section's entry declares more than 256 MiB decompressed.
+        """
         entry = self.contents.session_data
         if entry is None:
             return None
@@ -269,10 +340,26 @@ class PngtFile:
 # -------------------------------------- FUNCTIONS ----------------------------------------------------------------------
 
 def open(path: Union[Path, str]) -> PngtFile:  # pylint: disable=redefined-builtin
-    """Opens a .pngt file for reading, checking its header and metadata. Raises NotAZipFileError/
-    InvalidHeaderError/UnsupportedFormatError/UnsupportedVersionError/InvalidManifestError/
-    MalformedSessionError. Any read raises EntryTooLargeError for an entry that declares more than
-    256 MiB decompressed."""
+    """Opens a .pngt file for reading, checking its header and metadata.
+
+    Close the `PngtFile`, or use it as a context manager.
+
+    Args:
+        path: The file's path.
+
+    Returns:
+        The open `PngtFile`.
+
+    Raises:
+        OSError: If the path can't be opened, such as `FileNotFoundError`.
+        NotAZipFileError: If the file isn't a ZIP archive.
+        InvalidHeaderError: If header.json is missing or invalid.
+        UnsupportedFormatError: If header.json names a format other than pngt.
+        UnsupportedVersionError: If this reader doesn't read the file's version.
+        InvalidManifestError: If manifest.json is missing or invalid.
+        MalformedSessionError: If the session, driver or lap metadata is missing or invalid.
+        EntryTooLargeError: If a metadata entry declares more than 256 MiB decompressed.
+    """
     return PngtFile(path)
 
 

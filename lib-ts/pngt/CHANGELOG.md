@@ -3,6 +3,12 @@
 Releases of the `@pits_n_giggles/pngt` package on npm. Changes to the file format itself are in the
 [format changelog](../../lib/pngt/CHANGELOG.md).
 
+## 0.2.2
+
+Documentation only: the doc comments of the public functions and methods describe every parameter, return
+value and error. `Lap`'s declaration no longer says it implements `LapRow`, a type the package doesn't
+export. Its properties are unchanged, and so is the code.
+
 ## 0.2.1
 
 - Accepts fflate 0.8.3 again (`^0.8.3`). 0.2.0 required 0.8.4, released the same day, which projects that only
