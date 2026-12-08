@@ -39,12 +39,13 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List
 
+import orjson
 from pydantic import ValidationError
 from quart import url_for
 from watchfiles import awatch
 
 from lib.file_discovery import watch_filter
-from lib.pngt import (DriverNotFoundError, PngtError, read_lap_npz_bytes,
+from lib.pngt import (LapNotFoundError, PngtError, read_lap_telemetry,
                       rename_session)
 
 from .lap_analyzer_api import (RenameSessionRequest, api_error,
@@ -124,15 +125,14 @@ def _check_telemetry_driver(entry: PngtSessionEntry, driver_index: int) -> None:
             'TELEMETRY_RESTRICTED', f'Driver {driver_index} has restricted telemetry', HTTPStatus.FORBIDDEN)
 
 
-def _read_lap_npz(
+def _read_lap_json(
     server: "WebServer", entry: PngtSessionEntry, driver_index: int, lap_number: int,
 ) -> bytes:
+    """The lap decoded by lib/pngt, as a JSON object of float32 arrays by key, null for a missing sample."""
     full_path = server.m_session_dir / entry.rel_path
     try:
-        return read_lap_npz_bytes(full_path, driver_index, lap_number)
-    except DriverNotFoundError as exc:
-        # Raised for any missing drivers/{i}/lap_{n}.npz entry, driver or lap alike;
-        # the driver is already validated by _check_telemetry_driver(), so it's the lap.
+        arrays = read_lap_telemetry(full_path, driver_index, lap_number)
+    except LapNotFoundError as exc:
         raise _TelemetryRequestError(
             'LAP_NOT_FOUND', f'Lap {lap_number} not recorded for driver {driver_index}', HTTPStatus.NOT_FOUND
         ) from exc
@@ -141,6 +141,8 @@ def _read_lap_npz(
         raise _TelemetryRequestError(
             'INTERNAL_ERROR', 'Failed to read telemetry from the recording', HTTPStatus.INTERNAL_SERVER_ERROR
         ) from exc
+    # orjson writes each float32 as its shortest text, which reads back to the same float32, and NaN as null.
+    return orjson.dumps(arrays, option=orjson.OPT_SERIALIZE_NUMPY)
 
 
 def _update_cached_session_name(session_id: str, new_name: str) -> None:
@@ -212,12 +214,12 @@ def define_lap_analyzer_routes(server: "WebServer") -> None:
     async def apiLapAnalyzerSessions():
         await _cache_ready.wait()
         await wait_for_session_cache()
-        # "Sessions with no recorded laps are excluded" (API spec) -- laps_count is
+        # "Sessions with no recorded laps are excluded" (API spec) -- laps.count is
         # the file's own authoritative total across all drivers, not recomputed here.
         links = _recording_links()
         sessions = [
             session_to_api(entry, links.get(entry.rel_path)) for entry in _sessions_cache
-            if entry.session.laps_count > 0
+            if entry.session.laps.count > 0
         ]
         return server.jsonify(sessions), HTTPStatus.OK
 
@@ -229,7 +231,7 @@ def define_lap_analyzer_routes(server: "WebServer") -> None:
         links = _recording_links()
         summaries = [
             session_summary_to_api(entry, links.get(entry.rel_path))
-            for entry in _sessions_cache if entry.session.laps_count > 0
+            for entry in _sessions_cache if entry.session.laps.count > 0
         ]
         return server.jsonify(summaries), HTTPStatus.OK
 
@@ -301,18 +303,18 @@ def define_lap_analyzer_routes(server: "WebServer") -> None:
         # an error, matching LocalFileProvider's getLaps() behaviour.
         return server.jsonify(driver_laps_to_api(entry, driver_index)), HTTPStatus.OK
 
-    @server.http_route('/lap-analyzer/api/v1/telemetry/<session_id>/<int:driver_index>/<int:lap_number>')
+    @server.http_route_compressed('/lap-analyzer/api/v1/telemetry/<session_id>/<int:driver_index>/<int:lap_number>')
     async def apiLapAnalyzerTelemetry(session_id: str, driver_index: int, lap_number: int):
-        # The lap's .npz verbatim: clients decode it themselves (one float32 array per
-        # sensor, NaN for a missing sample), so no JSON conversion or sensor filtering.
+        # Decoded here, whatever the file's format version: a JSON array of float32 values per sensor,
+        # null for a missing sample. Every sensor, so a client fetches each lap once.
         await _cache_ready.wait()
         try:
             entry = _resolve_telemetry_session(session_id)
             _check_telemetry_driver(entry, driver_index)
-            npz = _read_lap_npz(server, entry, driver_index, lap_number)
+            body = await asyncio.to_thread(_read_lap_json, server, entry, driver_index, lap_number)
         except _TelemetryRequestError as exc:
             return api_error(exc.code, exc.message), exc.status
-        return npz, HTTPStatus.OK, {'Content-Type': 'application/octet-stream'}
+        return body, HTTPStatus.OK, {'Content-Type': 'application/json'}
 
     @server.http_route('/lap-analyzer/api/v1/sessions/<session_id>/name', methods=['PATCH'])
     async def apiLapAnalyzerRenameSession(session_id: str):

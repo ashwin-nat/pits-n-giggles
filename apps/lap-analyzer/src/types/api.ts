@@ -55,8 +55,8 @@ export interface Lap {
   valid: boolean;
   tyreCompound: string;
   tyreLaps: number;
-  pitInLap: boolean;
-  pitOutLap: boolean;
+  pitInLap: boolean | null; // null in version 1 files, which don't record pit laps
+  pitOutLap: boolean | null;
   ersHarvestLimitJ: number | null; // null in recordings made before this field existed
   isGood: boolean;
   // Whether the recording covers the lap start to finish; absent for local files.

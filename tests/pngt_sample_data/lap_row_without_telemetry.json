@@ -1,0 +1,189 @@
+{
+  "description": "Driver 0's laps.json lists laps 1 and 2, but lap 1 has no .npz. Readers list only lap 2, the session best",
+  "contents": {
+    "lap_telemetry": true,
+    "session_data": null
+  },
+  "session_data": null,
+  "version": 2,
+  "session": {
+    "session_uid": "8723641095837261824",
+    "session_name": "Sample session",
+    "session_type": "Race",
+    "app_version": "sample",
+    "game_year": 25,
+    "formula": "F1 Modern",
+    "game_version": "1.0",
+    "timestamp": "2026-12-04T10:00:00+00:00",
+    "track": {
+      "id": 10,
+      "name": "Spa"
+    },
+    "track_length_m": 7004,
+    "player_index": 0,
+    "sector_starts_m": [2000.5, 4500.25],
+    "ers_max_capacity_j": 4000000.0,
+    "laps": {
+      "count": 3,
+      "session_best": {
+        "driver_index": 0,
+        "lap_number": 2,
+        "lap_time_ms": 89500
+      }
+    }
+  },
+  "sensors": {
+    "speed": {
+      "label": "Speed",
+      "unit": "u",
+      "type": "continuous",
+      "should_display": true,
+      "range": null
+    },
+    "throttle": {
+      "label": "Throttle",
+      "unit": "u",
+      "type": "continuous",
+      "should_display": true,
+      "range": [0, 100]
+    },
+    "gear": {
+      "label": "Gear",
+      "unit": "",
+      "type": "discrete",
+      "should_display": true,
+      "range": null
+    },
+    "tyre_temp.surface.fl": {
+      "label": "Tyre_Temp Surface Fl",
+      "unit": "u",
+      "type": "continuous",
+      "should_display": false,
+      "range": null
+    }
+  },
+  "drivers": [
+    {
+      "driver_index": 0,
+      "name": "Driver A",
+      "team": "Team A",
+      "car_number": 1,
+      "nationality": null,
+      "platform": null,
+      "is_telemetry_public": true
+    },
+    {
+      "driver_index": 1,
+      "name": "Driver B",
+      "team": "Team B",
+      "car_number": 22,
+      "nationality": "NL",
+      "platform": "Steam",
+      "is_telemetry_public": true
+    }
+  ],
+  "laps": {
+    "0": [
+      {
+        "lap_number": 2,
+        "tyre_compound": "Soft",
+        "tyre_laps": 3,
+        "num_points": 8,
+        "is_good": true,
+        "lap_time_ms": 89500,
+        "ers_harvest_limit_j": 2000000.0,
+        "sector_ends_ms": [30000, 60000],
+        "start_distance_m": 18.75,
+        "end_distance_m": 206.25,
+        "max_gap_m": 31.25,
+        "valid": true,
+        "pit_in_lap": true,
+        "pit_out_lap": false
+      }
+    ],
+    "1": [
+      {
+        "lap_number": 1,
+        "tyre_compound": "Soft",
+        "tyre_laps": 3,
+        "num_points": 8,
+        "is_good": false,
+        "lap_time_ms": 91250,
+        "ers_harvest_limit_j": 2000000.0,
+        "sector_ends_ms": [30000, 60000],
+        "start_distance_m": 0.5,
+        "end_distance_m": 280.5,
+        "max_gap_m": 40.0,
+        "valid": false,
+        "pit_in_lap": false,
+        "pit_out_lap": false
+      }
+    ]
+  },
+  "telemetry": {
+    "0/2": {
+      "lap_distance": {
+        "values": [-12.5, 18.75, 50.0, 81.25, 112.5, 143.75, 175.0, 206.25],
+        "written": [-12.5, 18.75, 50.0, 81.25, 112.5, 143.75, 175.0, 206.25],
+        "bound": 0.005
+      },
+      "lap_time_ms": {
+        "values": [3.0, 19.0, 35.0, 51.0, 67.0, 83.0, 99.0, 115.0],
+        "written": [3.0, 19.0, 35.0, 51.0, 67.0, 83.0, 99.0, 115.0],
+        "bound": 0.5
+      },
+      "speed": {
+        "values": [180.0, 186.0, 187.0, 181.0, 174.0, 173.0, 178.0, 185.0],
+        "written": [180.0, 186.14273, 186.63788, 181.03018, 174.47534, 172.99985, 177.96027, 184.796],
+        "bound": 0.5
+      },
+      "throttle": {
+        "values": [60.0, 73.4, 86.7, 100.0, 100.0, 100.0, 100.0, 100.0],
+        "written": [60.0, 73.37, 86.74, 100.0, 100.0, 100.0, 100.0, 100.0],
+        "bound": 0.05
+      },
+      "gear": {
+        "values": [3.0, 3.0, 4.0, 4.0, 5.0, 5.0, 6.0, 6.0],
+        "written": [3.0, 3.0, 4.0, 4.0, 5.0, 5.0, 6.0, 6.0],
+        "bound": 0.5
+      },
+      "tyre_temp.surface.fl": {
+        "values": [95.0, 96.0, 97.0, 98.0, 99.0, 100.0, 101.0, 102.0],
+        "written": [95.0, 96.0, 97.0, 98.0, 99.0, 100.0, 101.0, 102.0],
+        "bound": 0.5
+      }
+    },
+    "1/1": {
+      "lap_distance": {
+        "values": [0.5, 40.5, 80.5, 120.5, 160.5, 200.5, 240.5, 280.5],
+        "written": [0.5, 40.5, 80.5, 120.5, 160.5, 200.5, 240.5, 280.5],
+        "bound": 0.005
+      },
+      "lap_time_ms": {
+        "values": [3.0, 19.0, 35.0, 51.0, 67.0, 83.0, 99.0, 115.0],
+        "written": [3.0, 19.0, 35.0, 51.0, 67.0, 83.0, 99.0, 115.0],
+        "bound": 0.5
+      },
+      "speed": {
+        "values": [180.0, 186.0, 187.0, 181.0, 174.0, 173.0, 178.0, 185.0],
+        "written": [180.0, 186.14273, 186.63788, 181.03018, 174.47534, 172.99985, 177.96027, 184.796],
+        "bound": 0.5
+      },
+      "throttle": {
+        "values": [60.0, 73.4, 86.7, 100.0, 100.0, 100.0, 100.0, 100.0],
+        "written": [60.0, 73.37, 86.74, 100.0, 100.0, 100.0, 100.0, 100.0],
+        "bound": 0.05
+      },
+      "gear": {
+        "values": [3.0, 3.0, 4.0, 4.0, 5.0, 5.0, 6.0, 6.0],
+        "written": [3.0, 3.0, 4.0, 4.0, 5.0, 5.0, 6.0, 6.0],
+        "bound": 0.5
+      },
+      "tyre_temp.surface.fl": {
+        "values": [95.0, 96.0, 97.0, 98.0, 99.0, 100.0, 101.0, 102.0],
+        "written": [95.0, 96.0, 97.0, 98.0, 99.0, 100.0, 101.0, 102.0],
+        "bound": 0.5
+      }
+    }
+  }
+}

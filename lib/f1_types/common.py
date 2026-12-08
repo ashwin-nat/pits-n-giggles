@@ -636,6 +636,9 @@ class Nationality(F1RawValueEnum):
     Barbadian = 85
     Welsh = 86
     Vietnamese = 87
+    Algerian = 88
+    Bosnian = 89
+    Filipino = 90
     UNDECLARED = -1
 
     def __str__(self) -> str:

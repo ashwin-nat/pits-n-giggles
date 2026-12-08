@@ -31,6 +31,7 @@ poetry run pytest tests/tests_session_state/ -rx -q             # list the known
 | `tests_lap_boundaries.py` | Lap boundaries: which samples the lap recorder keeps, and under which lap |
 | `tests_flashbacks.py` | Flashbacks across the lap recorder, the delta manager and the per-lap snapshots |
 | `tests_lap_rebaseline.py` | Per-lap re-baseline: the lap-0 snapshot, a stint's starting wear, the per-lap stats |
+| `tests_pit_laps.py` | Pit laps: which recorded laps are flagged as in-laps and out-laps |
 | `tests_tyre_change.py` | Tyre change: pending set changes, the tyre set history, flashbacks across it |
 | `tests_frame_gate_scenarios.py` | Frame gate: several packets of one type on one frame |
 | `tests_session_handling.py` | Session handling: the session UID gate, the same-UID restart check, the saves they request |

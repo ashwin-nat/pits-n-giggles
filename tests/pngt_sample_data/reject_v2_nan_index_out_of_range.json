@@ -1,0 +1,6 @@
+{
+  "description": "A v2 lap's `speed.nan.npy` points past the end of `speed`",
+  "error": "CorruptedTelemetryError",
+  "at": "lap",
+  "lap": "0/1"
+}

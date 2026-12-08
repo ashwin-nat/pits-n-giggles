@@ -250,17 +250,20 @@ def run_lap_analyzer(base_url: str) -> None:
 
     first_lap_number = laps[0].get("lapNumber") if laps else None
 
-    print(f"\n[LA-6] GET /telemetry/<id>/<index>/<lap> — expect 200 + raw .npz bytes (lap={first_lap_number!r})")
+    print(f"\n[LA-6] GET /telemetry/<id>/<index>/<lap> — expect 200 + gzipped JSON arrays (lap={first_lap_number!r})")
     if first_id and first_driver_index is not None and first_lap_number is not None:
         try:
             r = _get(session, f"{base_url}/telemetry/{first_id}/{first_driver_index}/{first_lap_number}")
             ok = r.status_code == 200
-            _check("GET /telemetry/... returns 200 with a zip (.npz) body",
-                  ok and r.content[:2] == b"PK", f"got {r.status_code}, first bytes {r.content[:4]!r}")
+            arrays = r.json() if ok else {}
+            ok = (ok and r.headers.get("Content-Encoding") == "gzip" and "lap_distance" in arrays
+                  and all(v is None or isinstance(v, (int, float)) for values in arrays.values() for v in values))
+            _check("GET /telemetry/... returns 200 with gzipped JSON arrays of numbers or null",
+                  ok, f"got {r.status_code}, Content-Encoding {r.headers.get('Content-Encoding')!r}")
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            _check("GET /telemetry/... returns 200 with a zip (.npz) body", False, str(exc))
+            _check("GET /telemetry/... returns 200 with gzipped JSON arrays of numbers or null", False, str(exc))
     else:
-        _check("GET /telemetry/... returns 200 with a zip (.npz) body", False,
+        _check("GET /telemetry/... returns 200 with gzipped JSON arrays of numbers or null", False,
               "no session id / driver index / lap number available")
 
     print("\n[LA-7] GET /telemetry/... for an unknown lap — expect 404 LAP_NOT_FOUND")

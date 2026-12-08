@@ -1,0 +1,13 @@
+{
+  "description": "v2, `contents.lap_telemetry` is null: session data only, no session, drivers or laps",
+  "contents": {
+    "lap_telemetry": false,
+    "session_data": "session_data/sample.json"
+  },
+  "session_data": {
+    "race_info": {
+      "laps": 2
+    },
+    "note": "opaque to the format"
+  }
+}

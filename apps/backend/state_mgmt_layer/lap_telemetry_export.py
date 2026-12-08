@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Optional, Tuple
 from lib.config import LapAnalyzerSettings
 from lib.f1_types import CarStatusData, PacketSessionData
 from lib.pngt import (MANDATORY_TELEMETRY_KEYS, CompletedLap, DriverExportData,
-                      DriverRecord, SensorConfig, SessionMetadata, TrackInfo)
+                      DriverRecord, Sensor, SessionMetadata, Track)
 
 from .data_per_driver.telemetry_recorder.telemetry_recorder import F1_SENSORS
 
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 # -------------------------------------- FUNCTIONS ----------------------------------------------------------------------
 
-def selected_sensors(settings: LapAnalyzerSettings) -> list[SensorConfig]:
+def selected_sensors(settings: LapAnalyzerSettings) -> list[Sensor]:
     """Configs of the sensors the user enabled. Empty means don't save."""
     if not settings.enable:
         return []
@@ -70,7 +70,7 @@ def build_lap_telemetry_write_args(
     session_state: "SessionState",
     dest_path: Path,
     lap_analyzer_settings: LapAnalyzerSettings,
-) -> Tuple[Path, SessionMetadata, list[SensorConfig], list[DriverRecord], dict[int, DriverExportData]]:
+) -> Tuple[Path, SessionMetadata, list[Sensor], list[DriverRecord], dict[int, DriverExportData]]:
     """Builds write_session()'s args from session_state -- F1-specific identity data
     the format-agnostic writer has no access to. Cheap (dict/list construction only)
 
@@ -108,7 +108,7 @@ def build_lap_telemetry_write_args(
         formula=str(session_info.m_formula or ""),
         game_version=session_state.m_game_version or "",
         timestamp=datetime.now().astimezone().isoformat(),  # export time, not session start (untracked)
-        track=TrackInfo(
+        track=Track(
             id=session_info.m_track.value if session_info.m_track else 0,
             name=str(session_info.m_track or ""),
         ),

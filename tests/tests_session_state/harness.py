@@ -389,12 +389,12 @@ class PlayerCar:
             await self.manager.inject(self.packets.participants(player("Player"), session_uid=self.session_uid))
 
     async def baseline(self, status: LapData.DriverStatus, distance: float, *, fuel: float, wear: float,
-                       fitted_idx: int) -> None:
+                       fitted_idx: int, in_pits: bool = False) -> None:
         """Every packet copy the lap-0 snapshot needs, on lap 1 in status at distance: the snapshot is taken with
         fuel and wear, and the tyre stint on fitted_idx starts from it. Call after session()."""
         with allure.step(f"Lap-0 baseline: {status.name} at {distance}, fuel {fuel} kg, wear {wear}%, "
                          f"set {fitted_idx}"):
-            await self.drive(status, 1, distance)
+            await self.drive(status, 1, distance, in_pits=in_pits)
             await self.speed(0)
             await self.car_status(fuel=fuel)
             if self.packets.packet_format >= 2026:
@@ -402,7 +402,7 @@ class PlayerCar:
             await self.car_damage(wear)
             await self.tyre_sets(fitted_idx)
             await self._session_packet()     # the max safety car status, for a driver with a position and a name
-            await self.drive(status, 1, distance)      # lap-0 snapshot
+            await self.drive(status, 1, distance, in_pits=in_pits)      # lap-0 snapshot
             await self.tyre_sets(fitted_idx)            # the stint starts from it
         assert 0 in self.driver.m_per_lap_snapshots
         assert self.stints() == [(fitted_idx, [(0, wear)])]
@@ -439,20 +439,24 @@ class PlayerCar:
             session_uid=self.session_uid, session_type=self.session_type, track=self.track, total_laps=5,
             track_length=LAP_TRACK_LENGTHS[self.track]))
 
-    async def drive(self, status: LapData.DriverStatus, lap: int, *distances: float) -> None:
-        """One LAP_DATA per distance, in status on lap."""
-        with allure.step(f"{status.name} lap {lap}: {', '.join(str(d) for d in distances)}"):
+    async def drive(self, status: LapData.DriverStatus, lap: int, *distances: float, in_pits: bool = False) -> None:
+        """One LAP_DATA per distance, in status on lap. in_pits sends the PITTING pit status."""
+        where = " in the pits" if in_pits else ""
+        pit_status = (LapData.PitStatus.PITTING if in_pits else LapData.PitStatus.NONE).value
+        with allure.step(f"{status.name} lap {lap}{where}: {', '.join(str(d) for d in distances)}"):
             for packet in self.packets.drive(0, lap=lap, distances=list(distances), session_uid=self.session_uid,
-                                             status=status):
+                                             status=status, pit_status=pit_status):
                 await self.manager.inject(packet)
 
     async def flashback(self, status: LapData.DriverStatus, lap: int, distance: float,
-                        overall_frame: Optional[int] = None) -> None:
+                        overall_frame: Optional[int] = None, in_pits: bool = False) -> None:
         """A FLBK event, on overall_frame if given, then the LAP_DATA the car lands in: status, on lap, at distance.
         The landing's frame goes back to just after the flashback's target frame. Its overall frame keeps counting
         up."""
         with allure.step(f"Flashback, landing {status.name} lap {lap} at {distance}"):
-            await flashback(self.manager, self.packets, car(0, lap=lap, lap_distance=distance, status=status),
+            pit_status = (LapData.PitStatus.PITTING if in_pits else LapData.PitStatus.NONE).value
+            await flashback(self.manager, self.packets,
+                            car(0, lap=lap, lap_distance=distance, status=status, pit_status=pit_status),
                             self.session_uid, overall_frame)
 
     def completed_laps(self) -> Dict[int, List[float]]:
@@ -464,6 +468,12 @@ class PlayerCar:
         """The lap recorder's in-progress lap as (lap number, lap distances), or None if it holds no samples."""
         lap = self.driver.m_tel_rec.export().in_progress_lap
         return None if lap is None else (lap.metadata.lap_number, _distances(lap.telemetry["lap_distance"]))
+
+    def pit_flags(self) -> Dict[int, Tuple[bool, bool]]:
+        """(pit_in_lap, pit_out_lap) as a save would write them, per lap number, the in-progress lap included."""
+        export = self.driver.exportTelemetry()
+        laps = [*export.completed_laps, *([export.in_progress_lap] if export.in_progress_lap else [])]
+        return {lap.metadata.lap_number: (lap.metadata.pit_in_lap, lap.metadata.pit_out_lap) for lap in laps}
 
     def fuel(self, lap: int) -> float:
         """Fuel in the per-lap snapshot of lap, in kg to 0.001."""

@@ -31,12 +31,13 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from apps.dev_tools import pngt_sensor_encoding as tool
 from apps.dev_tools.pngt_sensor_encoding import (Candidate, SensorStats,
-                                                 collect_stats, decode,
-                                                 encode, evaluate,
+                                                 collect_stats, evaluate,
                                                  suggest_scale)
-from lib.pngt import (CompletedLap, DriverExportData, DriverRecord,
-                      LapMetadata, SensorConfig, SensorType, SessionMetadata,
-                      TrackInfo, write_session)
+from lib.pngt import (DEFAULT_ENCODING, CompletedLap, DriverExportData, DriverRecord,
+                      LapMetadata, Sensor, SensorType, SessionMetadata,
+                      Track, write_session)
+from lib.pngt.reader import decode_array as decode
+from lib.pngt.writer import encode_array as encode
 
 pytestmark = [allure.epic("Dev tools"), allure.feature("pngt sensor encoding estimator")]
 
@@ -53,9 +54,11 @@ def _write_pngt(path, laps):
     """A one-driver .pngt whose laps hold `widget_speed` (continuous) and `gizmo_state` (discrete)."""
     session = SessionMetadata(session_uid=1, session_name="Test", session_type="race", app_version="0.0.1-test",
                               game_year=2026, formula="F1", game_version="1.00",
-                              timestamp="2024-06-01T14:32:00Z", track=TrackInfo(id=999, name="Fake Circuit"))
-    sensors = [SensorConfig(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS),
-               SensorConfig(key="gizmo_state", label="Gizmo State", unit="", type=SensorType.DISCRETE)]
+                              timestamp="2024-06-01T14:32:00Z", track=Track(id=999, name="Fake Circuit"))
+    sensors = [Sensor(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS,
+                            encoding=DEFAULT_ENCODING),
+               Sensor(key="gizmo_state", label="Gizmo State", unit="", type=SensorType.DISCRETE,
+                            encoding=DEFAULT_ENCODING)]
     drivers = [DriverRecord(driver_index=1, name="Test Driver A", team="Nullteam",
                             car_number=44, nationality=None, platform=None)]
     completed = [
@@ -87,10 +90,11 @@ def _lap_telemetry(samples=200, seed=0):
 @allure.title("Round trip at order {order} stays within half a step")
 @pytest.mark.parametrize("order", [0, 1, 2])
 def test_round_trip_within_half_step(order):
-    """Smooth float data encoded at a 0.01 scale decodes to within 0.005 of the original at every order."""
+    """Smooth float data encoded at a 0.01 scale decodes to within 0.005 of the original at every order, plus
+    the float32 rounding of the decoded value."""
     values = np.linspace(-300.0, 450.0, 1000) + np.sin(np.arange(1000)) * 0.3
     decoded = decode(encode(values, 0.01, order), 0.01, order)
-    assert np.max(np.abs(decoded - values)) <= 0.005 + 1e-9
+    assert np.all(np.abs(decoded - values) <= 0.005 + np.spacing(np.float32(values)) / 2 + 1e-9)
 
 
 @allure.story("Encode and decode")
@@ -112,7 +116,7 @@ def test_nan_forward_fill():
 
 
 @allure.story("Encode and decode")
-@allure.title("A value that doesn't fit in int32 makes encode() return None")
+@allure.title("A value that doesn't fit in int32 makes encode_array() return None")
 def test_encode_overflow_returns_none():
     """A value larger than int32 at the given scale is reported as an overflow, not wrapped."""
     assert encode(np.array([3.0e9]), 1.0, 0) is None

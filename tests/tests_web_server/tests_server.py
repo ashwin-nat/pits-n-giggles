@@ -21,9 +21,12 @@
 # SOFTWARE.
 # pylint: skip-file
 
+import gzip
 import logging
+from http import HTTPStatus
 from unittest.mock import AsyncMock, MagicMock
 
+import allure
 import pytest
 
 from lib.logger import PngLogger
@@ -31,6 +34,8 @@ from lib.web_server.client_types import ClientType
 from lib.web_server.server import BaseWebServer
 
 # ----------------------------------------------------------------------------------------------------------------------
+
+pytestmark = [allure.epic("Web app"), allure.feature("Base web server")]
 
 logging.setLoggerClass(PngLogger)
 
@@ -47,6 +52,7 @@ def _make_server(**kwargs) -> BaseWebServer:
     return BaseWebServer(**defaults)
 
 
+@allure.story("Construction and helpers")
 class TestBaseWebServer:
 
     def test_constructor_stores_port(self):
@@ -160,3 +166,61 @@ class TestBaseWebServer:
     def test_validate_int_get_request_param_invalid_values(self, value):
         server = _make_server()
         assert server.validate_int_get_request_param(value, "param") is not None
+
+
+# ---- http_route_compressed -------------------------------------------------------------------------------------------
+
+_LAP = b'{"speed": [' + b"287.5," * 1000 + b"0]}"
+
+
+def _compressed_server() -> BaseWebServer:
+    server = _make_server()
+
+    @server.http_route_compressed("/lap")
+    async def lap():
+        return _LAP, HTTPStatus.OK, {"Content-Type": "application/json"}
+
+    @server.http_route_compressed("/missing")
+    async def missing():
+        return {"error": "Not found"}, HTTPStatus.NOT_FOUND
+
+    return server
+
+
+@pytest.mark.parametrize("accept_encoding, gzipped", [
+    ("gzip, deflate, br", True),
+    ("*", True),
+    ("identity", False),
+    ("gzip;q=0", False),
+    (None, False),
+])
+@allure.title("A compressed route answers Accept-Encoding {accept_encoding} gzipped: {gzipped}")
+@allure.story("Compressed routes")
+async def test_compressed_route_gzips_only_when_accepted(accept_encoding, gzipped):
+    """GET a compressed route's 200 response with various Accept-Encoding headers.
+
+    Expected: the body gzipped with Content-Encoding and a matching Content-Length when the client accepts gzip,
+    the plain body otherwise, and Vary: Accept-Encoding either way."""
+    headers = {} if accept_encoding is None else {"Accept-Encoding": accept_encoding}
+    response = await _compressed_server().m_app.test_client().get("/lap", headers=headers)
+    body = await response.get_data()
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.headers.get("Content-Encoding") == ("gzip" if gzipped else None)
+    assert (gzip.decompress(body) if gzipped else body) == _LAP
+    assert response.content_length == len(body)
+    assert "Accept-Encoding" in response.vary
+
+
+@allure.title("A compressed route leaves an error response uncompressed")
+@allure.story("Compressed routes")
+async def test_compressed_route_leaves_errors_alone():
+    """GET a compressed route that answers 404, accepting gzip.
+
+    Expected: the JSON error body as it is, no Content-Encoding, and Vary: Accept-Encoding."""
+    response = await _compressed_server().m_app.test_client().get("/missing", headers={"Accept-Encoding": "gzip"})
+
+    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert "Content-Encoding" not in response.headers
+    assert await response.get_json() == {"error": "Not found"}
+    assert "Accept-Encoding" in response.vary

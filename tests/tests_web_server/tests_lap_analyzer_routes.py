@@ -21,38 +21,44 @@
 # SOFTWARE.
 # pylint: skip-file
 
-"""apps.web.lap_analyzer_routes: _update_cached_session_name, the one bit of pure
-logic in this module worth unit testing directly (everything else is route wiring,
-covered by the manual smoke script per this repo's convention -- see
-apps/web/test_viewer_api.py).
+"""apps.web.lap_analyzer_routes: _update_cached_session_name, the recording links and the
+telemetry route's lap decoding, the logic in this module worth unit testing directly
+(everything else is route wiring, covered by the manual smoke script per this repo's
+convention -- see apps/web/test_viewer_api.py).
 """
 
+import dataclasses
 import logging
 from http import HTTPStatus
-from io import BytesIO
 from types import SimpleNamespace
 
+import allure
 import numpy as np
+import orjson
 import pytest
 
 import apps.web.lap_analyzer_routes as routes
 from apps.web.pngt_discovery import PngtSessionEntry
 from lib.pngt import (CompletedLap, DriverExportData, DriverRecord,
-                      LapMetadata, ParsedSessionMetadata, SensorConfig,
-                      SensorType, SessionMetadata, TrackInfo, write_session)
+                      LapMetadata, Session, Sensor,
+                      SensorEncoding, SensorType, SessionLaps, SessionMetadata, Track,
+                      read_lap_telemetry, write_session)
+
+pytestmark = [allure.epic("Web app"), allure.feature("Lap analyzer routes")]
 
 
 def _entry(slug: str, name: str) -> PngtSessionEntry:
-    session = ParsedSessionMetadata(
+    session = Session(
         session_uid=1, session_name=name, session_type="race", app_version="1.0",
         game_year=2026, formula="F1", game_version="1.0", timestamp="2024-01-01T00:00:00Z",
-        track=TrackInfo(id=1, name="Test Track"), laps_count=1, session_best=None,
+        track=Track(id=1, name="Test Track"), laps=SessionLaps(count=1, session_best=None),
     )
     return PngtSessionEntry(
         slug=slug, rel_path=f"{slug}.pngt", session=session, drivers=[], sensors=[], laps_by_driver={},
     )
 
 
+@allure.story("Session rename")
 def test_update_cached_session_name_updates_by_slug_entry(monkeypatch):
     entry = _entry("spa-race", "Original Name")
     monkeypatch.setattr(routes, "_sessions_cache", [entry])
@@ -64,6 +70,7 @@ def test_update_cached_session_name_updates_by_slug_entry(monkeypatch):
     assert routes._sessions_cache[0].session.session_name == "New Name"
 
 
+@allure.story("Session rename")
 def test_update_cached_session_name_preserves_slug(monkeypatch):
     """The slug is the dict key and the entry's own .slug field -- neither should
     ever change on a rename, only session_name."""
@@ -77,6 +84,7 @@ def test_update_cached_session_name_preserves_slug(monkeypatch):
     assert set(routes._by_slug.keys()) == {"spa-race"}
 
 
+@allure.story("Session rename")
 def test_update_cached_session_name_leaves_other_entries_untouched(monkeypatch):
     renamed = _entry("spa-race", "Original Name")
     other = _entry("monza-race", "Monza Race")
@@ -90,6 +98,7 @@ def test_update_cached_session_name_leaves_other_entries_untouched(monkeypatch):
     assert names == {"spa-race": "New Name", "monza-race": "Monza Race"}
 
 
+@allure.story("Session rename")
 def test_update_cached_session_name_does_not_mutate_original_entry(monkeypatch):
     """PngtSessionEntry/SessionMetadata are frozen -- this must build new instances,
     not attempt (and fail) to mutate the old one in place."""
@@ -107,18 +116,21 @@ def test_update_cached_session_name_does_not_mutate_original_entry(monkeypatch):
 from apps.web.save_viewer_routes import link_recordings_to_sessions
 
 
+@allure.story("Recording links")
 def test_container_links_to_its_own_session():
     slug_map = {"race-spa": "2026_11_03/Race_Spa_2026_11_03_10_00_00.pngt"}
     assert link_recordings_to_sessions(["2026_11_03/Race_Spa_2026_11_03_10_00_00.pngt"], slug_map) == {
         "2026_11_03/Race_Spa_2026_11_03_10_00_00.pngt": "race-spa"}
 
 
+@allure.story("Recording links")
 def test_loose_recording_pairs_with_the_json_of_the_same_name():
     slug_map = {"race-spa": "race-info/Race_Spa_2026_11_03_10_00_00.json"}
     links = link_recordings_to_sessions(["telemetry/Race_Spa_2026_11_03_10_00_00.pngt"], slug_map)
     assert links == {"telemetry/Race_Spa_2026_11_03_10_00_00.pngt": "race-spa"}
 
 
+@allure.story("Recording links")
 def test_just_in_case_and_manual_markers_are_ignored_when_pairing():
     slug_map = {"jic": "race-info/Race_Spa_Just_in_case_2026_11_03_10_00_00.json",
                 "man": "race-info/Quali_Spa_Manual_2026_11_03_11_00_00.json"}
@@ -127,12 +139,14 @@ def test_just_in_case_and_manual_markers_are_ignored_when_pairing():
     assert list(links.values()) == ["jic", "man"]
 
 
+@allure.story("Recording links")
 def test_save_stamped_a_few_seconds_later_still_pairs():
     slug_map = {"man": "race-info/Race_Suzuka_Manual_2026_10_17_10_34_14.json"}
     links = link_recordings_to_sessions(["telemetry/Race_Suzuka_2026_10_17_10_34_13.pngt"], slug_map)
     assert links == {"telemetry/Race_Suzuka_2026_10_17_10_34_13.pngt": "man"}
 
 
+@allure.story("Recording links")
 def test_a_nearby_session_is_not_taken_from_a_recording_that_matches_it_exactly():
     slug_map = {"s": "race-info/Race_Suzuka_2026_10_17_10_34_14.json"}
     links = link_recordings_to_sessions(
@@ -140,7 +154,68 @@ def test_a_nearby_session_is_not_taken_from_a_recording_that_matches_it_exactly(
     assert links == {"telemetry/Race_Suzuka_2026_10_17_10_34_14.pngt": "s"}
 
 
+@allure.story("Recording links")
 def test_unrelated_recording_and_a_far_stamp_do_not_pair():
     slug_map = {"s": "race-info/Race_Spa_2026_11_03_10_00_00.json"}
     assert link_recordings_to_sessions(
         ["telemetry/Race_Spa_2026_11_03_10_00_06.pngt", "telemetry/Race_Monza_2026_11_03_10_00_00.pngt"], slug_map) == {}
+
+# -------------------------------------- telemetry route -----------------------------------------------------------------
+
+def _write_recording(session_dir, format_version: int):
+    """One public driver (index 1) with one lap: a NaN speed sample, and a speed encoded at order 1 in v2."""
+    session = SessionMetadata(
+        session_uid=1, session_name="Spa Race", session_type="race", app_version="1.0", game_year=2026,
+        formula="F1", game_version="1.0", timestamp="2024-01-01T00:00:00Z", track=Track(id=1, name="Spa"))
+    sensors = [Sensor(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS,
+                            encoding=SensorEncoding(scale=1, order=1))]
+    drivers = [DriverRecord(driver_index=1, name="A", team="T", car_number=1, nationality=None, platform=None)]
+    lap = CompletedLap(
+        metadata=LapMetadata(lap_number=1, lap_time_ms=90000, valid=True, tyre_compound="Soft", tyre_laps=1,
+                             pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None),
+        telemetry={"lap_distance": [0.0, 50.0, 100.0, 150.0], "lap_time_ms": [0.0, 10.0, 20.0, 30.0],
+                   "speed": [100.0, float("nan"), 120.0, 130.0]})
+    path = session_dir / "spa.pngt"
+    write_session(path, session, sensors, drivers, {1: DriverExportData(driver_index=1, completed_laps=[lap])},
+                  format_version=format_version)
+    return path
+
+
+def _server(session_dir):
+    return SimpleNamespace(m_session_dir=session_dir, m_logger=logging.getLogger("test_lap_analyzer_routes"))
+
+
+@pytest.mark.parametrize("format_version", [1, 2])
+@allure.title("The telemetry route sends a v{format_version} lap decoded, as JSON arrays of float32 values")
+@allure.story("Telemetry")
+def test_lap_is_sent_decoded_as_float32(tmp_path, format_version):
+    """Read a lap through the telemetry route's helper from a v1 and a v2 recording.
+
+    Expected: a JSON object holding every array read_lap_telemetry() decodes, each value reading back to the same
+    float32, with null for the NaN sample, whatever the file's format version."""
+    path = _write_recording(tmp_path, format_version)
+    entry = dataclasses.replace(_entry("spa-race", "Spa Race"), rel_path=path.name)
+
+    sent = orjson.loads(routes._read_lap_json(_server(tmp_path), entry, 1, 1))
+
+    expected = read_lap_telemetry(path, 1, 1)
+    assert sent.keys() == expected.keys()
+    for key, values in expected.items():
+        as_float32 = np.array([np.nan if v is None else v for v in sent[key]], dtype=np.float32)
+        np.testing.assert_array_equal(as_float32, values, err_msg=key)
+    assert sent["speed"][1] is None
+
+
+@allure.title("The telemetry route answers a lap that isn't recorded with LAP_NOT_FOUND")
+@allure.story("Telemetry")
+def test_unrecorded_lap_is_lap_not_found(tmp_path):
+    """Read lap 99 of a recording that holds only lap 1 through the telemetry route's helper.
+
+    Expected: a 404 LAP_NOT_FOUND request error."""
+    path = _write_recording(tmp_path, 2)
+    entry = dataclasses.replace(_entry("spa-race", "Spa Race"), rel_path=path.name)
+
+    with pytest.raises(routes._TelemetryRequestError) as exc:
+        routes._read_lap_json(_server(tmp_path), entry, 1, 99)
+
+    assert (exc.value.code, exc.value.status) == ("LAP_NOT_FOUND", HTTPStatus.NOT_FOUND)

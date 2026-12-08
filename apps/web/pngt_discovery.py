@@ -25,7 +25,7 @@ parsed metadata (session/drivers/laps/sensor manifest) on top of lib/file_discov
 generic scan/cache engine. No route handlers here -- this is the data layer the
 lap-analyzer API routes (a later commit) read from.
 
-Deliberately excluded from the cache: per-lap telemetry (the NPZ sensor arrays). Only
+Deliberately excluded from the cache: per-lap telemetry (the sensor arrays). Only
 one lap is ever being viewed at a time, so caching it here would mean holding
 potentially many megabytes per lap in memory for no benefit -- it's read fresh from
 the archive on every GET /telemetry/... call instead.
@@ -39,10 +39,9 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from lib.logger import PngLogger
-from lib.pngt import (ParsedDriver, ParsedLap, ParsedSessionMetadata,
-                      PngtError, SensorConfig, SensorType, SessionBest,
-                      TrackInfo, read_contents, read_driver_laps,
-                      read_session)
+from lib.pngt import (Driver, LapRow, PngtError, Sensor, SensorEncoding,
+                      SensorType, Session, SessionBest, SessionLaps, Track,
+                      read_contents, read_driver_laps, read_session)
 
 from lib.file_discovery import (DiscoveryConfig, SkipFile, discover_all,
                                 find_files)
@@ -62,20 +61,20 @@ class PngtSessionEntry:
     parsed once via lib.pngt.reader and cached by file mtime."""
     slug: str
     rel_path: str
-    session: ParsedSessionMetadata
-    drivers: List[ParsedDriver]
-    sensors: List[SensorConfig]
-    laps_by_driver: Dict[int, List[ParsedLap]]
+    session: Session
+    drivers: List[Driver]
+    sensors: List[Sensor]
+    laps_by_driver: Dict[int, List[LapRow]]
 
 
 @dataclass(frozen=True)
 class _ParsedPngtFile:
     """Raw parse output, before slug assignment -- see `_make_entry` for why slug
     assignment is a separate step that never runs inside the threaded parse."""
-    session: ParsedSessionMetadata
-    drivers: List[ParsedDriver]
-    sensors: List[SensorConfig]
-    laps_by_driver: Dict[int, List[ParsedLap]]
+    session: Session
+    drivers: List[Driver]
+    sensors: List[Sensor]
+    laps_by_driver: Dict[int, List[LapRow]]
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
 
@@ -101,13 +100,13 @@ def _unique_slug(base: str, taken: set) -> str:
         n += 1
     return f"{base}-{n}"
 
-# ---- ParsedSessionMetadata / ParsedDriver / ParsedLap / SensorConfig <-> plain dict ----
+# ---- Session / Driver / Lap / Sensor <-> plain dict ----
 # Explicit field-by-field, mirroring lib/pngt/reader.py's own style, rather than
 # dataclasses.asdict()+reconstruct -- keeps this cache format decoupled from the
 # dataclass definitions' field order/shape and makes exactly what's persisted visible
 # at a glance.
 
-def _session_to_dict(session: ParsedSessionMetadata) -> Dict[str, Any]:
+def _session_to_dict(session: Session) -> Dict[str, Any]:
     return {
         'session_uid': session.session_uid,
         'session_name': session.session_name,
@@ -122,18 +121,20 @@ def _session_to_dict(session: ParsedSessionMetadata) -> Dict[str, Any]:
         'player_index': session.player_index,
         'sector_starts_m': session.sector_starts_m,
         'ers_max_capacity_j': session.ers_max_capacity_j,
-        'laps_count': session.laps_count,
-        'session_best': None if session.session_best is None else {
-            'driver_index': session.session_best.driver_index,
-            'lap_number': session.session_best.lap_number,
-            'lap_time_ms': session.session_best.lap_time_ms,
+        'laps': {
+            'count': session.laps.count,
+            'session_best': None if session.laps.session_best is None else {
+                'driver_index': session.laps.session_best.driver_index,
+                'lap_number': session.laps.session_best.lap_number,
+                'lap_time_ms': session.laps.session_best.lap_time_ms,
+            },
         },
     }
 
 
-def _dict_to_session(raw: Dict[str, Any]) -> ParsedSessionMetadata:
-    session_best_raw = raw.get('session_best')
-    return ParsedSessionMetadata(
+def _dict_to_session(raw: Dict[str, Any]) -> Session:
+    session_best_raw = raw['laps'].get('session_best')
+    return Session(
         session_uid=raw['session_uid'],
         session_name=raw['session_name'],
         session_type=raw['session_type'],
@@ -142,21 +143,23 @@ def _dict_to_session(raw: Dict[str, Any]) -> ParsedSessionMetadata:
         formula=raw['formula'],
         game_version=raw['game_version'],
         timestamp=raw['timestamp'],
-        track=TrackInfo(id=raw['track']['id'], name=raw['track']['name']),
+        track=Track(id=raw['track']['id'], name=raw['track']['name']),
         track_length_m=raw.get('track_length_m'),
         player_index=raw.get('player_index'),
         sector_starts_m=None if raw.get('sector_starts_m') is None else tuple(raw['sector_starts_m']),
         ers_max_capacity_j=raw.get('ers_max_capacity_j'),
-        laps_count=raw['laps_count'],
-        session_best=None if session_best_raw is None else SessionBest(
-            driver_index=session_best_raw['driver_index'],
-            lap_number=session_best_raw['lap_number'],
-            lap_time_ms=session_best_raw['lap_time_ms'],
+        laps=SessionLaps(
+            count=raw['laps']['count'],
+            session_best=None if session_best_raw is None else SessionBest(
+                driver_index=session_best_raw['driver_index'],
+                lap_number=session_best_raw['lap_number'],
+                lap_time_ms=session_best_raw['lap_time_ms'],
+            ),
         ),
     )
 
 
-def _driver_to_dict(driver: ParsedDriver) -> Dict[str, Any]:
+def _driver_to_dict(driver: Driver) -> Dict[str, Any]:
     return {
         'driver_index': driver.driver_index,
         'name': driver.name,
@@ -168,8 +171,8 @@ def _driver_to_dict(driver: ParsedDriver) -> Dict[str, Any]:
     }
 
 
-def _dict_to_driver(raw: Dict[str, Any]) -> ParsedDriver:
-    return ParsedDriver(
+def _dict_to_driver(raw: Dict[str, Any]) -> Driver:
+    return Driver(
         driver_index=raw['driver_index'],
         name=raw['name'],
         team=raw['team'],
@@ -180,7 +183,7 @@ def _dict_to_driver(raw: Dict[str, Any]) -> ParsedDriver:
     )
 
 
-def _lap_to_dict(lap: ParsedLap) -> Dict[str, Any]:
+def _lap_to_dict(lap: LapRow) -> Dict[str, Any]:
     return {
         'lap_number': lap.lap_number,
         'lap_time_ms': lap.lap_time_ms,
@@ -199,8 +202,8 @@ def _lap_to_dict(lap: ParsedLap) -> Dict[str, Any]:
     }
 
 
-def _dict_to_lap(raw: Dict[str, Any]) -> ParsedLap:
-    return ParsedLap(
+def _dict_to_lap(raw: Dict[str, Any]) -> LapRow:
+    return LapRow(
         lap_number=raw['lap_number'],
         lap_time_ms=raw.get('lap_time_ms'),
         valid=raw['valid'],
@@ -218,20 +221,22 @@ def _dict_to_lap(raw: Dict[str, Any]) -> ParsedLap:
     )
 
 
-def _sensor_to_dict(sensor: SensorConfig) -> Dict[str, Any]:
+def _sensor_to_dict(sensor: Sensor) -> Dict[str, Any]:
     d = {'key': sensor.key, 'label': sensor.label, 'unit': sensor.unit, 'type': sensor.type.value,
-         'should_display': sensor.should_display}
+         'should_display': sensor.should_display,
+         'encoding': {'scale': sensor.encoding.scale, 'order': sensor.encoding.order}}
     if sensor.range is not None:
         d['range'] = list(sensor.range)
     return d
 
 
-def _dict_to_sensor(raw: Dict[str, Any]) -> SensorConfig:
-    return SensorConfig(
+def _dict_to_sensor(raw: Dict[str, Any]) -> Sensor:
+    return Sensor(
         key=raw['key'],
         label=raw['label'],
         unit=raw['unit'],
         type=SensorType(raw['type']),
+        encoding=SensorEncoding(**raw['encoding']),
         range=tuple(raw['range']) if 'range' in raw else None,
         should_display=raw.get('should_display', True),
     )
@@ -244,7 +249,7 @@ def _parse(full_path: Path) -> _ParsedPngtFile:
     state, which is exactly why slug assignment isn't done here (see `_make_entry`).
     Raises SkipFile for a container with no lap recording (e.g. only session data).
     """
-    if not read_contents(full_path).has_lap_telemetry:
+    if not read_contents(full_path).lap_telemetry:
         raise SkipFile(full_path)
     parsed = read_session(full_path)
     laps_by_driver = {

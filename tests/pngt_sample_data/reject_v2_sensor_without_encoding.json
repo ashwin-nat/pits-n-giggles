@@ -1,0 +1,5 @@
+{
+  "description": "A v2 sensor without an `encoding`",
+  "error": "InvalidManifestError",
+  "at": "open"
+}

@@ -35,16 +35,19 @@ import os
 import time
 from pathlib import Path
 
+import allure
 import orjson
 import pytest
 
 from apps.web.pngt_discovery import (CACHE_FILE, build_pngt_session_list,
                                      find_pngt_files, slugify)
 from lib.logger import PngLogger
-from lib.pngt import (CompletedLap, DriverExportData, DriverRecord,
-                      LapMetadata, SensorConfig, SensorType, SessionDataEntry,
-                      SessionMetadata, TrackInfo, write_session,
+from lib.pngt import (DEFAULT_ENCODING, CompletedLap, DriverExportData, DriverRecord,
+                      LapMetadata, Sensor, SensorType, SessionDataEntry,
+                      SessionMetadata, Track, write_session,
                       write_session_data_only)
+
+pytestmark = [allure.epic("Web app"), allure.feature("pngt discovery")]
 
 logging.setLoggerClass(PngLogger)
 
@@ -63,12 +66,13 @@ def _session(name="Test Session", timestamp="2024-06-01T14:32:00Z"):
         formula="F1",
         game_version="1.00",
         timestamp=timestamp,
-        track=TrackInfo(id=999, name="Fake Circuit"),
+        track=Track(id=999, name="Fake Circuit"),
     )
 
 
 def _sensors():
-    return [SensorConfig(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS)]
+    return [Sensor(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS,
+                         encoding=DEFAULT_ENCODING)]
 
 
 def _drivers():
@@ -80,7 +84,7 @@ def _driver_data():
     lap = CompletedLap(
         metadata=LapMetadata(lap_number=1, lap_time_ms=90000, valid=True, tyre_compound="Soft",
                              tyre_laps=1, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None),
-        telemetry={"lap_distance": [0.0, 100.0], "speed": [100.0, 110.0]},
+        telemetry={"lap_distance": [0.0, 100.0], "lap_time_ms": [0.0, 17.0], "speed": [100.0, 110.0]},
     )
     return {1: DriverExportData(driver_index=1, completed_laps=[lap])}
 
@@ -103,6 +107,7 @@ async def _build_final(session_dir: Path):
 # find_pngt_files / slugify
 # ----------------------------------------------------------------------------------------------------------------------
 
+@allure.story("File scan and slugs")
 def test_find_pngt_files_recursive(tmp_path):
     _write_pngt(tmp_path / "a.pngt")
     _write_pngt(tmp_path / "nested" / "b.pngt")
@@ -118,6 +123,7 @@ def test_find_pngt_files_recursive(tmp_path):
     ("!!!", "session"),
     ("", "session"),
 ])
+@allure.story("File scan and slugs")
 def test_slugify(name, expected):
     assert slugify(name) == expected
 
@@ -126,12 +132,14 @@ def test_slugify(name, expected):
 # build_pngt_session_list
 # ----------------------------------------------------------------------------------------------------------------------
 
+@allure.story("Session list")
 async def test_missing_session_dir_yields_nothing(tmp_path):
     entries, slug_map = await _build_final(tmp_path / "does-not-exist")
     assert entries == []
     assert slug_map == {}
 
 
+@allure.story("Session list")
 async def test_basic_discovery(tmp_path):
     _write_pngt(tmp_path / "session.pngt")
 
@@ -148,6 +156,7 @@ async def test_basic_discovery(tmp_path):
     assert slug_map == {"test-session": "session.pngt"}
 
 
+@allure.story("Session list")
 async def test_sorted_newest_first_by_session_timestamp(tmp_path):
     _write_pngt(tmp_path / "older.pngt", name="Older", timestamp="2024-01-01T00:00:00Z")
     _write_pngt(tmp_path / "newer.pngt", name="Newer", timestamp="2024-06-01T00:00:00Z")
@@ -157,6 +166,7 @@ async def test_sorted_newest_first_by_session_timestamp(tmp_path):
     assert [e.session.session_name for e in entries] == ["Newer", "Older"]
 
 
+@allure.story("Session list")
 async def test_slug_collision_gets_suffixed(tmp_path):
     _write_pngt(tmp_path / "a.pngt", name="Duplicate Name")
     _write_pngt(tmp_path / "b.pngt", name="Duplicate Name")
@@ -168,6 +178,7 @@ async def test_slug_collision_gets_suffixed(tmp_path):
     assert set(slug_map) == set(slugs)
 
 
+@allure.story("Session list")
 async def test_corrupt_file_skipped_without_aborting_scan(tmp_path):
     _write_pngt(tmp_path / "good.pngt")
     (tmp_path / "bad.pngt").write_bytes(b"not a zip file")
@@ -182,6 +193,7 @@ async def test_corrupt_file_skipped_without_aborting_scan(tmp_path):
 # Caching behaviour
 # ----------------------------------------------------------------------------------------------------------------------
 
+@allure.story("Caching")
 async def test_second_run_uses_cache_not_reparse(tmp_path, monkeypatch):
     _write_pngt(tmp_path / "session.pngt")
     await _build_final(tmp_path)  # first run: populates the on-disk cache
@@ -202,6 +214,7 @@ async def test_second_run_uses_cache_not_reparse(tmp_path, monkeypatch):
     assert calls == []  # cache hit -- read_session never called on the second run
 
 
+@allure.story("Caching")
 async def test_modified_file_is_reparsed(tmp_path):
     path = tmp_path / "session.pngt"
     _write_pngt(path, name="Original Name")
@@ -219,6 +232,7 @@ async def test_modified_file_is_reparsed(tmp_path):
     assert entries[0].session.session_name == "New Name"
 
 
+@allure.story("Caching")
 async def test_rename_preserves_slug_across_mtime_change(tmp_path):
     path = tmp_path / "session.pngt"
     _write_pngt(path, name="Original Name")
@@ -239,6 +253,7 @@ async def test_rename_preserves_slug_across_mtime_change(tmp_path):
     assert slug_map == {original_slug: "session.pngt"}
 
 
+@allure.story("Caching")
 async def test_deleted_file_pruned_from_cache(tmp_path):
     _write_pngt(tmp_path / "a.pngt")
     _write_pngt(tmp_path / "b.pngt")
@@ -255,6 +270,7 @@ async def test_deleted_file_pruned_from_cache(tmp_path):
     assert "b.pngt" not in cache
 
 
+@allure.story("Caching")
 async def test_app_version_change_invalidates_whole_cache(tmp_path, monkeypatch):
     _write_pngt(tmp_path / "session.pngt")
     async for _ in build_pngt_session_list(tmp_path, _logger(), "0.0.1-test"):
@@ -278,6 +294,7 @@ async def test_app_version_change_invalidates_whole_cache(tmp_path, monkeypatch)
     assert len(calls) == 1  # version bump forced a reparse despite unchanged mtime
 
 
+@allure.story("Session list")
 async def test_session_data_only_container_is_skipped_without_logging_a_failure(tmp_path, caplog):
     _write_pngt(tmp_path / "recording.pngt")
     write_session_data_only(tmp_path / "session.pngt", SessionDataEntry("session.json", b"{}"))
@@ -289,6 +306,7 @@ async def test_session_data_only_container_is_skipped_without_logging_a_failure(
     assert "failed" not in caplog.text
 
 
+@allure.story("Session list")
 async def test_container_with_both_sections_is_listed(tmp_path):
     write_session(tmp_path / "both.pngt", _session(), _sensors(), _drivers(), _driver_data(),
                   session_data=SessionDataEntry("both.json", b"{}"))

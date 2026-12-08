@@ -1,0 +1,6 @@
+{
+  "description": "Driver 0 lap 1's .npz is truncated",
+  "error": "CorruptedTelemetryError",
+  "at": "lap",
+  "lap": "0/1"
+}

@@ -1,0 +1,5 @@
+{
+  "description": "Not a ZIP file",
+  "error": "NotAZipFileError",
+  "at": "open"
+}

@@ -1,0 +1,65 @@
+# The pngt reader libraries (PyPI and npm). Kept apart from the app's bug form: bug-response.yml acts on
+# "[Bug]" titles, the bug label and a "Steps to reproduce" section, so this form uses none of them
+name: pngt library issue
+description: A problem or request for the pngt reader packages (Python on PyPI, TypeScript on npm)
+title: "[pngt] "
+labels:
+  - pngt
+assignees:
+  - ashwin-nat
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For the `pngt` packages that read `.pngt` lap telemetry files. For the Pits n' Giggles app itself,
+        use the bug report form instead.
+
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package
+      options:
+        - Python (PyPI)
+        - TypeScript / JavaScript (npm)
+        - Both, or the file format itself
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Package version
+      description: "`pip show pngt` or `npm ls pngt`"
+      placeholder: "0.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Python and numpy versions, or Node version / browser
+      placeholder: "Python 3.12, numpy 2.1"
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you expected, what you got, and the full error if there was one.
+    validations:
+      required: true
+
+  - type: textarea
+    id: code
+    attributes:
+      label: Code
+      description: The smallest code that shows it.
+      render: text
+
+  - type: textarea
+    id: file
+    attributes:
+      label: The .pngt file
+      description: |
+        Attach the file if you can (zip it first: GitHub doesn't take .pngt). It holds other players' names, so
+        say if it shouldn't stay public. Which app version recorded it helps too.

@@ -1,0 +1,128 @@
+{
+  "description": "v2: arrays stored as int8, int16 and int32, at the edges of each width",
+  "contents": {
+    "lap_telemetry": true,
+    "session_data": null
+  },
+  "session_data": null,
+  "version": 2,
+  "session": {
+    "session_uid": "8723641095837261824",
+    "session_name": "Sample session",
+    "session_type": "Race",
+    "app_version": "sample",
+    "game_year": 25,
+    "formula": "F1 Modern",
+    "game_version": "1.0",
+    "timestamp": "2026-12-04T10:00:00+00:00",
+    "track": {
+      "id": 10,
+      "name": "Spa"
+    },
+    "track_length_m": 7004,
+    "player_index": 0,
+    "sector_starts_m": [2000.5, 4500.25],
+    "ers_max_capacity_j": 4000000.0,
+    "laps": {
+      "count": 1,
+      "session_best": {
+        "driver_index": 0,
+        "lap_number": 1,
+        "lap_time_ms": 90000
+      }
+    }
+  },
+  "sensors": {
+    "narrow": {
+      "label": "Narrow",
+      "unit": "",
+      "type": "discrete",
+      "should_display": true,
+      "range": null
+    },
+    "middle": {
+      "label": "Middle",
+      "unit": "",
+      "type": "discrete",
+      "should_display": true,
+      "range": null
+    },
+    "wide": {
+      "label": "Wide",
+      "unit": "",
+      "type": "discrete",
+      "should_display": true,
+      "range": null
+    }
+  },
+  "drivers": [
+    {
+      "driver_index": 0,
+      "name": "Driver A",
+      "team": "Team A",
+      "car_number": 1,
+      "nationality": null,
+      "platform": null,
+      "is_telemetry_public": true
+    },
+    {
+      "driver_index": 1,
+      "name": "Driver B",
+      "team": "Team B",
+      "car_number": 22,
+      "nationality": "NL",
+      "platform": "Steam",
+      "is_telemetry_public": false
+    }
+  ],
+  "laps": {
+    "0": [
+      {
+        "lap_number": 1,
+        "tyre_compound": "Soft",
+        "tyre_laps": 3,
+        "num_points": 3,
+        "is_good": true,
+        "lap_time_ms": 90000,
+        "ers_harvest_limit_j": 2000000.0,
+        "sector_ends_ms": [30000, 60000],
+        "start_distance_m": 0.0,
+        "end_distance_m": 2.0,
+        "max_gap_m": 1.0,
+        "valid": true,
+        "pit_in_lap": false,
+        "pit_out_lap": false
+      }
+    ],
+    "1": []
+  },
+  "telemetry": {
+    "0/1": {
+      "lap_distance": {
+        "values": [0.0, 1.0, 2.0],
+        "written": [0.0, 1.0, 2.0],
+        "bound": 0.005
+      },
+      "lap_time_ms": {
+        "values": [0.0, 16.0, 32.0],
+        "written": [0.0, 16.0, 32.0],
+        "bound": 0.5
+      },
+      "narrow": {
+        "values": [-128.0, 0.0, 127.0],
+        "written": [-128.0, 0.0, 127.0],
+        "bound": 0.5
+      },
+      "middle": {
+        "values": [-32768.0, 0.0, 32767.0],
+        "written": [-32768.0, 0.0, 32767.0],
+        "bound": 0.5
+      },
+      "wide": {
+        "values": [-32769.0, 0.0, 70000.0],
+        "written": [-32769.0, 0.0, 70000.0],
+        "bound": 0.5
+      }
+    }
+  }
+}

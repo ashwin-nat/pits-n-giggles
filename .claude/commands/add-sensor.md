@@ -24,17 +24,17 @@ Ask the user (use `AskUserQuestion` for the enumerable ones, plain questions for
 | Group | `SensorGroup` | existing member, or a new one (then optionally a `SENSOR_GROUP_INFO` tooltip) |
 | Restricted | `sensor_field(restricted=...)` | `True` if other cars send zeros when their telemetry is set to Restricted (ERS, tyre wear, damage, fuel, etc.) |
 | Presets | `sensor_field(presets=...)` | any of the `SensorPreset` members. `ALL` must always be included. In `DEFAULT` means on by default |
-| Manifest key | `SensorConfig(key=...)` | dotted keys form groups in the frontend tree (`tyre_wear.fl` -> Tyre Wear > FL). **On-disk format: never rename once shipped** |
-| Unit | `SensorConfig(unit=...)` | `""` for unitless |
+| Manifest key | `Sensor(key=...)` | dotted keys form groups in the frontend tree (`tyre_wear.fl` -> Tyre Wear > FL). **On-disk format: never rename once shipped** |
+| Unit | `Sensor(unit=...)` | `""` for unitless |
 | Type | `SensorType` | `CONTINUOUS` (interpolated) or `DISCRETE` (stepped: gear, modes, flags) |
-| Encoding | `SensorConfig(encoding=SensorEncoding(scale=..., order=...))` | Proposed by you, not asked for: see **Choosing the encoding** below. Only once `SensorConfig` has an `encoding` field (`.pngt` v2); before that, record it in the plan and report only |
+| Encoding | `Sensor(encoding=SensorEncoding(scale=..., order=...))` | Required. Proposed by you, not asked for: see **Choosing the encoding** below. A `DISCRETE` sensor must use scale 1, order 0 |
 
 **Optional**
 
 | Info | Notes |
 |---|---|
 | Range | `(min, max)` with min < max; a viewer axis hint, not enforced |
-| Hidden | `SensorConfig(should_display=False)`: recorded and stored, but left out of the lap analyzer UI (for data used by other features, e.g. world position). Default is shown, so omit it unless asked |
+| Hidden | `Sensor(should_display=False)`: recorded and stored, but left out of the lap analyzer UI (for data used by other features, e.g. world position). Default is shown, so omit it unless asked |
 | Tooltip | `sensor_field(info=...)` |
 | Source | packet + field to read it from, plus any transform (e.g. `m_throttle * 100`). Ask whether to hook it up now. If not, the snapshot field stays `None` and the sensor records NaN until wired |
 
@@ -46,11 +46,11 @@ If the user wants it wired, resolve the source in this order and put the chosen 
 
 ### Choosing the encoding
 
-`.pngt` v2 stores each sensor as `int32(round(v / scale))`, differenced `order` times. The worst error is `scale / 2`, so the scale is a precision decision, and it is fixed per sensor in code.
+`.pngt` v2 stores each sensor as `round(v / scale)`, differenced `order` times, in the narrowest of int8/int16/int32 that holds the lap. The worst error is `scale / 2`, so the scale is a precision decision, and it is fixed per sensor in code and recorded in the file's manifest. A value must fit int32 max halved once per order (`max_steps`) at the scale, or it is saved as NaN and printed to stdout, which the launcher logs, so check the range too.
 
 **Scale.** If the source is a whole number (an integer packet field, an enum `.value`, a count), use `1`: lossless. Otherwise use the largest power of ten no viewer would notice, given the unit (0.1 for a percentage, 0.01 m for a distance). If a consumer differentiates the value (velocity from position), go finer: world position uses 0.001. Check that `max(|range|) / scale` fits in int32.
 
-**Order.** From the signal's shape: `0` or `1` for values that sit on a level and jump (gear, modes, flags), `1` for steps and ramps (pedals, speed, timers), `2` for smooth physical motion (position, heading, distance).
+**Order.** From the signal's shape: `0` for discrete values (gear, modes, flags; `Sensor` enforces scale 1, order 0), `1` for steps and ramps (pedals, speed, timers), `2` for smooth physical motion (position, heading, distance).
 
 **Measure it if a recording has the sensor.** The estimator suggests a scale and picks the order that deflates smallest:
 
@@ -98,15 +98,16 @@ Use `Optional[int]` for discrete/ordered values (store `.value` of an enum, neve
 
 ```python
     "oil_temp": RecordedSensor(
-        config=SensorConfig(
+        config=Sensor(
             key="engine.oil_temp",
             label=_label("oil_temp"),
             unit="°C",
-            type=SensorType.CONTINUOUS),
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1, order=1)),
         field="oil_temp"),
 ```
 
-Once `SensorConfig` has an `encoding` field, pass the approved one too, e.g. `encoding=SensorEncoding(scale=0.1, order=1)`. Always use `_label(field)`; never hardcode the label. Pass `should_display=False` only for a sensor the user wants hidden from the UI. `field` names the `TelemetrySnapshot` attribute from 3b; the recorder reads it directly, so a derived value (a unit conversion, a percentage) gets its own snapshot field, computed in 3d.
+`encoding` is the approved one from Step 2. Always use `_label(field)`; never hardcode the label. Pass `should_display=False` only for a sensor the user wants hidden from the UI. `field` names the `TelemetrySnapshot` attribute from 3b; the recorder reads it directly, so a derived value (a unit conversion, a percentage) gets its own snapshot field, computed in 3d.
 
 ### 3d. (Optional) Wire the source — `CarData.addTelemetrySnapshot` in `apps/backend/state_mgmt_layer/data_per_driver/data_per_driver.py`
 
@@ -120,6 +121,14 @@ Add the kwarg to the `TelemetrySnapshot(...)` call, using the source resolved in
 ```
 
 If the container value or packet copy isn't already pulled into a local at the top of the method, add it there. Derived values that reuse a local (like `ers_store_energy_perc` from `ers_store_energy_j`) compute from the local, not a second lookup. Skip this step if the user chose not to wire it.
+
+### 3e. Sensor catalogue — `lib/pngt/SENSORS.md`
+
+The published libraries' docs list every sensor from this file. Regenerate it; `tests/tests_pngt.py` fails while it is stale. A discrete sensor whose values have names needs a value table in `scripts/pngt_sensor_catalogue.py` too.
+
+```bash
+poetry run python scripts/pngt_sensor_catalogue.py
+```
 
 ---
 

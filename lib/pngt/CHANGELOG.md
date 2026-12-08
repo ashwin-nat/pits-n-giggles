@@ -3,6 +3,24 @@
 Each section is a `header.json` `version`. Additive changes are listed under the
 version they landed in; see the versioning policy in [README.md](README.md).
 
+## Version 2
+
+Everything the writer changed in this version bump. The format is described in [SPEC.md](SPEC.md).
+
+- Every lap holds an array for every sensor the manifest lists, plus `lap_distance` and `lap_time_ms`,
+  with NaN for a sample that has no value. The writer now refuses a lap without one. Version 1 files the
+  app wrote already did, so readers rely on it for both versions.
+- Lap arrays are integer encoded per sensor: `round(v / scale)`, differenced `order` times, stored in the
+  narrowest of `|i1`, `<i2`, `<i4` per lap. Version 1 stored float32.
+- Missing samples are listed in `<key>.nan.npy` (uint32 indices) inside the lap's `.npz`, which is
+  ZIP-deflated. A value the encoding can't hold is stored as missing.
+- `manifest.json`: each sensor gains a required `encoding` (`{"scale", "order"}`), and a new required
+  `mandatory_channels` section holds the encodings of `lap_distance` and `lap_time_ms`.
+- `laps.json`: `pit_in_lap` and `pit_out_lap` are recorded. Version 1 files hold `false` whatever
+  happened, so readers report them as unknown there.
+- `laps.json`: `valid` is always a boolean. Version 1 files may hold `0`/`1`.
+- A file with session data only is written as version 2 too, though its content is the same as in version 1.
+
 ## Version 1
 
 - `session.json`: added `player_index`, `sector_starts_m` (`[sector 2 start, sector 3 start]`, metres) and

@@ -71,3 +71,44 @@ jobs:
         with:
           files: reports/coverage.xml
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  node:
+    name: Node tests (lib-ts/pngt, lap-analyzer)
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: '10'
+
+      - name: lib-ts/pngt
+        working-directory: lib-ts/pngt
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm test
+          pnpm typecheck
+          pnpm build
+
+      # sync copies lib-ts/pngt/src in, so the lap-analyzer steps run against this commit's reader
+      - name: lap-analyzer
+        working-directory: apps/lap-analyzer
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm sync --strict
+          pnpm test:sync
+          pnpm test:chart-math
+          pnpm test:providers
+          pnpm typecheck

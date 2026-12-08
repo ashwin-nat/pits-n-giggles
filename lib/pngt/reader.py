@@ -22,37 +22,261 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
+import dataclasses
 import json
+import math
 import zipfile
+import zlib
 from dataclasses import dataclass
+from functools import cached_property
 from io import BytesIO
 from pathlib import Path
-from typing import Union
+from typing import Iterator, Optional, Union
 
 import numpy as np
-import orjson
 
-from .archive import (CONTENT_SESSION_DATA, SENSOR_MANIFEST_ENTRY,
-                      open_lap_telemetry_zip, read_contents_from_zip,
-                      read_json, validate_pngt_zip)
-from .dto import (ParsedDriver, ParsedLap, ParsedSessionMetadata,
-                  PngtContents, SensorConfig, SensorType, SessionBest,
-                  TrackInfo)
+from .archive import (CONTENT_LAP_TELEMETRY, CONTENT_SESSION_DATA,
+                      MANIFEST_MANDATORY_CHANNELS, MAX_ENTRY_BYTES, NAN_SUFFIX,
+                      READABLE_VERSIONS, SENSOR_MANIFEST_ENTRY,
+                      read_contents_from_zip, read_entry, read_json,
+                      read_version, validate_pngt_zip)
+from .dto import (DEFAULT_ENCODING, MANDATORY_TELEMETRY_KEYS, Contents, Driver,
+                  LapRow, LapTelemetryPaths, Sensor, SensorEncoding,
+                  SensorType, Session, SessionBest, SessionLaps, Track)
 from .exceptions import (CorruptedTelemetryError, DriverNotFoundError,
-                         InvalidManifestError, MalformedSessionError,
-                         SectionNotPresentError)
+                         FileClosedError, InvalidManifestError,
+                         LapNotFoundError, MalformedSessionError,
+                         SectionNotPresentError, UnsupportedVersionError)
+
+# -------------------------------------- CONSTANTS ---------------------------------------------------------------------
+
+# The dtypes a lap array may be stored in, by format version
+_LAP_DTYPES = {1: ("<f4",), 2: ("|i1", "<i2", "<i4")}
+# numpy writes 1.0, or 2.0 for a header past 64 KiB; 3.0 is only for non-ASCII field names
+_NPY_HEADER_READERS = {(1, 0): np.lib.format.read_array_header_1_0, (2, 0): np.lib.format.read_array_header_2_0}
+_PATHS = LapTelemetryPaths()
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class ParsedSession:
-    session: ParsedSessionMetadata
-    drivers: list[ParsedDriver]
-    sensors: list[SensorConfig]
+    session: Session
+    drivers: list[Driver]
+    sensors: list[Sensor]
+
+@dataclass(frozen=True)
+class Manifest:
+    """A file's manifest.json, parsed. `sensors` is keyed by sensor key, in manifest order."""
+    version: int
+    sensors: dict[str, Sensor]
+    mandatory_encodings: dict[str, SensorEncoding]
+
+    @cached_property
+    def encodings(self) -> dict[str, SensorEncoding]:
+        """The encoding of every array a lap of this file may hold, by key."""
+        return {**self.mandatory_encodings, **{key: sensor.encoding for key, sensor in self.sensors.items()}}
+
+
+class Drivers:
+    """A file's drivers.json. Iterates in file order, `drivers[i]` is the driver with driver_index i
+    (DriverNotFoundError if none), and `player` is the recording player, None when the file doesn't say."""
+
+    def __init__(self, drivers: list[Driver], player_index: Optional[int], path: Path) -> None:
+        self._by_index = {driver.driver_index: driver for driver in drivers}
+        self._player_index = player_index
+        self._path = path
+
+    def __getitem__(self, driver_index: int) -> Driver:
+        try:
+            return self._by_index[driver_index]
+        except KeyError as exc:
+            raise DriverNotFoundError(self._path, driver_index, self._by_index) from exc
+
+    def __iter__(self) -> Iterator[Driver]:
+        return iter(self._by_index.values())
+
+    def __len__(self) -> int:
+        return len(self._by_index)
+
+    def __contains__(self, driver_index: object) -> bool:
+        return driver_index in self._by_index
+
+    @property
+    def player(self) -> Optional[Driver]:
+        return self._by_index.get(self._player_index)
+
+
+@dataclass(frozen=True)
+class _LapTelemetrySection:
+    session: Session
+    drivers: Drivers
+    manifest: Manifest
+    laps: dict[int, list[LapRow]]  # by driver_index, only the laps with telemetry
+
+
+class Lap(LapRow):
+    """One lap with telemetry, from PngtFile.lap() or laps(): its laps.json fields as attributes, and
+    get_sensor() for its arrays. Every lap holds every key of PngtFile.sensors, plus lap_distance and
+    lap_time_ms. Each lap() or laps() call returns new Laps, so decoded arrays live as long as the Lap does.
+    Laps compare by identity."""
+
+    __eq__ = object.__eq__
+    __hash__ = object.__hash__
+
+    def __init__(self, row: LapRow, file: "PngtFile", driver_index: int) -> None:
+        super().__init__(**{f.name: getattr(row, f.name) for f in dataclasses.fields(LapRow)})
+        # object.__setattr__ because LapRow is a frozen dataclass. Not dataclass fields, so asdict()
+        # and fields() stay the laps.json row.
+        object.__setattr__(self, "_file", file)
+        object.__setattr__(self, "_driver_index", driver_index)
+
+    @cached_property
+    def _arrays(self) -> dict[str, np.ndarray]:
+        return {}
+
+    @cached_property
+    def _npz(self) -> zipfile.ZipFile:
+        raw = self._file._read_entry(_PATHS.lap_entry(self._driver_index, self.lap_number))
+        return _open_npz(raw, self._file.manifest)
+
+    def get_sensor(self, key: str) -> Optional[np.ndarray]:
+        """The key's samples as a read-only float32 array of num_points, NaN where a sample has no value.
+        None for a key the manifest doesn't list. The first call reads the lap from the file, so it raises
+        FileClosedError once the file is closed; each key is decoded once. Raises CorruptedTelemetryError
+        when the lap doesn't decode."""
+        if key in self._arrays:
+            return self._arrays[key]
+        manifest = self._file.manifest
+        encoding = manifest.encodings.get(key)
+        if encoding is None:
+            return None
+        try:
+            array = _decode_key(self._npz, key, encoding, manifest.version)
+        except (ValueError, zipfile.BadZipFile, zlib.error) as exc:
+            raise CorruptedTelemetryError(self._file.path, self._driver_index, self.lap_number, str(exc)) from exc
+        array.flags.writeable = False
+        self._arrays[key] = array
+        return array
+
+
+class PngtFile:
+    """An open .pngt file, from open(). The header, metadata and every driver's laps are read and checked
+    once, on open; a lap's telemetry is read on its first get_sensor(). Close it, or use it as a context
+    manager.
+
+    A file without lap telemetry opens too: `session`, `drivers`, `sensors`, `manifest`, lap(), laps()
+    and the is_*_available() checks then raise SectionNotPresentError."""
+
+    def __init__(self, path: Union[Path, str]) -> None:
+        self.path = Path(path)
+        self._zf = validate_pngt_zip(self.path)
+        self._closed = False
+        try:
+            self.version: int = read_version(self._zf)
+            self.contents: Contents = read_contents_from_zip(self._zf, self.path)
+            self._lap_telemetry = _read_lap_telemetry_section(self._zf, self.path, self.version) \
+                if self.contents.lap_telemetry else None
+        except Exception:
+            self._zf.close()
+            raise
+        self._rows = {} if self._lap_telemetry is None else {
+            driver_index: {row.lap_number: row for row in rows}
+            for driver_index, rows in self._lap_telemetry.laps.items() if rows
+        }
+
+    def __enter__(self) -> "PngtFile":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self._closed = True
+        self._zf.close()
+
+    @property
+    def session(self) -> Session:
+        return self._section().session
+
+    @property
+    def drivers(self) -> Drivers:
+        return self._section().drivers
+
+    @property
+    def sensors(self) -> dict[str, Sensor]:
+        """The file's sensors by key, in manifest order. Every lap holds all of them, plus lap_distance
+        and lap_time_ms."""
+        return self._section().manifest.sensors
+
+    @property
+    def manifest(self) -> Manifest:
+        """The parsed manifest: the format version and the sensors."""
+        return self._section().manifest
+
+    def is_driver_available(self, driver: Union[int, Driver]) -> bool:
+        """Whether the file holds telemetry for the driver: False for one it doesn't list, or whose
+        telemetry is restricted and not stored."""
+        self._section()
+        return _driver_index(driver) in self._rows
+
+    def is_lap_available(self, driver: Union[int, Driver], lap: int) -> bool:
+        """Whether lap() would return this lap."""
+        self._section()
+        return lap in self._rows.get(_driver_index(driver), {})
+
+    def lap(self, driver: Union[int, Driver], lap: int) -> Lap:
+        """One lap, by driver_index or driver and lap_number, as a new Lap. Raises DriverNotFoundError for a
+        driver the file doesn't list, LapNotFoundError for a lap it holds no telemetry for."""
+        driver_index = self._listed(driver)
+        rows = self._rows.get(driver_index, {})
+        if lap not in rows:
+            raise LapNotFoundError(self.path, driver_index, lap, rows)
+        return Lap(rows[lap], self, driver_index)
+
+    def laps(self, driver: Union[int, Driver]) -> list[Lap]:
+        """A driver's laps with telemetry, in laps.json order, as new Laps. [] for a driver with none
+        (restricted). Raises DriverNotFoundError for a driver the file doesn't list."""
+        driver_index = self._listed(driver)
+        return [Lap(row, self, driver_index) for row in self._rows.get(driver_index, {}).values()]
+
+    def session_data(self) -> Optional[dict]:
+        """The session_data section as stored, parsed, or None when the file has none. Its contents
+        are the caller's to check. Raises MalformedSessionError if it is missing or not a JSON object,
+        and FileClosedError once the file is closed."""
+        entry = self.contents.session_data
+        if entry is None:
+            return None
+        if self._closed:
+            raise FileClosedError(self.path)
+        return _read_session_data_entry(self._zf, entry, self.path)
+
+    def _section(self) -> _LapTelemetrySection:
+        if self._lap_telemetry is None:
+            raise SectionNotPresentError(self.path, CONTENT_LAP_TELEMETRY)
+        return self._lap_telemetry
+
+    def _read_entry(self, entry: str) -> bytes:
+        if self._closed:
+            raise FileClosedError(self.path)
+        return read_entry(self._zf, entry, self.path)
+
+    def _listed(self, driver: Union[int, Driver]) -> int:
+        driver_index = _driver_index(driver)
+        if driver_index not in self._section().drivers:
+            raise DriverNotFoundError(self.path, driver_index, self._rows)
+        return driver_index
 
 # -------------------------------------- FUNCTIONS ----------------------------------------------------------------------
 
-def read_contents(path: Union[Path, str]) -> PngtContents:
+def open(path: Union[Path, str]) -> PngtFile:  # pylint: disable=redefined-builtin
+    """Opens a .pngt file for reading, checking its header and metadata. Raises NotAZipFileError/
+    InvalidHeaderError/UnsupportedFormatError/UnsupportedVersionError/InvalidManifestError/
+    MalformedSessionError. Any read raises EntryTooLargeError for an entry that declares more than
+    256 MiB decompressed."""
+    return PngtFile(path)
+
+
+def read_contents(path: Union[Path, str]) -> Contents:
     """Which sections the file holds, from header.json alone. Raises NotAZipFileError/
     InvalidHeaderError/UnsupportedFormatError/UnsupportedVersionError."""
     zf = validate_pngt_zip(path)
@@ -73,120 +297,201 @@ def read_session_data(path: Union[Path, str]) -> dict:
     """
     zf = validate_pngt_zip(path)
     try:
-        entry = read_contents_from_zip(zf, path).session_data_entry
+        entry = read_contents_from_zip(zf, path).session_data
         if entry is None:
             raise SectionNotPresentError(path, CONTENT_SESSION_DATA)
-        try:
-            raw = zf.read(entry)
-        except KeyError as exc:
-            raise MalformedSessionError(path, f"{entry} is missing") from exc
-        try:
-            data = orjson.loads(raw)
-        except orjson.JSONDecodeError as exc:
-            raise MalformedSessionError(path, f"{entry} is not valid JSON: {exc}") from exc
-        if not isinstance(data, dict):
-            raise MalformedSessionError(path, f"{entry} is not a JSON object")
-        return data
+        return _read_session_data_entry(zf, entry, path)
     finally:
         zf.close()
 
 
 def read_session(path: Union[Path, str]) -> ParsedSession:
-    """Reads header.json + manifest.json + session.json + drivers.json into a
-    ParsedSession. Raises NotAZipFileError/InvalidHeaderError/UnsupportedFormatError/
-    UnsupportedVersionError/SectionNotPresentError/InvalidManifestError/MalformedSessionError."""
-    zf = open_lap_telemetry_zip(path)
+    """The file's session, drivers and sensors. Raises what open() raises, and SectionNotPresentError."""
+    with open(path) as f:
+        return ParsedSession(session=f.session, drivers=list(f.drivers), sensors=list(f.sensors.values()))
+
+
+def read_manifest(path: Union[Path, str]) -> Manifest:
+    """The file's manifest.json. Raises what read_session() raises."""
+    with open(path) as f:
+        return f.manifest
+
+
+def read_driver_laps(path: Union[Path, str], driver_index: int) -> list[LapRow]:
+    """One driver's laps with telemetry, as PngtFile.laps() lists them, without their telemetry. [] for a
+    driver the file doesn't list."""
+    with open(path) as f:
+        return list(f._section().laps.get(driver_index, []))
+
+
+def read_lap_telemetry(path: Union[Path, str], driver_index: int, lap_number: int) -> dict[str, np.ndarray]:
+    """Every array of one lap by key: lap_distance, lap_time_ms and each sensor. Raises what
+    PngtFile.lap() and Lap.get_sensor() raise."""
+    with open(path) as f:
+        lap = f.lap(driver_index, lap_number)
+        return {key: lap.get_sensor(key) for key in (*MANDATORY_TELEMETRY_KEYS, *f.sensors)}
+
+
+def decode_array(stored: np.ndarray, scale: float, order: int) -> np.ndarray:
+    """Inverse of writer.encode_array(), apart from the NaNs it filled: `order` cumulative sums (in int64
+    for integers), times scale in float64, as float32. On float32 at scale 1, order 0 it is the identity."""
+    decoded = stored.astype(np.int64 if stored.dtype.kind == "i" else np.float64)
+    for _ in range(order):
+        decoded = np.cumsum(decoded)
+    return (decoded * np.float64(scale)).astype(np.float32)
+
+
+def _open_npz(raw: bytes, manifest: Manifest) -> zipfile.ZipFile:
+    """A lap's .npz, its arrays checked against the manifest. Raises ValueError."""
     try:
-        session_raw = read_json(zf, "session.json", path)
-        drivers_raw = read_json(zf, "drivers.json", path)
-        sensors = _read_sensor_manifest(zf, path)
-        session = _dict_to_session(session_raw, path)
-        drivers = [_dict_to_driver(d, path) for d in drivers_raw.get("drivers", [])]
-        return ParsedSession(session=session, drivers=drivers, sensors=sensors)
-    finally:
-        zf.close()
+        npz = zipfile.ZipFile(BytesIO(raw))  # pylint: disable=consider-using-with  # the Lap keeps it
+    except (zipfile.BadZipFile, OSError, EOFError) as exc:
+        raise ValueError(f"not a readable .npz: {exc}") from exc
+    for key in _array_keys(npz):
+        if key not in manifest.encodings:
+            raise ValueError(f"{key!r} has no manifest entry")
+    return npz
 
 
-def read_driver_laps(path: Union[Path, str], driver_index: int) -> list[ParsedLap]:
-    """Reads lap metadata for one driver. A Restricted driver has no folder on disk --
-    this is expected, documented behavior, so it returns [] rather than raising."""
-    zf = open_lap_telemetry_zip(path)
+def _array_keys(npz: zipfile.ZipFile) -> list[str]:
+    """The keys of the lap arrays in the .npz, leaving out their `.nan` index arrays."""
+    names = set(npz.namelist())
+    return [name.removesuffix(".npy") for name in npz.namelist() if name.endswith(".npy") and not (
+        name.endswith(f"{NAN_SUFFIX}.npy") and f"{name.removesuffix(f'{NAN_SUFFIX}.npy')}.npy" in names)]
+
+
+def _decode_key(npz: zipfile.ZipFile, key: str, encoding: SensorEncoding, version: int) -> np.ndarray:
+    """One array of a lap, decoded to float32 with NaN restored. Raises ValueError."""
+    name = f"{key}.npy"
+    if name not in npz.NameToInfo:
+        raise ValueError(f"the lap has no {key!r} array")
     try:
-        entry = f"drivers/{driver_index:02d}/laps.json"
-        if entry not in zf.namelist():
-            return []
-        laps_raw = read_json(zf, entry, path)
-        return [_dict_to_lap_metadata(lap, path) for lap in laps_raw.get("laps", [])]
-    finally:
-        zf.close()
+        stored = _read_npy(npz, name)
+        allowed = _LAP_DTYPES[version]
+        if stored.dtype.str not in allowed or stored.ndim != 1:
+            raise ValueError(f"{key!r} is stored as {stored.dtype.str} {stored.shape}; version "
+                             f"{version} allows 1-D {', '.join(allowed)}")
+        decoded = decode_array(stored, encoding.scale, encoding.order)
+        nan_name = f"{key}{NAN_SUFFIX}.npy"
+        if nan_name in npz.NameToInfo:
+            indices = _read_npy(npz, nan_name)
+            if indices.dtype.str != "<u4" or (indices.size and indices.max() >= decoded.size):
+                raise ValueError(f"{nan_name} is not uint32 indices into {key!r}")
+            decoded[indices] = np.nan
+    except (zipfile.BadZipFile, zlib.error, OSError, EOFError) as exc:
+        raise ValueError(f"not a readable .npz: {exc}") from exc
+    return decoded
 
 
-def read_lap_telemetry(path: Union[Path, str], driver_index: int, lap_number: int) -> dict:
-    """Reads one lap's telemetry arrays. Returns exactly the array names present in
-    that .npz file -- an older file with fewer sensors or a newer one with extra
-    sensor keys both work with zero special-case code."""
-    zf = open_lap_telemetry_zip(path)
+def _read_npy(npz: zipfile.ZipFile, name: str) -> np.ndarray:
+    info = npz.getinfo(name)
+    if info.file_size > MAX_ENTRY_BYTES:
+        raise ValueError(f"{name} declares {info.file_size} bytes, above the {MAX_ENTRY_BYTES}-byte limit")
+    data = npz.read(info)
+    # read_array() would allocate the header's shape before reading, so check it against the bytes first
+    header = BytesIO(data)
+    version = np.lib.format.read_magic(header)
+    read_header = _NPY_HEADER_READERS.get(version)
+    if read_header is None:
+        raise ValueError(f"{name} is .npy version {version}; readable versions are 1.0 and 2.0")
+    shape, fortran_order, dtype = read_header(header)
+    count = math.prod(shape)
+    if dtype.hasobject or len(data) - header.tell() < count * dtype.itemsize:
+        raise ValueError(f"{name} holds {len(data) - header.tell()} bytes of data, its header says {shape} {dtype.str}")
+    return np.frombuffer(data, dtype=dtype, count=count, offset=header.tell()).reshape(
+        shape, order="F" if fortran_order else "C")
+
+
+def _read_lap_telemetry_section(zf: zipfile.ZipFile, path: Path, version: int) -> _LapTelemetrySection:
+    session = _dict_to_session(read_json(zf, _PATHS.session, path), path)
+    drivers = Drivers([_dict_to_driver(d, path) for d in read_json(zf, _PATHS.drivers, path).get("drivers", [])],
+                      session.player_index, path)
+    manifest = _read_manifest(zf, path, version)
+    names = set(zf.namelist())
+    laps = {}
+    for driver in drivers:
+        entry = _PATHS.laps_entry(driver.driver_index)
+        if entry in names:  # a restricted driver has no folder
+            rows = [_dict_to_lap_row(lap, path, version >= 2) for lap in read_json(zf, entry, path).get("laps", [])]
+            laps[driver.driver_index] = [
+                row for row in rows if _PATHS.lap_entry(driver.driver_index, row.lap_number) in names]
+    return _LapTelemetrySection(session=session, drivers=drivers, manifest=manifest, laps=laps)
+
+
+def _driver_index(driver: Union[int, Driver]) -> int:
+    return driver.driver_index if isinstance(driver, Driver) else driver
+
+
+def _read_session_data_entry(zf: zipfile.ZipFile, entry: str, path) -> dict:
     try:
-        entry = f"drivers/{driver_index:02d}/lap_{lap_number:03d}.npz"
-        try:
-            raw = zf.read(entry)
-        except KeyError as exc:
-            raise DriverNotFoundError(path, driver_index) from exc
-        try:
-            with np.load(BytesIO(raw)) as npz:
-                return {name: npz[name] for name in npz.files}
-        except (zipfile.BadZipFile, ValueError, OSError, EOFError) as exc:
-            raise CorruptedTelemetryError(path, driver_index, lap_number, str(exc)) from exc
-    finally:
-        zf.close()
-
-
-def read_lap_npz_bytes(path: Union[Path, str], driver_index: int, lap_number: int) -> bytes:
-    """Returns one lap's `.npz` exactly as stored, for clients that decode it themselves.
-    Raises DriverNotFoundError when that driver/lap entry does not exist."""
-    zf = validate_pngt_zip(path)
+        raw = read_entry(zf, entry, path)
+    except KeyError as exc:
+        raise MalformedSessionError(path, f"{entry} is missing") from exc
     try:
-        try:
-            return zf.read(f"drivers/{driver_index:02d}/lap_{lap_number:03d}.npz")
-        except KeyError as exc:
-            raise DriverNotFoundError(path, driver_index) from exc
-    finally:
-        zf.close()
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise MalformedSessionError(path, f"{entry} is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise MalformedSessionError(path, f"{entry} is not a JSON object")
+    return data
 
 
-def _read_sensor_manifest(zf: zipfile.ZipFile, path) -> list[SensorConfig]:
+def _read_manifest(zf: zipfile.ZipFile, path, version: int) -> Manifest:
     try:
-        raw_bytes = zf.read(SENSOR_MANIFEST_ENTRY)
+        raw_bytes = read_entry(zf, SENSOR_MANIFEST_ENTRY, path)
     except KeyError as exc:
         raise InvalidManifestError(path, f"{SENSOR_MANIFEST_ENTRY} is missing") from exc
     try:
         raw = json.loads(raw_bytes)
     except json.JSONDecodeError as exc:
         raise InvalidManifestError(path, f"{SENSOR_MANIFEST_ENTRY} is not valid JSON: {exc}") from exc
+    return _parse_manifest(raw, version, path)
+
+
+def _parse_manifest(raw, version: int, path) -> Manifest:
+    """manifest.json, with each array's encoding: from the manifest in v2, DEFAULT_ENCODING in v1."""
+    if isinstance(version, bool) or version not in READABLE_VERSIONS:
+        raise UnsupportedVersionError(path, version, READABLE_VERSIONS)
+    if not isinstance(raw, dict) or not isinstance(raw.get("sensors", {}), dict):
+        raise InvalidManifestError(path, "not a JSON object with a 'sensors' object")
+    encoded = version >= 2
+    if encoded and not isinstance(raw.get(MANIFEST_MANDATORY_CHANNELS), dict):
+        raise InvalidManifestError(path, f"'{MANIFEST_MANDATORY_CHANNELS}' is missing")
     try:
-        return [
-            SensorConfig(
+        if encoded:
+            channels = raw[MANIFEST_MANDATORY_CHANNELS]
+            mandatory = {key: _parse_encoding(channels[key]["encoding"]) for key in MANDATORY_TELEMETRY_KEYS}
+        else:
+            mandatory = dict.fromkeys(MANDATORY_TELEMETRY_KEYS, DEFAULT_ENCODING)
+        sensors = {
+            key: Sensor(
                 key=key,
                 label=meta["label"],
                 unit=meta["unit"],
                 type=SensorType(meta["type"]),
+                encoding=_parse_encoding(meta["encoding"]) if encoded else DEFAULT_ENCODING,
                 range=tuple(meta["range"]) if "range" in meta else None,
                 should_display=meta.get("should_display", True),
             )
             for key, meta in raw.get("sensors", {}).items()
-        ]
+        }
     except KeyError as exc:
-        raise InvalidManifestError(path, f"sensor entry missing required field {exc}") from exc
-    except ValueError as exc:
-        raise InvalidManifestError(path, f"sensor entry has an invalid 'type': {exc}") from exc
+        raise InvalidManifestError(path, f"entry missing required field {exc}") from exc
+    except (TypeError, ValueError) as exc:
+        raise InvalidManifestError(path, f"invalid entry: {exc}") from exc
+    return Manifest(version=version, sensors=sensors, mandatory_encodings=mandatory)
 
 
-def _dict_to_session(raw: dict, path) -> ParsedSessionMetadata:
+def _parse_encoding(raw: dict) -> SensorEncoding:
+    return SensorEncoding(scale=raw["scale"], order=raw["order"])
+
+
+def _dict_to_session(raw: dict, path) -> Session:
     try:
         track_raw = raw["track"]
         laps_raw = raw["laps"]
         session_best_raw = laps_raw.get("session_best")
-        return ParsedSessionMetadata(
+        return Session(
             session_uid=raw["session_uid"],
             session_name=raw["session_name"],
             session_type=raw["session_type"],
@@ -195,25 +500,27 @@ def _dict_to_session(raw: dict, path) -> ParsedSessionMetadata:
             formula=raw["formula"],
             game_version=raw["game_version"],
             timestamp=raw["timestamp"],
-            track=TrackInfo(id=track_raw["id"], name=track_raw["name"]),
+            track=Track(id=track_raw["id"], name=track_raw["name"]),
             track_length_m=raw.get("track_length_m"),
             player_index=raw.get("player_index"),
             sector_starts_m=None if raw.get("sector_starts_m") is None else tuple(raw["sector_starts_m"]),
             ers_max_capacity_j=raw.get("ers_max_capacity_j"),
-            laps_count=laps_raw["count"],
-            session_best=None if session_best_raw is None else SessionBest(
-                driver_index=session_best_raw["driver_index"],
-                lap_number=session_best_raw["lap_number"],
-                lap_time_ms=session_best_raw["lap_time_ms"],
+            laps=SessionLaps(
+                count=laps_raw["count"],
+                session_best=None if session_best_raw is None else SessionBest(
+                    driver_index=session_best_raw["driver_index"],
+                    lap_number=session_best_raw["lap_number"],
+                    lap_time_ms=session_best_raw["lap_time_ms"],
+                ),
             ),
         )
     except KeyError as exc:
         raise MalformedSessionError(path, f"session.json missing required field {exc}") from exc
 
 
-def _dict_to_driver(raw: dict, path) -> ParsedDriver:
+def _dict_to_driver(raw: dict, path) -> Driver:
     try:
-        return ParsedDriver(
+        return Driver(
             driver_index=raw["driver_index"],
             name=raw["name"],
             team=raw["team"],
@@ -226,16 +533,16 @@ def _dict_to_driver(raw: dict, path) -> ParsedDriver:
         raise MalformedSessionError(path, f"drivers.json entry missing required field {exc}") from exc
 
 
-def _dict_to_lap_metadata(raw: dict, path) -> ParsedLap:
+def _dict_to_lap_row(raw: dict, path, pit_flags_known: bool) -> LapRow:
     try:
-        return ParsedLap(
+        return LapRow(
             lap_number=raw["lap_number"],
             lap_time_ms=raw.get("lap_time_ms"),
-            valid=raw["valid"],
+            valid=bool(raw["valid"]),  # 0/1 in most v1 files
             tyre_compound=raw["tyre_compound"],
             tyre_laps=raw["tyre_laps"],
-            pit_in_lap=raw["pit_in_lap"],
-            pit_out_lap=raw["pit_out_lap"],
+            pit_in_lap=raw["pit_in_lap"] if pit_flags_known else None,
+            pit_out_lap=raw["pit_out_lap"] if pit_flags_known else None,
             ers_harvest_limit_j=raw.get("ers_harvest_limit_j"),
             sector_ends_ms=None if raw.get("sector_ends_ms") is None else tuple(raw["sector_ends_ms"]),
             num_points=raw["num_points"],

@@ -1,0 +1,61 @@
+{
+  "name": "@pits_n_giggles/pngt",
+  "version": "0.2.1",
+  "description": "Reader for .pngt lap telemetry files recorded by Pits n' Giggles",
+  "license": "MIT",
+  "author": "Ashwin Natarajan",
+  "homepage": "https://www.pitsngiggles.com/docs/pngt/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ashwin-nat/pits-n-giggles.git",
+    "directory": "lib-ts/pngt"
+  },
+  "bugs": {
+    "url": "https://github.com/ashwin-nat/pits-n-giggles/issues"
+  },
+  "keywords": [
+    "telemetry",
+    "f1",
+    "sim-racing",
+    "pits-n-giggles",
+    "pngt"
+  ],
+  "type": "module",
+  "packageManager": "pnpm@10.33.2",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    }
+  },
+  "unpkg": "./dist/pngt.browser.js",
+  "jsdelivr": "./dist/pngt.browser.js",
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && esbuild src/index.ts --bundle --format=esm --platform=browser --target=es2022 --minify --sourcemap --outfile=dist/pngt.browser.js",
+    "test": "tsx --test \"tests/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "prepack": "pnpm run build"
+  },
+  "dependencies": {
+    "fflate": "^0.8.3",
+    "npyjs": "1.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.5.1",
+    "esbuild": "0.28.2",
+    "tsx": "4.23.13",
+    "typescript": "~5.9.3"
+  }
+}

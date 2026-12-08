@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { syncGeometry, syncSegments } from "./sync-track-data";
+import { syncGeometry, syncPngt, syncSegments } from "./sync";
 
 function makeTempDir(): string {
-  return mkdtempSync(join(tmpdir(), "sync-track-data-test-"));
+  return mkdtempSync(join(tmpdir(), "sync-test-"));
 }
 
 test("copies every .json file from source to dest and returns the count", () => {
@@ -123,4 +123,29 @@ test("geometry: not strict skips missing files and a missing folder", () => {
   const { segments, source, dest } = geometryFixture([1, 2], ["c1.npz"]);
   assert.equal(syncGeometry(source, dest, segments, false), 1);
   assert.equal(syncGeometry(join(source, "nope"), dest, segments, false), 0);
+});
+
+test("pngt: copies the .ts sources except node.ts", () => {
+  const source = makeTempDir();
+  const dest = join(makeTempDir(), "synced", "pngt");
+  for (const f of ["index.ts", "archive.ts", "node.ts", "README.md"]) {
+    writeFileSync(join(source, f), f);
+  }
+  assert.equal(syncPngt(source, dest), 2);
+  assert.deepEqual(readdirSync(dest).sort(), ["archive.ts", "index.ts"]);
+});
+
+test("pngt: removes a file the source no longer has", () => {
+  const source = makeTempDir();
+  const dest = makeTempDir();
+  writeFileSync(join(source, "index.ts"), "");
+  writeFileSync(join(dest, "npy.ts"), "stale");
+  syncPngt(source, dest);
+  assert.deepEqual(readdirSync(dest), ["index.ts"]);
+});
+
+test("pngt: throws when the source has no index.ts", () => {
+  const source = makeTempDir();
+  writeFileSync(join(source, "archive.ts"), "");
+  assert.throws(() => syncPngt(source, makeTempDir()), /No index\.ts/);
 });

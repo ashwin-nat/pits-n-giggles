@@ -28,15 +28,21 @@ apps/web/pngt_discovery.py's own tests don't exercise, since they only ever regi
 one handler via the build_pngt_session_list() convenience wrapper.
 """
 
+import dataclasses
+import gzip
 import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+import allure
+import orjson
 import pytest
 
 from lib.file_discovery import DiscoveryConfig, discover_all, watch_filter
 from lib.logger import PngLogger
+
+pytestmark = [allure.epic("Web app"), allure.feature("File discovery")]
 
 logging.setLoggerClass(PngLogger)
 
@@ -75,6 +81,17 @@ def _make_handler(glob: str, cache_filename: str) -> DiscoveryConfig:
     )
 
 
+def _counting(handler: DiscoveryConfig, calls: list) -> DiscoveryConfig:
+    """The handler, with each parse() recorded in `calls`."""
+    original = handler.parse
+
+    def _parse(path: Path) -> str:
+        calls.append(path)
+        return original(path)
+
+    return dataclasses.replace(handler, parse=_parse)
+
+
 async def _run_all(session_dir: Path, handlers):
     """Drain discover_all(); return {handler_index: final_entries_list}."""
     by_index = {id(h): i for i, h in enumerate(handlers)}
@@ -84,6 +101,7 @@ async def _run_all(session_dir: Path, handlers):
     return results
 
 
+@allure.story("Handlers")
 async def test_two_handlers_dispatch_independently(tmp_path):
     (tmp_path / "a.alpha").write_text("alpha-content", encoding='utf-8')
     (tmp_path / "b.beta").write_text("beta-content", encoding='utf-8')
@@ -99,6 +117,7 @@ async def test_two_handlers_dispatch_independently(tmp_path):
     assert results[1][0].content == "beta-content"
 
 
+@allure.story("Handlers")
 async def test_unmatched_file_is_ignored(tmp_path):
     (tmp_path / "a.alpha").write_text("alpha-content", encoding='utf-8')
     (tmp_path / "c.gamma").write_text("unmatched", encoding='utf-8')
@@ -109,6 +128,7 @@ async def test_unmatched_file_is_ignored(tmp_path):
     assert [e.rel_path for e in results[0]] == ["a.alpha"]
 
 
+@allure.story("Handlers")
 async def test_each_handler_gets_its_own_cache_file(tmp_path):
     (tmp_path / "a.alpha").write_text("alpha-content", encoding='utf-8')
     (tmp_path / "b.beta").write_text("beta-content", encoding='utf-8')
@@ -121,6 +141,7 @@ async def test_each_handler_gets_its_own_cache_file(tmp_path):
     assert (tmp_path / ".cache_beta.json.gz").exists()
 
 
+@allure.story("Handlers")
 async def test_overlapping_glob_resolves_to_first_registered(tmp_path, caplog):
     (tmp_path / "a.alpha").write_text("alpha-content", encoding='utf-8')
 
@@ -135,6 +156,7 @@ async def test_overlapping_glob_resolves_to_first_registered(tmp_path, caplog):
     assert any("multiple registered globs" in r.message for r in caplog.records)
 
 
+@allure.story("Handlers")
 async def test_missing_session_dir_yields_nothing(tmp_path):
     alpha = _make_handler("*.alpha", ".cache_alpha.json.gz")
     results = await _run_all(tmp_path / "does-not-exist", [alpha])
@@ -151,11 +173,47 @@ async def test_missing_session_dir_yields_nothing(tmp_path):
     ("/s/race.pngt", False),
     ("/s/.hidden.json", False),
 ])
+@allure.story("Watch filter")
 def test_watch_filter_json(path, expected):
     assert watch_filter('.json')(None, path) is expected
 
 
+@allure.story("Watch filter")
 def test_watch_filter_include_hidden():
     accept = watch_filter('.gz', exclude_hidden=False)
     assert accept(None, "/s/.png_session_cache.json.gz") is True
     assert accept(None, "/s/race.json") is False
+
+
+@allure.title("A cached entry that no longer loads is re-parsed, not raised")
+@allure.story("Caching")
+async def test_unloadable_cache_entry_is_reparsed(tmp_path):
+    """An unchanged file whose cached entry lacks a field from_cache_dict() needs (a cache written
+    before the entry gained it) is parsed again, and the scan returns the fresh entry instead of failing."""
+    (tmp_path / "a.alpha").write_text("alpha-content", encoding='utf-8')
+    await _run_all(tmp_path, [_make_handler("*.alpha", ".cache_alpha.json.gz")])
+
+    cache_path = tmp_path / ".cache_alpha.json.gz"
+    cache = orjson.loads(gzip.decompress(cache_path.read_bytes()))
+    del cache["a.alpha"]["data"]["content"]
+    cache_path.write_bytes(gzip.compress(orjson.dumps(cache)))
+
+    calls = []
+    results = await _run_all(tmp_path, [_counting(_make_handler("*.alpha", ".cache_alpha.json.gz"), calls)])
+
+    assert [e.content for e in results[0]] == ["alpha-content"]
+    assert len(calls) == 1
+
+
+@allure.title("An unchanged file with a loadable cache entry is not parsed again")
+@allure.story("Caching")
+async def test_unchanged_file_is_served_from_cache(tmp_path):
+    """A second scan of an unchanged file returns its cached entry without calling parse()."""
+    (tmp_path / "a.alpha").write_text("alpha-content", encoding='utf-8')
+    await _run_all(tmp_path, [_make_handler("*.alpha", ".cache_alpha.json.gz")])
+
+    calls = []
+    results = await _run_all(tmp_path, [_counting(_make_handler("*.alpha", ".cache_alpha.json.gz"), calls)])
+
+    assert [e.content for e in results[0]] == ["alpha-content"]
+    assert calls == []

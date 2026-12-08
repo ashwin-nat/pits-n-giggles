@@ -254,9 +254,11 @@ class Packets:
             [self._lap_data(by_index.get(index)) for index in range(get_num_cars(self.packet_format))])
 
     def drive(self, index: int, *, lap: int, distances: List[float], session_uid: int,
-              status: LapData.DriverStatus = LapData.DriverStatus.ON_TRACK) -> List[PacketLapData]:
+              status: LapData.DriverStatus = LapData.DriverStatus.ON_TRACK,
+              pit_status: int = LapData.PitStatus.NONE.value) -> List[PacketLapData]:
         """One LAP_DATA per distance, for car index on lap, frames counting up. Inject them in order."""
-        return [self.lap(car(index, lap=lap, lap_distance=distance, status=status), session_uid=session_uid)
+        return [self.lap(car(index, lap=lap, lap_distance=distance, status=status, pit_status=pit_status),
+                         session_uid=session_uid)
                 for distance in distances]
 
     def session_history(self, *, car_idx: int, laps: List[LapHistoryData], session_uid: int,

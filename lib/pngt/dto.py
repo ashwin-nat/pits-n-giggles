@@ -22,6 +22,7 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
+import math
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional, Sequence
@@ -30,8 +31,13 @@ import numpy as np
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
-MANDATORY_TELEMETRY_KEYS = ("lap_distance", "lap_time_ms")
+# The two arrays every lap holds, defined by the format; sensor keys are the recording app's
+LAP_DISTANCE = "lap_distance"
+LAP_TIME_MS = "lap_time_ms"
+MANDATORY_TELEMETRY_KEYS = (LAP_DISTANCE, LAP_TIME_MS)
 SESSION_DATA_DIR = "session_data"
+INT32_MAX = 2**31 - 1
+ENCODING_ORDERS = (0, 1, 2)
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -41,23 +47,60 @@ class SensorType(Enum):
     DISCRETE = "discrete"
 
 @dataclass(frozen=True)
-class SensorConfig:
-    """A sensor registry entry: manifest.json's {key: {label, unit, type, range?}}. Every
-    sensor's values are stored float32 on disk; there is no dtype field. `range`, when
+class SensorEncoding:
+    """How a v2 file stores an array: round(v / scale), differenced `order` times (0, 1 or 2), in the
+    narrowest of |i1, <i2, <i4 that holds the lap. Decoded values are within scale / 2 of the original."""
+    scale: float
+    order: int
+
+    def __post_init__(self) -> None:
+        if self.order not in ENCODING_ORDERS:
+            raise ValueError(f"Invalid encoding order {self.order!r}; expected one of {ENCODING_ORDERS}")
+        if not (math.isfinite(self.scale) and self.scale > 0):
+            raise ValueError(f"Invalid encoding scale {self.scale!r}; expected a finite number above 0")
+
+    @property
+    def max_steps(self) -> int:
+        """Largest |round(v / scale)| it stores. Any `order` differences of values within it fit int32."""
+        return INT32_MAX >> self.order
+
+# Read for every array of a v1 file, whose manifest has no encodings: the identity on its stored f32
+DEFAULT_ENCODING = SensorEncoding(scale=1, order=0)
+
+# How v2 stores the two mandatory columns, which are not sensors
+MANDATORY_TELEMETRY_ENCODINGS = {
+    LAP_DISTANCE: SensorEncoding(scale=0.01, order=2),
+    LAP_TIME_MS: SensorEncoding(scale=1, order=1),
+}
+
+@dataclass(frozen=True)
+class Sensor:
+    """A sensor registry entry: manifest.json's {key: {label, unit, type, encoding, range?}}. `range`, when
     given, is the sensor's known-fixed (min, max) -- e.g. throttle/brake are 0-100 -- and
-    is a hint for viewers (axis scaling); it is not enforced against recorded values."""
+    is a hint for viewers (axis scaling); it is not enforced against recorded values.
+
+    `encoding` is how a v2 file stores the sensor. A v1 file stores every sensor as float32 and reads
+    back with DEFAULT_ENCODING."""
     key: str
     label: str
     unit: str
     type: SensorType
+    encoding: SensorEncoding
     range: Optional[tuple[float, float]] = None
     should_display: Optional[bool] = True
 
     def __post_init__(self) -> None:
-        if not isinstance(self.type, SensorType):
-            raise ValueError(f"Invalid sensor type {self.type!r} for sensor {self.key!r}; expected a SensorType")
+        # Code bugs only: the reader and the discovery cache build both from file data before getting here
+        assert isinstance(self.type, SensorType), f"{self.key!r}: type {self.type!r} is not a SensorType"
+        assert isinstance(self.encoding, SensorEncoding), f"{self.key!r}: encoding {self.encoding!r} is not a SensorEncoding"
         if self.range is not None and self.range[0] >= self.range[1]:
             raise ValueError(f"Invalid range {self.range!r} for sensor {self.key!r}; expected (min, max) with min < max")
+        if (self.range is not None and
+                max(abs(self.range[0]), abs(self.range[1])) / self.encoding.scale > self.encoding.max_steps):
+            raise ValueError(f"Range {self.range!r} of sensor {self.key!r} does not fit in int32 at "
+                             f"{self.encoding!r}")
+        if self.type == SensorType.DISCRETE:
+            assert self.encoding.scale == 1 and self.encoding.order == 0 # Must be caught at dev time
 
 @dataclass(frozen=True)
 class SessionDataEntry:
@@ -101,18 +144,18 @@ class LapTelemetryPaths:
         return f"{self.driver_dir(driver_index)}/lap_{lap_number:03d}.npz"
 
 @dataclass(frozen=True)
-class PngtContents:
-    """Which sections a .pngt file holds.
+class Contents:
+    """Which sections a .pngt file holds, from header.json's `contents`.
 
     Attributes:
-        has_lap_telemetry (bool): The file holds a lap recording.
-        session_data_entry (Optional[str]): Archive entry name of the session JSON, None if the file has none.
+        lap_telemetry (bool): The file holds a lap recording.
+        session_data (Optional[str]): Archive entry name of the session JSON, None if the file has none.
     """
-    has_lap_telemetry: bool
-    session_data_entry: Optional[str]
+    lap_telemetry: bool
+    session_data: Optional[str]
 
 @dataclass(frozen=True)
-class TrackInfo:
+class Track:
     id: int  # the sim's own TrackID enum value, e.g. 10 = Spa
     name: str
 
@@ -123,9 +166,14 @@ class SessionBest:
     lap_time_ms: int
 
 @dataclass(frozen=True)
+class SessionLaps:
+    """session.json's `laps`: how many laps the file holds, over every driver, and the fastest valid one."""
+    count: int
+    session_best: Optional[SessionBest]
+
+@dataclass(frozen=True)
 class SessionMetadata:
-    """Caller-filled session identity. laps_count/session_best are write_session()-
-    derived, not part of this input type -- see ParsedSessionMetadata."""
+    """Caller-filled session identity. The writer works out `laps` from the laps; see Session."""
     session_uid: int
     session_name: str
     session_type: str
@@ -134,8 +182,8 @@ class SessionMetadata:
     formula: str
     game_version: str
     timestamp: str  # ISO-8601, passed through verbatim, never parsed
-    track: TrackInfo
-    # Lap length in metres. kw_only so ParsedSessionMetadata can keep adding required
+    track: Track
+    # Lap length in metres. kw_only so Session can keep adding required
     # fields after it; None in files written before this existed, or when unknown.
     track_length_m: Optional[int] = field(default=None, kw_only=True)
     # The recording player's driver index, the lap distances where sectors 2 and 3 start,
@@ -146,8 +194,8 @@ class SessionMetadata:
 
 @dataclass(frozen=True)
 class DriverRecord:
-    """Caller-filled driver identity. is_telemetry_public is write_session()-derived
-    from whether driver_index is a key in driver_data -- see ParsedDriver."""
+    """Caller-filled driver identity. The writer sets is_telemetry_public from whether the driver has
+    telemetry; see Driver."""
     driver_index: int
     name: str
     team: str
@@ -157,8 +205,7 @@ class DriverRecord:
 
 @dataclass(frozen=True)
 class LapMetadata:
-    """Caller-filled lap facts. num_points/is_good are write_session()-derived --
-    see ParsedLap."""
+    """Caller-filled lap facts. The writer adds num_points and is_good; see LapRow."""
     lap_number: int
     lap_time_ms: Optional[int]
     valid: bool
@@ -211,8 +258,7 @@ class DeleteLapsResult:
     driver_index: int
     deleted_lap_numbers: list[int]
     driver_folder_removed: bool
-    new_laps_count: int
-    new_session_best: Optional[SessionBest]
+    laps: SessionLaps  # the session's laps after the delete
 
 @dataclass(frozen=True)
 class MarkLapGoodResult:
@@ -223,19 +269,40 @@ class MarkLapGoodResult:
 # -------------------------------------- READ-SIDE TYPES ----------------------------------------------------------------
 
 @dataclass(frozen=True)
-class ParsedSessionMetadata(SessionMetadata):
-    """SessionMetadata plus the fields write_session() derives and persists."""
-    laps_count: int
-    session_best: Optional[SessionBest]
+class Session(SessionMetadata):
+    """A file's session.json. Optional fields the file lacks are None."""
+    laps: SessionLaps
 
 @dataclass(frozen=True)
-class ParsedDriver(DriverRecord):
-    """DriverRecord plus the field write_session() derives and persists."""
+class Driver(DriverRecord):
+    """A drivers.json entry. is_telemetry_public is False when the driver's telemetry is restricted;
+    the file then holds no laps for them."""
     is_telemetry_public: bool
 
 @dataclass(frozen=True)
-class ParsedLap(LapMetadata):
-    """LapMetadata plus the fields write_session() derives and persists."""
+class LapRow(LapMetadata):
+    """A laps.json entry, without the file it came from. Optional fields the file lacks are None. The
+    reader's Lap adds the lap's telemetry.
+
+    Attributes:
+        lap_number (int): 1-based.
+        lap_time_ms (Optional[int]): None for a lap that wasn't completed.
+        valid (bool): False when the lap was invalidated, e.g. for track limits.
+        tyre_compound (str): As the sim names it, e.g. "Soft". Not a closed set.
+        tyre_laps (int): Laps on this tyre set at the start of the lap.
+        pit_in_lap (Optional[bool]): The lap ended in the pit lane. None in version 1 files.
+        pit_out_lap (Optional[bool]): The lap started in the pit lane. None in version 1 files.
+        ers_harvest_limit_j (Optional[float]): The lap's ERS harvest limit in joules.
+        sector_ends_ms (Optional[tuple[int, int]]): Elapsed ms at the end of sectors 1 and 2.
+        num_points (int): Samples in the lap's arrays.
+        is_good (bool): Marked good: the fastest valid lap by default, or set later.
+        start_distance_m (Optional[float]): The first lap_distance sample at or past the line.
+        end_distance_m (Optional[float]): The furthest lap_distance sample.
+        max_gap_m (Optional[float]): The largest step forward past the furthest distance so far.
+    """
+    # None in v1 files: most v1 writers left both False whatever happened
+    pit_in_lap: Optional[bool]
+    pit_out_lap: Optional[bool]
     num_points: int
     is_good: bool
     # Distance coverage, persisted at write time. None in files written before these
