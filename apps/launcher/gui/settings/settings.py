@@ -1557,8 +1557,13 @@ class SettingsWindow(QDialog):
             self.parent_window.debug_log(f"Settings validation failed: {e}")
 
     def _has_unsaved_changes(self) -> bool:
-        """Check if there are unsaved changes"""
-        return self.original_settings.has_changed(self.working_settings)
+        """Check if saving would change anything, judged on the validated settings as on_save() does"""
+        # Validators normalise values (an emptied text box's None back to ""), so the raw copy can differ when nothing does
+        try:
+            working = PngSettings.model_validate(self.working_settings.model_dump())
+        except ValidationError:
+            return True  # Invalid input is unsaved by definition
+        return self.original_settings.has_changed(working)
 
     def reject(self):
         """Handle cancel/close with confirmation if there are unsaved changes"""
