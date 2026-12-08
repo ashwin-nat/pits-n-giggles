@@ -613,10 +613,9 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         json_schema_extra={
             "ui": {
                 "type" : "slider",
-                "visible": False,
+                "visible": True,
                 "min": 0,
                 "max": 100,
-                "group": "Global Controls"
             }
         }
     )

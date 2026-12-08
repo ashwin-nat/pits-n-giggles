@@ -37,7 +37,6 @@ from lib.button_debouncer import ButtonDebouncer
 from lib.config import HudSettings, OverlayId, OverlayPosition, PngSettings
 
 from ..base_mgr import AppState, PngAppMgrBase, PngAppMgrConfig
-from .popup import OverlaysAdjustPopup, SliderItem
 
 if TYPE_CHECKING:
     from apps.launcher.gui import PngLauncherWindow
@@ -92,10 +91,6 @@ class HudAppMgr(PngAppMgrBase):
             self._set_state(AppState.DISABLED)
         elif not self.supported:
             self._set_state(AppState.UNSUPPORTED)
-
-        self.overlays_adj_popup = OverlaysAdjustPopup(self.window)
-        self.overlays_adj_popup.set_hint("Right-click an overlay for its own settings")
-        self.overlays_adj_popup.hide()
 
     def _get_button_configs(self) -> List[ButtonConfig]:
         """Define button configurations
@@ -288,15 +283,13 @@ class HudAppMgr(PngAppMgrBase):
         self._show_lock_state()
 
     def _show_lock_state(self) -> None:
-        """Set the lock button and the overlays adjust popup to match self.locked."""
+        """Set the lock button to match self.locked."""
         if self.locked:
             self.set_button_icon(self.buttons["lock"], self.get_icon("unlock"))
             self.set_button_tooltip(self.buttons["lock"], "Edit Overlays")
-            self.overlays_adj_popup.hide()
         else:
             self.set_button_icon(self.buttons["lock"], self.get_icon("lock"))
-            self.set_button_tooltip(self.buttons["lock"], "Lock Overlays")
-            self.show_overlays_adj_popup()
+            self.set_button_tooltip(self.buttons["lock"], "Lock Overlays (right-click an overlay for its settings)")
 
     def _reset_to_locked(self) -> None:
         """A HUD process starts locked, and a stopped one cannot be edited: match the launcher to that."""
@@ -438,18 +431,22 @@ class HudAppMgr(PngAppMgrBase):
             self.stop("Disabling HUD")
             self._update_all_button_states(running=False)
 
-    def _send_global_opacity_change(self, opacity: int) -> None:
+    def _send_global_opacity_change(self, opacity: int) -> bool:
         """Send global opacity change to HUD app
 
         Args:
             opacity (int): New global opacity
+
+        Returns:
+            bool: True if the HUD applied it
         """
         self.debug_log("Sending set-global-opacity command to HUD...")
         rsp = self.mgmt_request("set-global-opacity", {"opacity": opacity})
         if rsp.get("status") != "success":
             self.error_log(f"Failed to set global opacity: {rsp}")
-        else:
-            self.debug_log("Set global opacity command was successful")
+            return False
+        self.debug_log("Set global opacity command was successful")
+        return True
 
     def _start_integration_test_thread(self):
         """Start the integration test thread"""
@@ -567,6 +564,12 @@ class HudAppMgr(PngAppMgrBase):
             self.enabled = new_settings.HUD.enabled
             return True
 
+        # Global opacity is applied live, or by a restart if the push fails
+        new_opacity = new_settings.HUD.overlays_opacity
+        if self.is_running and self.curr_settings.HUD.overlays_opacity != new_opacity:
+            if not self._send_global_opacity_change(new_opacity):
+                return True
+
         # Keybinds are applied live, or by a restart if the push fails. A restart needs no push: the config
         # is saved before the managers are notified, so the new process loads the new codes.
         return not self.push_udp_action_codes_change(new_settings, "HUD", [
@@ -583,70 +586,6 @@ class HudAppMgr(PngAppMgrBase):
             "circuit_info_toggle_udp_action_code",
             "pu_toggle_udp_action_code",
         ])
-
-    def show_overlays_adj_popup(self):
-        """Show the overlays adjustment popup: settings shared by every overlay. Per-overlay ones live in the HUD."""
-        hud_settings = self.curr_settings.HUD
-
-        # pylint: disable=unsubscriptable-object
-        self.overlays_adj_popup.set_items([
-            SliderItem(
-                key="overlays_opacity",
-                label="Overlays Opacity",
-                min=HudSettings.model_fields["overlays_opacity"].json_schema_extra["ui"]["min"],
-                max=HudSettings.model_fields["overlays_opacity"].json_schema_extra["ui"]["max"],
-                value=hud_settings.overlays_opacity,
-                visible=True,
-            ),
-        ])
-        self.overlays_adj_popup.set_confirm_callback(self._overlays_adj_popup_on_confirm)
-
-        # Position below button
-        btn = self.buttons["lock"]
-        gpos = btn.mapToGlobal(btn.rect().bottomLeft())
-        self.overlays_adj_popup.move(gpos)
-        self.overlays_adj_popup.show()
-
-    def _overlays_adj_popup_on_confirm(self, values: dict[str, int]):
-        """
-        Confirm callback for the overlays adjust popup.
-
-        Applies slider values, forces Pydantic re-validation (including cross-field
-        constraints), sends IPC updates, and persists settings on success.
-        """
-
-        # ---- Build candidate settings (ALLOW invalid intermediate state here) ----
-        new_settings = self.curr_settings.model_copy(deep=True)
-        new_settings.HUD.overlays_opacity = values["overlays_opacity"]
-
-        # ---- FORCE VALIDATION (this is the important bit) ----
-        try:
-            validated_settings = type(new_settings).model_validate(
-                new_settings.model_dump()
-            )
-        except ValidationError as e:
-            for err in e.errors():
-                field = ".".join(str(p) for p in err.get("loc", []))
-                message = err.get("msg", "Invalid value")
-
-                self.warning_log(f"HUD validation failed at '{field}': {message}")
-                raw_msg = e.errors()[0]["msg"]
-                prefix = "Value error, "
-                if raw_msg.startswith(prefix):
-                    error_text = raw_msg[len(prefix):]
-                else:
-                    error_text = raw_msg
-            self.warning_log(error_text)
-            self.show_error("Invalid HUD Settings", error_text)
-
-            return
-
-        # ---- Apply and persist only VALIDATED settings ----
-        if self.curr_settings.HUD.overlays_opacity != validated_settings.HUD.overlays_opacity:
-            self._send_global_opacity_change(validated_settings.HUD.overlays_opacity)
-            self.window.update_settings(validated_settings)
-            self.window.save_settings_to_disk(validated_settings)
-
 
     def _request_lock_state_change(self, old_value: bool, new_value: bool) -> Tuple[bool, Optional[Dict[str, Any]]]:
         """

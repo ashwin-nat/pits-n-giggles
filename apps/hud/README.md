@@ -109,7 +109,7 @@ override is enabled, otherwise the global value (`_global_opacity`, set by
 ### Overlay popover (per-overlay settings)
 
 Settings that belong to one overlay are edited in that overlay's right-click popover while unlocked,
-never in the launcher. The launcher's Edit Overlays popup holds only settings shared by all overlays.
+never in the launcher. Settings shared by all overlays, such as the global opacity, are in the launcher's Settings window.
 
 - Overlays **declare** their settings as data (`overlays/base/overlay_settings.py`: `Toggle`,
   `Slider`, `Choice` (drop-down), `Note` (conditional warning), `Text` (static line), `Pager` (title
