@@ -18,10 +18,10 @@ Inputs: snake_case name, PascalCase class name, display title, and the events it
 
 **Use the `/add-config-field` skill** for every config field (plan as one group, one approval; it covers schema, `on_settings_change` wiring and tests). Do not restate its steps here. The fields this skill needs:
 
-- **A:** `show_<name>` via `overlay_enable_field(..., mfd_friendly=True, preview_image="assets/overlay-previews/<name-kebab>.png")` and `<name>_show_title` (check_box, same `group`, `"visible": False`). `show_<name>` is restart-required (hud_mgr); the title is edited in the HUD popover and applied live. Optional `<name>_interact_udp_action_code` via `udp_action_field` (live, pushed by hud_mgr).
+- **A:** `show_<name>` via `overlay_enable_field(..., mfd_friendly=True, preview_image="assets/overlay-previews/<name-kebab>.png")` and `<name>_show_title` (check_box, same `group`, `"visible": False`). `show_<name>` is restart-required (hud_mgr); the title is edited in the HUD popover and applied live, and is on the restart list too (only Reset to Defaults reaches it). Optional `<name>_interact_udp_action_code` via `udp_action_field` (live, pushed by hud_mgr).
 - **B:** `show_<name>` via `overlay_enable_field` (restart-required) and `<name>_toggle_udp_action_code` via `udp_action_field` (live, pushed by hud_mgr), plus one `udp_action_field` per extra interaction.
 
-Put them under the matching `# ====` section of `lib/config/schema/hud/hud.py`. Pair every `show_*` (not `*_show_title`) with an entry in the `settings_requiring_restart` HUD list in `apps/launcher/subsystems/hud_mgr/hud_mgr.py`. UDP codes go in the field list of the `push_udp_action_codes_change(new_settings, "HUD", [...])` call in the same `on_settings_change`, which applies them live with no restart. The backend and its manager are not touched: the backend forwards every code it does not own to the HUD.
+Put them under the matching `# ====` section of `lib/config/schema/hud/hud.py`. Pair every `show_*` and `*_show_title` with an entry in the `settings_requiring_restart` HUD list in `apps/launcher/subsystems/hud_mgr/hud_mgr.py`. UDP codes go in the field list of the `push_udp_action_codes_change(new_settings, "HUD", [...])` call in the same `on_settings_change`, which applies them live with no restart. The backend and its manager are not touched: the backend forwards every code it does not own to the HUD.
 
 ## Steps common to both types
 

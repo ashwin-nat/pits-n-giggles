@@ -258,11 +258,13 @@ def test_overlay_changes_invalid_rejected(case):
     """
     Applies a layout entry or overlay-owned HUD field value that fails its constraint.
 
-    Expected: a ValidationError, so the launcher saves nothing.
+    Expected: a ValidationError, so the launcher saves nothing, and the starting settings are unmodified.
     """
     layout, owned = _INVALID[case]
+    curr = PngSettings()
     with pytest.raises(ValidationError):
-        PngSettings().with_overlay_changes(layout, owned)
+        curr.with_overlay_changes(layout, owned)
+    assert curr == PngSettings()
 
 
 @allure.story("Overlay changes")

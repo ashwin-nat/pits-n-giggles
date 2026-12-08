@@ -78,7 +78,7 @@ def test_commit_invalid():
     """
     Commits a valid radar idle opacity together with a radar range above its maximum.
 
-    Expected: a ValidationError, with neither field applied or marked as edited.
+    Expected: a ValidationError, with the settings neither replaced nor modified, and nothing marked as edited.
     """
     store = SettingsStore(PngSettings())
     before = store.settings
@@ -87,6 +87,7 @@ def test_commit_invalid():
         store.commit({"track_radar_idle_opacity": 55, "track_radar_range_m": 999})
 
     assert store.settings is before
+    assert store.settings == PngSettings()
     assert not store.edited_fields()
 
 

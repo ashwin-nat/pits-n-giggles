@@ -137,8 +137,9 @@ its title toggle, then the page's settings. The MFD popover lists the current pa
 `Pager`, whose arrows step the MFD through every page but the collapsed one. It rebuilds on any page
 change (`WindowManager.rebuild_overlay_popover()`).
 
-A field edited this way is `"visible": False` in the schema and is not in the launcher's HUD restart
-list.
+A field edited this way is `"visible": False` in the schema and stays on the launcher's HUD restart
+list: lock saves skip that check, so only Reset to Defaults reaches it, and the HUD must restart to pick
+that up.
 
 ---
 
