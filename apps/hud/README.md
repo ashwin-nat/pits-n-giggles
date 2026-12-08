@@ -123,7 +123,7 @@ never in the launcher. The launcher's Edit Overlays popup holds only settings sh
 A control tied to a config field (`for_config_field()`, or `Choice.field`) follows one path:
 
 1. The popover passes `{field: value}` to `WindowManager.commit_settings()`. A slider only previews
-   through `on_change` while dragged, and commits on release.
+   through `on_change` while dragged (if it has one), and commits on release.
 2. `SettingsStore` (`infra/settings_store.py`), the HUD's live copy of the settings, validates it.
 3. `__settings_changed__` reaches every overlay, hidden or not. Those listing a changed field in
    `CONFIG_FIELDS` get `on_settings_changed(settings, changed)`, including the one being edited.

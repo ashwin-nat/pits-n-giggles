@@ -148,7 +148,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         json_schema_extra={
             "ui": {
                 "type" : "text_box",
-                "visible": True,
+                "visible": False,
                 "group": "Timing Tower"
             }
         }
@@ -305,8 +305,10 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         description="Input telemetry overlay buffer duration (sec)",
         json_schema_extra={
             "ui": {
-                "type" : "text_box",
-                "visible": True,
+                "type" : "slider",
+                "visible": False,
+                "min": 1,
+                "max": 20,
                 "group": "Input Telemetry",
                 "ext_info": [
                     "Controls how much recent throttle, brake, and steering input history is shown in the overlay. "

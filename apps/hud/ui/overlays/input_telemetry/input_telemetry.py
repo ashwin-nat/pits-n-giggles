@@ -23,13 +23,14 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import final
+from typing import FrozenSet, List, final
 
 from lib.config import OverlayId, PngSettings
 from lib.logger import PngLogger
 
 from ...hf_types import InputTelemetryData
 from ..base.base_overlay import BaseOverlay
+from ..base.overlay_settings import OverlaySetting, Slider
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -45,14 +46,30 @@ class InputTelemetryOverlay(BaseOverlay):
     QML_FILE = Path(__file__).parent / "input_telemetry.qml"
     OVERLAY_ID = OverlayId.INPUT_TELEMETRY
     ANIMATION_DRIVEN = True
+    CONFIG_FIELDS = frozenset({"input_overlay_buffer_duration_sec"})
 
     def __init__(self, settings: PngSettings, logger: PngLogger) -> None:
-        refresh_interval_ms = settings.Display.realtime_overlay_update_interval_ms
-        fps = 1000 // refresh_interval_ms
-        window_duration_sec = settings.HUD.input_overlay_buffer_duration_sec
-        self.num_window_samples: int = max(1, round(window_duration_sec * fps))
+        self._fps = 1000 // settings.Display.realtime_overlay_update_interval_ms
+        self._read_window_settings(settings)
         super().__init__(settings, logger)
         self.subscribe_hf(InputTelemetryData)
+
+    @final
+    def custom_popover_settings(self) -> List[OverlaySetting]:
+        # No preview: every length change clears the trace
+        return [
+            Slider.for_config_field("input_overlay_buffer_duration_sec", "Trace length", "s",
+                                        value=lambda: round(self.window_duration_sec))
+        ]
+
+    @final
+    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+        self._read_window_settings(settings)
+        self.set_qml_property("maxHistoryLength", self.num_window_samples)
+
+    def _read_window_settings(self, settings: PngSettings):
+        self.window_duration_sec = settings.HUD.input_overlay_buffer_duration_sec
+        self.num_window_samples: int = max(1, round(self.window_duration_sec * self._fps))
 
     @final
     def post_setup(self):

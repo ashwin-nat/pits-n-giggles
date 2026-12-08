@@ -83,7 +83,7 @@ class _ChoiceRow(QWidget):
         layout.setSpacing(8)
         layout.addWidget(QLabel(setting.label, self))
         self.combo = QComboBox(self)
-        self.combo.addItems([str(getattr(option, "value", option)) for option in setting.options])
+        self.combo.addItems([setting.text(option) for option in setting.options])
         layout.addWidget(self.combo, 1)
 
 
@@ -280,7 +280,10 @@ class OverlayPopover(QWidget):
         self._sync()
 
     def _on_slider_value(self, setting: Slider, slider: QSlider, value: int):
-        setting.on_change(value)
+        if setting.on_change:
+            setting.on_change(value)
+        elif slider.isSliderDown():
+            return  # Nothing previews the value, so _sync() would snap the handle back
         # Wheel, keys and track clicks never press the handle, so no release follows them
         if setting.field and not slider.isSliderDown():
             self._commit({setting.field: value})

@@ -53,19 +53,20 @@ class Slider:
     """An integer slider, with an optional label above it.
 
     With a field, on_change only previews while dragging; the value is committed to that HUD field on release.
+    A field slider without on_change has no preview.
     """
     label: Optional[str]
     lo: int
     hi: int
     unit: str
     value: Callable[[], int]
-    on_change: Callable[[int], None]
+    on_change: Optional[Callable[[int], None]]
     enabled: Callable[[], bool] = lambda: True
     field: Optional[str] = None
 
     @classmethod
     def for_config_field(cls, name: str, label: str, unit: str,
-                         value: Callable[[], int], on_change: Callable[[int], None],
+                         value: Callable[[], int], on_change: Optional[Callable[[int], None]] = None,
                          enabled: Callable[[], bool] = lambda: True) -> "Slider":
         """A slider that commits to a config field, with the range it declares."""
         ui = HudSettings.model_fields[name].json_schema_extra["ui"] # pylint: disable=unsubscriptable-object
@@ -79,6 +80,7 @@ class Choice:
     options: Tuple[Any, ...]
     value: Callable[[], Any]
     field: str
+    text: Callable[[Any], str] = lambda option: str(getattr(option, "value", option))
 
 
 @dataclass(frozen=True)

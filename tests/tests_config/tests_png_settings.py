@@ -178,6 +178,8 @@ _OWNED = {
     "track_radar_range_m": 30,
     "circuit_info_length": 900,
     "timing_tower_tyre_info_mode": TimingTowerTyreInfoMode.TYRE_AGE,
+    "timing_tower_max_rows": 11,
+    "input_overlay_buffer_duration_sec": 8.0,
 }
 # Checkbox fields, each set to the opposite of its default
 _OWNED.update({field: not getattr(PngSettings().HUD, field) for field in (
@@ -235,6 +237,8 @@ _INVALID = {
     "radar range above its maximum": ({}, {"track_radar_range_m": 999}),
     "circuit info length below its minimum": ({}, {"circuit_info_length": 10}),
     "unknown tyre info mode": ({}, {"timing_tower_tyre_info_mode": "Bogus"}),
+    "even timing tower row count": ({}, {"timing_tower_max_rows": 6}),
+    "input trace length above its maximum": ({}, {"input_overlay_buffer_duration_sec": 21}),
     **{f"non-boolean {field}": ({}, {field: "maybe"}) for field, value in _OWNED.items() if isinstance(value, bool)},
     # model_construct skips validation, so the bad value reaches with_overlay_changes
     "layout entry with a bad scale": ({OverlayId.MFD: OverlayPosition.model_construct(

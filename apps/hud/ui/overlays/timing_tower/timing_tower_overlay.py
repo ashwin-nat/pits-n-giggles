@@ -52,9 +52,10 @@ class TimingTowerOverlay(BaseOverlay):
     OVERLAY_ID = OverlayId.TIMING_TOWER
     QML_FILE: Path = Path(__file__).parent / "timing_tower.qml"
     CONFIG_FIELDS = frozenset({"timing_tower_tyre_info_mode", "timing_tower_relative_best_last_lap",
-                               "timing_tower_combined_tl_pens"})
+                               "timing_tower_combined_tl_pens", "timing_tower_max_rows"})
 
     MAX_SUPPORTED_CARS = 24
+    MAX_ROWS_PRESETS = (3, 5, 7, 11, MAX_SUPPORTED_CARS)
 
     def __init__(self, settings: PngSettings, logger: PngLogger):
         """Initialize timing tower overlay.
@@ -65,8 +66,7 @@ class TimingTowerOverlay(BaseOverlay):
         """
         tt_col_options = settings.HUD.timing_tower_col_options
 
-        self.num_adjacent_cars = settings.HUD.timing_tower_num_adjacent_cars
-        self.total_rows = min(((self.num_adjacent_cars * 2) + 1), self.MAX_SUPPORTED_CARS)
+        self._read_row_settings(settings)
 
         self.show_col_header = tt_col_options.show_col_header
         self.speed_unit = settings.HUD.overlays_speed_unit
@@ -91,6 +91,10 @@ class TimingTowerOverlay(BaseOverlay):
     @final
     def custom_popover_settings(self) -> List[OverlaySetting]:
         return [
+            # The configured value is listed even if it is not a preset, so the drop-down can show it
+            Choice("Max rows", tuple(sorted({*self.MAX_ROWS_PRESETS, self.max_rows})),
+                   value=lambda: self.max_rows, field="timing_tower_max_rows",
+                   text=lambda rows: "All" if rows == self.MAX_SUPPORTED_CARS else str(rows)),
             Choice("Tyre info", tuple(TimingTowerTyreInfoMode), value=lambda: self.tyre_info_mode,
                    field="timing_tower_tyre_info_mode"),
             Toggle.for_config_field("timing_tower_relative_best_last_lap", "Relative best/last lap",
@@ -106,8 +110,15 @@ class TimingTowerOverlay(BaseOverlay):
         self.tyre_info_mode = settings.HUD.timing_tower_tyre_info_mode
         self.relative_best_last_lap = settings.HUD.timing_tower_relative_best_last_lap
         self.combined_tl_pens = settings.HUD.timing_tower_combined_tl_pens
-        # All only change row formatting, which happens on a table update
+        self._read_row_settings(settings)
+        self.set_qml_property("numRows", self.total_rows)
+        # Rows are only picked and formatted on a table update
         self._replay_cached_state()
+
+    def _read_row_settings(self, settings: PngSettings):
+        self.max_rows = settings.HUD.timing_tower_max_rows
+        self.num_adjacent_cars = settings.HUD.timing_tower_num_adjacent_cars
+        self.total_rows = min(((self.num_adjacent_cars * 2) + 1), self.MAX_SUPPORTED_CARS)
 
     def _init_icons(self):
         """Initialize tyre and team icons URI's"""
