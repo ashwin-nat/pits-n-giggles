@@ -1,0 +1,3 @@
+# Written by tests/pngt_sample_data/generate.py; GitHub collapses them in diffs.
+tests/pngt_sample_data/*.json linguist-generated
+tests/pngt_sample_data/*.pngt linguist-generated
