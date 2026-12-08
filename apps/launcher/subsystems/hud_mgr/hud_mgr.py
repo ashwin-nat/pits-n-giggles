@@ -237,7 +237,32 @@ class HudAppMgr(PngAppMgrBase):
         if not self.debouncer.onButtonPress("lock_button"):
             self.debug_log("Lock button press debounced.")
             return
+        self._toggle_lock()
 
+    def lock_before_settings(self) -> bool:
+        """Offer to lock unlocked overlays before the Settings window opens.
+
+        Returns:
+            True if the overlays are locked, already or now, so Settings may open
+        """
+        # Settings is modal, so this keeps it and unlocked overlays apart: a Settings save
+        # that restarts an unlocked HUD would lose its unsaved drags and popover edits.
+        if self.locked:
+            return True
+        reply = QMessageBox.question(
+            self.window,
+            "Lock Overlays",
+            "The overlays are unlocked. Lock them and save their changes before opening Settings?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return False
+        self._toggle_lock()
+        return self.locked
+
+    def _toggle_lock(self):
+        """Lock or unlock the overlays, saving their layout and popover edits on lock."""
         self.debug_log("Toggling HUD lock state...")
         self.set_button_state(self.buttons["lock"], False)
 
@@ -276,7 +301,7 @@ class HudAppMgr(PngAppMgrBase):
     def _reset_to_locked(self) -> None:
         """A HUD process starts locked, and a stopped one cannot be edited: match the launcher to that."""
         # No lock round trip here, so a stop or restart while unlocked loses unsaved drags and popover edits.
-        # Accepted: start/stop is a developer action, and a settings-driven restart mid-edit is rare.
+        # Accepted: start/stop is a developer action, and Settings can't open while unlocked (lock_before_settings).
         self.locked = True
         self._show_lock_state()
 
@@ -498,6 +523,33 @@ class HudAppMgr(PngAppMgrBase):
                 "show_last_corner_stats",
                 "show_rivals_status",
                 "show_tyres_status",
+                # Edited in the overlay popovers. Lock saves skip this check, so only Reset to Defaults
+                # gets here, and the HUD must restart or its next lock writes the old values back.
+                "track_radar_idle_opacity",
+                "track_radar_range_m",
+                "circuit_info_length",
+                "circuit_info_minimal",
+                "pu_display_harvest_info",
+                "lap_timer_minimal",
+                "timing_tower_max_rows",
+                "timing_tower_tyre_info_mode",
+                "timing_tower_relative_best_last_lap",
+                "timing_tower_combined_tl_pens",
+                "input_overlay_buffer_duration_sec",
+                "mfd_tyre_wear_threshold",
+                "mfd_tyre_wear_rate_type",
+                "mfd_weather_page_ui_type",
+                "fuel_info_show_title",
+                "tyre_info_show_title",
+                "lap_times_show_title",
+                "weather_show_title",
+                "pit_rejoin_show_title",
+                "tyre_sets_show_title",
+                "pace_comp_show_title",
+                "traffic_monitor_show_title",
+                "last_corner_stats_show_title",
+                "rivals_status_show_title",
+                "tyres_status_show_title",
             ],
             "Network": [
                 "broker_xpub_port",
