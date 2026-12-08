@@ -103,10 +103,7 @@ class OverlaysMgr:
             assert page_cls.OVERLAY_ID is not None, f"{page_cls.__name__} must define OVERLAY_ID"
             if page_cls.OVERLAY_ID in enabled:
                 page = page_cls.from_settings(settings, self.logger)
-                host = StandalonePageHost(
-                    page, settings, self.logger,
-                    show_title_bar=page_cls.standalone_show_title(settings),
-                )
+                host = StandalonePageHost(page, settings, self.logger)
                 self.window_manager.register_overlay(page_cls.OVERLAY_ID, host)
             else:
                 self.logger.debug("%s overlay is disabled", page_cls.OVERLAY_ID)

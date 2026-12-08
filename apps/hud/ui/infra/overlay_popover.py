@@ -22,18 +22,19 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QFont, QGuiApplication, QHideEvent
-from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel,
-                               QSlider, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout,
+                               QLabel, QSlider, QVBoxLayout, QWidget)
 
 from lib.logger import PngLogger
 
 from ..overlays import BaseOverlay
-from ..overlays.base.overlay_settings import (Divider, Note, OverlaySetting,
-                                              Slider, Toggle)
+from ..overlays.base.overlay_settings import (Choice, Divider, Note,
+                                              OverlaySetting, Slider, Text,
+                                              Toggle)
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -72,6 +73,20 @@ class _SliderRow(QWidget):
         self._text.setText(f"{value}{self._unit}")
 
 
+class _ChoiceRow(QWidget):
+    """A label beside a drop-down."""
+
+    def __init__(self, parent: QWidget, setting: Choice):
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        layout.addWidget(QLabel(setting.label, self))
+        self.combo = QComboBox(self)
+        self.combo.addItems([str(getattr(option, "value", option)) for option in setting.options])
+        layout.addWidget(self.combo, 1)
+
+
 class OverlayPopover(QWidget):
     """Popup that renders an overlay's popover_settings() and applies every change live.
 
@@ -98,6 +113,10 @@ class OverlayPopover(QWidget):
             color: #F5B400;
             font-size: 12px;
         }
+        QLabel#OverlayPopoverText {
+            color: #a0a0a0;
+            font-size: 12px;
+        }
         QFrame#OverlayPopoverDivider {
             background-color: rgba(255, 255, 255, 40);
             border: none;
@@ -115,6 +134,20 @@ class OverlayPopover(QWidget):
         }
         QCheckBox:disabled, QLabel:disabled {
             color: rgba(255, 255, 255, 110);
+        }
+        QComboBox {
+            color: white;
+            font-family: "Formula1";
+            font-size: 14px;
+            background-color: #1e1e1e;
+            border: 1px solid #8a8a8a;
+            border-radius: 3px;
+            padding: 2px 6px;
+        }
+        QComboBox QAbstractItemView {
+            color: white;
+            background-color: #1e1e1e;
+            selection-background-color: #E10600;
         }
         QSlider::groove:horizontal {
             border: 1px solid #3e3e3e;
@@ -197,7 +230,7 @@ class OverlayPopover(QWidget):
     def _make_widget(self, setting: OverlaySetting) -> QWidget:
         if isinstance(setting, Toggle):
             box = QCheckBox(setting.label, self._inner)
-            box.toggled.connect(lambda on: self._apply(setting.on_change, on))
+            box.toggled.connect(lambda on: self._on_toggled(setting, on))
             return box
         if isinstance(setting, Slider):
             row = _SliderRow(self._inner, setting)
@@ -205,24 +238,45 @@ class OverlayPopover(QWidget):
             if setting.field:
                 row.slider.sliderReleased.connect(lambda: self._on_slider_released(setting, row.slider))
             return row
+        if isinstance(setting, Choice):
+            choice = _ChoiceRow(self._inner, setting)
+            # activated, not currentIndexChanged: only the user's picks, never _sync()
+            choice.combo.activated.connect(lambda i: self._on_chosen(setting, i))
+            return choice
         if isinstance(setting, Note):
-            note = QLabel(self._inner)
-            note.setObjectName("OverlayPopoverNote")
-            note.setWordWrap(True)
-            # Fixed width now and fixed height per text in _sync(), measured with the stylesheet font: a wrapped
-            # label's height otherwise depends on a width Qt only settles later, so the first resize comes out short
-            note.ensurePolished()
-            margins = self._layout.contentsMargins()
-            note.setFixedWidth(self.width() - margins.left() - margins.right())
-            return note
+            return self._make_wrapped_label("OverlayPopoverNote")
+        if isinstance(setting, Text):
+            label = self._make_wrapped_label("OverlayPopoverText")
+            label.setText(setting.text)
+            label.setFixedHeight(label.heightForWidth(label.width()))
+            return label
         assert isinstance(setting, Divider), f"Unknown overlay setting {setting!r}"
         line = QFrame(self._inner)
         line.setObjectName("OverlayPopoverDivider")
         line.setFixedHeight(1)
         return line
 
-    def _apply(self, on_change: Callable[[Any], None], value: Any):
-        on_change(value)
+    def _make_wrapped_label(self, object_name: str) -> QLabel:
+        """A full-width wrapped label. Fix its height with heightForWidth() once it has its text."""
+        label = QLabel(self._inner)
+        label.setObjectName(object_name)
+        label.setWordWrap(True)
+        # Fixed width and height, measured with the stylesheet font: a wrapped label's height otherwise depends
+        # on a width Qt only settles later, so the first resize comes out short
+        label.ensurePolished()
+        margins = self._layout.contentsMargins()
+        label.setFixedWidth(self.width() - margins.left() - margins.right())
+        return label
+
+    def _on_toggled(self, setting: Toggle, on: bool):
+        if setting.field:
+            self._commit({setting.field: on})
+        else:
+            setting.on_change(on)
+        self._sync()
+
+    def _on_chosen(self, setting: Choice, index: int):
+        self._commit({setting.field: setting.options[index]})
         self._sync()
 
     def _on_slider_value(self, setting: Slider, slider: QSlider, value: int):
@@ -240,13 +294,19 @@ class OverlayPopover(QWidget):
         """Re-read every setting into its widget: values, enabled state, note visibility."""
         for setting, widget in self._rendered:
             if isinstance(setting, Toggle):
+                widget = cast(QCheckBox, widget)
                 widget.blockSignals(True)
                 widget.setChecked(setting.value())
                 widget.blockSignals(False)
+            elif isinstance(setting, Choice):
+                widget = cast(_ChoiceRow, widget)
+                widget.combo.setCurrentIndex(setting.options.index(setting.value()))
             elif isinstance(setting, Slider):
+                widget = cast(_SliderRow, widget)
                 widget.set_value(setting.value())
                 widget.setEnabled(setting.enabled())
             elif isinstance(setting, Note):
+                widget = cast(QLabel, widget)
                 widget.setText(setting.text())
                 widget.setFixedHeight(widget.heightForWidth(widget.width()))
                 widget.setVisible(setting.visible())

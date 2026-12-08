@@ -38,6 +38,7 @@ class TyreInfoPage(MfdPageBase):
     OVERLAY_ID = OverlayId.TYRE_INFO
     KEY = MfdPageId.TYRE_INFO
     PAGE_QML_FILE: Path = Path(__file__).parent / "tyre_wear_page.qml"
+    STANDALONE_TITLE_FIELD = "tyre_info_show_title"
 
     NUM_DECIMAL_PLACES = 2
     NUM_WEAR_ROWS = 3
@@ -58,10 +59,6 @@ class TyreInfoPage(MfdPageBase):
             tyre_wear_threshold=settings.HUD.mfd_tyre_wear_threshold,
             tyre_wear_rate_type=settings.HUD.mfd_tyre_wear_rate_type,
         )
-
-    @classmethod
-    def standalone_show_title(cls, settings: PngSettings) -> bool:
-        return settings.HUD.tyre_info_show_title
 
     def __init__(self, logger: PngLogger,
                  tyre_wear_threshold: int,

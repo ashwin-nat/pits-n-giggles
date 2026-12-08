@@ -23,9 +23,12 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
+from typing import FrozenSet, List, final
 
 from apps.hud.common import get_ers_mode_color
 from apps.hud.ui.overlays.base.base_overlay import BaseOverlay
+from apps.hud.ui.overlays.base.overlay_settings import (OverlaySetting,
+                                                    Toggle)
 from lib.config import OverlayId, PngSettings
 from lib.f1_types import CarStatusData
 from lib.logger import PngLogger
@@ -37,11 +40,29 @@ class PuOverlay(BaseOverlay):
     # Remember to add the QML path to scripts/png.spec
     QML_FILE = Path(__file__).parent / "pu.qml"
     OVERLAY_ID = OverlayId.PU
+    CONFIG_FIELDS = frozenset({"pu_display_harvest_info"})
 
     def __init__(self, settings: PngSettings, logger: PngLogger) -> None:
         self._show_harvest_info = settings.HUD.pu_display_harvest_info
         super().__init__(settings, logger)
         self._register_event_handlers()
+
+    @final
+    def post_setup(self):
+        """Set QML properties after the window is ready."""
+        self.set_qml_property("showHarvestInfo", self._show_harvest_info)
+
+    @final
+    def custom_popover_settings(self) -> List[OverlaySetting]:
+        return [Toggle.for_config_field("pu_display_harvest_info", "Harvest info",
+                                        value=lambda: self._show_harvest_info)]
+
+    @final
+    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+        self._show_harvest_info = settings.HUD.pu_display_harvest_info
+        self.set_qml_property("showHarvestInfo", self._show_harvest_info)
+        # The harvest values are only pushed while shown, so fill them now
+        self._replay_cached_state()
 
     def _register_event_handlers(self):
 
@@ -90,7 +111,6 @@ class PuOverlay(BaseOverlay):
             self.set_qml_property("ersColor",      ers_color)
 
             # - Harvest info push ------------------
-            self.set_qml_property("showHarvestInfo", self._show_harvest_info)
             if self._show_harvest_info:
                 harv_limit_mguk  = f1_26_data["harv-limit-j"] if is_f1_26 else CarStatusData.MAX_MGUK_HARV_PER_LAP
                 mguk_harv_frac   = min(harv_nrg_mguk_j / harv_limit_mguk, 1.0)

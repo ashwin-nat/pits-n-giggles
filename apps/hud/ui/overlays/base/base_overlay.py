@@ -508,7 +508,7 @@ class BaseOverlay(QmlBridge, QObject):
         self._pending_change_ns = None
 
     def _replay_cached_state(self) -> None:
-        """Redeliver the latest known snapshot for every handled topic on becoming visible.
+        """Redeliver the latest known snapshot for every handled topic, on becoming visible or to re-render.
 
         While hidden, non-high-priority commands are dropped in _handle_cmd, so a state
         topic's mailbox can advance well past what this overlay last processed. Without this,

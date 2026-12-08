@@ -47,6 +47,7 @@ class MfdPageBase(QmlBridge):
     KEY: str = ""
     PAGE_QML_FILE: Path = ""
     OVERLAY_ID: Optional[OverlayId] = None  # window identity used when hosted by StandalonePageHost
+    STANDALONE_TITLE_FIELD: str = ""  # HUD field toggling the standalone title bar; required to run standalone
 
     @classmethod
     def from_settings(cls, settings: PngSettings, logger: PngLogger) -> "MfdPageBase":  # pylint: disable=unused-argument
@@ -58,15 +59,6 @@ class MfdPageBase(QmlBridge):
         duplicating "which settings does this page need" separately.
         """
         return cls(logger)
-
-    @classmethod
-    def standalone_show_title(cls, settings: PngSettings) -> bool:
-        """Whether StandalonePageHost should show a title bar for this page.
-
-        Only required for pages registered in OverlaysMgr.STANDALONE_PAGE_CLASSES;
-        e.g. FuelInfoPage -> settings.HUD.fuel_info_show_title.
-        """
-        raise NotImplementedError
 
     def __init__(self, logger: PngLogger):
         assert self.KEY, "KEY must be set in subclass"

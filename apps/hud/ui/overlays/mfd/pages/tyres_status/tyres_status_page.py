@@ -39,6 +39,7 @@ class TyresStatusPage(MfdPageBase):
     OVERLAY_ID = OverlayId.TYRES_STATUS
     KEY = MfdPageId.TYRES_STATUS
     PAGE_QML_FILE: Path = Path(__file__).parent / "tyres_status_page.qml"
+    STANDALONE_TITLE_FIELD = "tyres_status_show_title"
 
     WEAR_DECIMALS = 1
     NO_DATA = float("-inf")  # sentinel for "no data"; QML checks isFinite()
@@ -55,10 +56,6 @@ class TyresStatusPage(MfdPageBase):
     @classmethod
     def from_settings(cls, settings: PngSettings, logger: logging.Logger) -> "TyresStatusPage":
         return cls(logger)
-
-    @classmethod
-    def standalone_show_title(cls, settings: PngSettings) -> bool:
-        return settings.HUD.tyres_status_show_title
 
     @final
     def setup_page(self):

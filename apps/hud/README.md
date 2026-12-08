@@ -39,6 +39,8 @@ Inits and runs the overlay windows, while providing means of communicating with 
 - `send_high_freq_data()` — publish high-frequency sensor data to the per-type mailbox (skipped if unsubscribed)
 - `get_latest_hf_data()` — pull the latest published snapshot for a given HF type
 - `request()` — synchronous request/response mechanism
+- `commit_settings()` — apply popover edits to the live settings and broadcast them (GUI thread)
+- `get_edited_settings()` — the fields edited since startup, for the lock reply
 
 ### WindowManager Signals
 - one `_TopicSignal` per event type an overlay handles — only overlays that handle that
@@ -110,15 +112,26 @@ Settings that belong to one overlay are edited in that overlay's right-click pop
 never in the launcher. The launcher's Edit Overlays popup holds only settings shared by all overlays.
 
 - Overlays **declare** their settings as data (`overlays/base/overlay_settings.py`: `Toggle`,
-  `Slider`, `Note`, `Divider`), each value read through a callable. They never touch the popover.
+  `Slider`, `Choice` (drop-down), `Note` (conditional warning), `Text` (static line), `Divider`),
+  with values read through callables. They never touch the popover.
 - `BaseOverlay.popover_settings()` is final: the opacity override, then a divider and
   `custom_popover_settings()`, which an overlay overrides to add its own (default: none).
 - `OverlayPopover` (`infra/overlay_popover.py`, one instance owned by `WindowManager`) renders the
   list, applies each change live, then re-reads every value. `WindowManager.refresh_overlay_popover()`
   re-reads on a global opacity change or reset while it is open.
-- Saving is separate from display. An overlay that owns config fields returns them from
-  `get_overlay_settings()` as `{field_name: value}`. On lock the HUD replies with these as
-  `overlay_settings` next to `layout`; the launcher validates the merged settings and saves them.
+
+A control tied to a config field (`for_config_field()`, or `Choice.field`) follows one path:
+
+1. The popover passes `{field: value}` to `WindowManager.commit_settings()`. A slider only previews
+   through `on_change` while dragged, and commits on release.
+2. `SettingsStore` (`infra/settings_store.py`), the HUD's live copy of the settings, validates it.
+3. `__settings_changed__` reaches every overlay, hidden or not. Those listing a changed field in
+   `CONFIG_FIELDS` get `on_settings_changed(settings, changed)`, including the one being edited.
+4. On lock the HUD replies with the edited fields as `overlay_settings` next to `layout`; the
+   launcher validates the merged settings and saves them.
+
+A field edited this way is `"visible": False` in the schema and is not in the launcher's HUD restart
+list.
 
 ---
 
@@ -154,6 +167,7 @@ Use for displays that will never live inside the MFD:
 events exclusively through their host calling `dispatch_event`.
 
 - `KEY`, `PAGE_QML_FILE`, `OVERLAY_ID` class attributes
+- `STANDALONE_TITLE_FIELD` — the HUD field behind the standalone window's title bar toggle
 - Page-item lifecycle: `_on_page_activated`/`_on_page_deactivated` (internal state-clearers,
   each calling the matching empty public hook), `is_active`
 - `_qml_target` → `self._page_item` (the active `QQuickItem`)

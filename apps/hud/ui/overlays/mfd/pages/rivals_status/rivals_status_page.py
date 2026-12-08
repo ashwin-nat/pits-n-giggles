@@ -22,7 +22,6 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
-import logging
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, final
@@ -33,8 +32,7 @@ from apps.hud.common import (format_tyre_wear, get_ers_cell_fields,
 from apps.hud.ui.overlays.mfd.pages.base_page import MfdPageBase
 from lib.assets_loader import (load_team_logos_uri_dict,
                                load_tyre_icons_uri_dict)
-from lib.config import (MfdPageId, OverlayId, PngSettings,
-                        TimingTowerTyreInfoMode)
+from lib.config import MfdPageId, OverlayId, TimingTowerTyreInfoMode
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -43,18 +41,7 @@ class RivalsStatusPage(MfdPageBase):
     OVERLAY_ID = OverlayId.RIVALS_STATUS
     KEY = MfdPageId.RIVALS_STATUS
     PAGE_QML_FILE: Path = Path(__file__).parent / "rivals_status_page.qml"
-
-    def __init__(self, logger: logging.Logger, tyre_info_mode: TimingTowerTyreInfoMode):
-        self._tyre_info_mode = tyre_info_mode
-        super().__init__(logger)
-
-    @classmethod
-    def from_settings(cls, settings: PngSettings, logger: logging.Logger) -> "RivalsStatusPage":
-        return cls(logger, settings.HUD.timing_tower_tyre_info_mode)
-
-    @classmethod
-    def standalone_show_title(cls, settings: PngSettings) -> bool:
-        return settings.HUD.rivals_status_show_title
+    STANDALONE_TITLE_FIELD = "rivals_status_show_title"
 
     @final
     def setup_page(self):
@@ -84,6 +71,9 @@ class RivalsStatusPage(MfdPageBase):
             tyre_info: Dict[str, Any] = row_data.get("tyre-info", {})
             telemetry_public = driver_info.get("telemetry-setting") == "Public"
 
+            # Hard coded for now. TODO: alternate between wear % and age (age only if telemetry is restricted)
+            tyre_text = format_tyre_wear(tyre_info, telemetry_public, TimingTowerTyreInfoMode.HYBRID)
+
             rows_data.append({
                 "position": driver_info.get("position", 0),
                 "teamIcon": self.team_logo_uris[driver_info.get("team", "UNKNOWN")],
@@ -91,7 +81,7 @@ class RivalsStatusPage(MfdPageBase):
                 "isRef": driver_info.get("index", -1) == ref_index,
                 # Subscript, not .get(): see TimingTowerOverlay - unmapped compounds need __missing__.
                 "tyreIcon": self.tyre_icon_uris[tyre_info.get("visual-tyre-compound", "UNKNOWN")],
-                "tyreWear": format_tyre_wear(tyre_info, telemetry_public, self._tyre_info_mode),
+                "tyreWear": tyre_text,
                 **get_ers_cell_fields(row_data, telemetry_public),
                 **get_wing_dmg_cell_fields(row_data.get("damage-info", {}), telemetry_public),
             })

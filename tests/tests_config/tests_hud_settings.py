@@ -117,6 +117,7 @@ _DEFAULTS = {
     "show_traffic_monitor": False,
     "traffic_monitor_show_title": True,
     "show_last_corner_stats": False,
+    "last_corner_stats_show_title": False,
     "show_rivals_status": False,
     "rivals_status_show_title": True,
     "show_tyres_status": False,

@@ -44,6 +44,7 @@ class WeatherForecastPage(MfdPageBase):
     OVERLAY_ID = OverlayId.WEATHER
     KEY = MfdPageId.WEATHER_FORECAST
     PAGE_QML_FILE: Path = Path(__file__).parent / "weather_page.qml"
+    STANDALONE_TITLE_FIELD = "weather_show_title"
 
     MAX_SAMPLES = 5
 
@@ -53,10 +54,6 @@ class WeatherForecastPage(MfdPageBase):
             logger,
             graph_based_ui=(settings.HUD.mfd_weather_page_ui_type == WeatherMFDUIType.GRAPH),
         )
-
-    @classmethod
-    def standalone_show_title(cls, settings: PngSettings) -> bool:
-        return settings.HUD.weather_show_title
 
     def __init__(self, logger: PngLogger, graph_based_ui: bool):
         self.graph_based_ui = graph_based_ui

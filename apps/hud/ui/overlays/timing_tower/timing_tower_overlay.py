@@ -24,7 +24,7 @@
 
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, final
+from typing import Any, Dict, FrozenSet, List, Optional, final
 
 from apps.hud.common import (format_tyre_wear, get_ers_cell_fields,
                              get_ref_row, get_relevant_race_table_rows,
@@ -32,10 +32,14 @@ from apps.hud.common import (format_tyre_wear, get_ers_cell_fields,
                              insert_relative_deltas_race, is_race_type_session,
                              is_tt_session)
 from apps.hud.ui.overlays.base.base_overlay import BaseOverlay
+from apps.hud.ui.overlays.base.overlay_settings import (Choice, Divider,
+                                                    OverlaySetting, Text,
+                                                    Toggle)
 from lib.assets_loader import (load_team_logos_uri_dict,
                                load_tyre_icons_uri_dict)
 from lib.config import (OverlayId, OverlaysFuelEstimationMode,
-                        OverlaysSpeedUnit, PngSettings)
+                        OverlaysSpeedUnit, PngSettings,
+                        TimingTowerTyreInfoMode)
 from lib.f1_types import F1Utils
 from lib.logger import PngLogger
 from lib.table_differ import TableDiffer
@@ -47,6 +51,8 @@ class TimingTowerOverlay(BaseOverlay):
 
     OVERLAY_ID = OverlayId.TIMING_TOWER
     QML_FILE: Path = Path(__file__).parent / "timing_tower.qml"
+    CONFIG_FIELDS = frozenset({"timing_tower_tyre_info_mode", "timing_tower_relative_best_last_lap",
+                               "timing_tower_combined_tl_pens"})
 
     MAX_SUPPORTED_CARS = 24
 
@@ -81,6 +87,27 @@ class TimingTowerOverlay(BaseOverlay):
 
         self._init_icons()
         self._init_event_handlers()
+
+    @final
+    def custom_popover_settings(self) -> List[OverlaySetting]:
+        return [
+            Choice("Tyre info", tuple(TimingTowerTyreInfoMode), value=lambda: self.tyre_info_mode,
+                   field="timing_tower_tyre_info_mode"),
+            Toggle.for_config_field("timing_tower_relative_best_last_lap", "Relative best/last lap",
+                                    value=lambda: self.relative_best_last_lap),
+            Toggle.for_config_field("timing_tower_combined_tl_pens", "Combined TL and penalties",
+                                    value=lambda: self.combined_tl_pens),
+            Divider(),
+            Text("Columns can be reordered in the launcher's Settings window."),
+        ]
+
+    @final
+    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+        self.tyre_info_mode = settings.HUD.timing_tower_tyre_info_mode
+        self.relative_best_last_lap = settings.HUD.timing_tower_relative_best_last_lap
+        self.combined_tl_pens = settings.HUD.timing_tower_combined_tl_pens
+        # All only change row formatting, which happens on a table update
+        self._replay_cached_state()
 
     def _init_icons(self):
         """Initialize tyre and team icons URI's"""
