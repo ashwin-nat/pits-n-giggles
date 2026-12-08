@@ -544,7 +544,7 @@ class SafetyCarEventType(F1BaseEnum):
     RETURNED = 2
     RESUME_RACE = 3
 
-class Nationality(F1BaseEnum):
+class Nationality(F1RawValueEnum):
     """
     Enum representing nationalities with corresponding IDs.
     """
@@ -636,14 +636,17 @@ class Nationality(F1BaseEnum):
     Barbadian = 85
     Welsh = 86
     Vietnamese = 87
+    UNDECLARED = -1
 
     def __str__(self) -> str:
         """
         Returns the string representation of the Enum member.
         """
+        if self == Nationality.UNDECLARED:
+            return "Unknown"
         return f"{self.name.replace('_', ' ')}"
 
-class Platform(F1BaseEnum):
+class Platform(F1RawValueEnum):
     """
     Enumeration representing different gaming platforms.
     """
@@ -653,6 +656,7 @@ class Platform(F1BaseEnum):
     XBOX = 4
     ORIGIN = 6
     UNKNOWN = 255
+    UNDECLARED = -1
 
     def __str__(self) -> str:
         """
@@ -668,6 +672,7 @@ class Platform(F1BaseEnum):
             Platform.XBOX: "Xbox",
             Platform.ORIGIN: "Origin",
             Platform.UNKNOWN: "Unknown",
+            Platform.UNDECLARED: "Unknown",
         }[self]
 
 class TelemetrySetting(F1BaseEnum):

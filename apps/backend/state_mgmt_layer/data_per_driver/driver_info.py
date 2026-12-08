@@ -25,7 +25,7 @@
 from dataclasses import dataclass
 from typing import Optional
 
-from lib.f1_types import SafetyCarType, TelemetrySetting
+from lib.f1_types import Nationality, Platform, SafetyCarType, TelemetrySetting
 
 # -------------------------------------- GLOBALS -----------------------------------------------------------------------
 
@@ -56,6 +56,8 @@ class DriverInfo:
     driver_number: Optional[int] = None
     m_dnf_status_code: Optional[str] = None
     m_curr_lap_max_sc_status: Optional[SafetyCarType] = None
+    nationality: Optional[Nationality] = None
+    platform: Optional[Platform] = None
 
     @property
     def is_curr_lap_racing(self) -> bool:

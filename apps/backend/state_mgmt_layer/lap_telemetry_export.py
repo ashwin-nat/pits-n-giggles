@@ -125,11 +125,12 @@ def build_lap_telemetry_write_args(
             name=driver_obj.m_driver_info.name or "",
             team=driver_obj.m_driver_info.team or "",
             car_number=driver_obj.m_driver_info.driver_number or 0,
-            nationality=None,
-            platform=None,
+            nationality=str(driver_obj.m_driver_info.nationality)
+                if driver_obj.m_driver_info.nationality is not None else "",
+            platform=str(driver_obj.m_driver_info.platform)
+                if driver_obj.m_driver_info.platform is not None else None,
         )
         for index, driver_obj in enumerate(session_state.m_driver_data)
         if driver_obj is not None and driver_obj.is_valid
     ]
-
     return dest_path, session, sensors, drivers, driver_data

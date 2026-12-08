@@ -525,6 +525,8 @@ class SessionState:
             obj_to_be_updated.m_driver_info.driver_number = participant.m_raceNumber
             obj_to_be_updated.m_driver_info.is_player = (index == packet.m_header.m_playerCarIndex)
             obj_to_be_updated.m_driver_info.telemetry_setting = participant.m_yourTelemetry
+            obj_to_be_updated.m_driver_info.nationality = participant.m_nationality
+            obj_to_be_updated.m_driver_info.platform = participant.m_platform
             obj_to_be_updated.m_tyre_info.m_tyre_wear_extrapolator.name = participant.name
 
             if obj_to_be_updated.m_packet_copies.m_packet_particpant_data:

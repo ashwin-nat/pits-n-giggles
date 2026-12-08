@@ -32,8 +32,9 @@ from lib.f1_types import (F1PacketBase, F1PacketType, PacketCarDamageData,
 import allure
 import pytest
 
-from lib.f1_types import (ActualTyreCompound, LapData, ResultStatus,
-                          SessionType23, SessionType24, VisualTyreCompound)
+from lib.f1_types import (ActualTyreCompound, LapData, Nationality, Platform,
+                          ResultStatus, SessionType23, SessionType24,
+                          VisualTyreCompound)
 from lib.f1_types.base_pkt import (F1BaseEnum, F1CompareableEnum,
                                    F1RawValueEnum, F1SubPacketBase)
 from .tests_parser_base import F1TypesTest
@@ -85,7 +86,7 @@ class Grade(F1RawValueEnum):
     UNKNOWN = 255
 
 MIGRATED_ENUMS = [ResultStatus, LapData.PitStatus, ActualTyreCompound, VisualTyreCompound, SessionType23,
-                  SessionType24]
+                  SessionType24, Nationality, Platform]
 
 class PacketWithoutToJSON(F1PacketBase):
     ABSTRACT = True
@@ -440,6 +441,15 @@ class TestMigratedRawValueEnums:
 def test_undeclared_tyre_compound_still_prints_unknown(enum_cls):
     """HUD tyre icons are keyed by the compound's str, and had an 'Unknown' entry before the migration."""
     assert str(enum_cls.safeCast(200)) == "Unknown"
+
+@allure.story("Raw value enum: migrated enums")
+@allure.title("Undeclared {enum_cls.__name__} prints Unknown and keeps its byte")
+@pytest.mark.parametrize("enum_cls", [Nationality, Platform], ids=lambda cls: cls.__qualname__)
+def test_undeclared_participant_enum_prints_unknown(enum_cls):
+    """An undeclared wire byte reads as 'Unknown' in JSON, and raw_value still gives the byte to re-pack."""
+    member = enum_cls.safeCast(200)
+    assert str(member) == "Unknown"
+    assert member.raw_value == 200
 
 @allure.story("Slots")
 def test_subpacket_instances_are_fully_slotted():
