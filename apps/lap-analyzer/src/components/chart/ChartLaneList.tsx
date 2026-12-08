@@ -23,6 +23,8 @@ interface ChartLaneListProps {
   // same crosshair position -- see ChartArea.
   crosshairPosition: number | null;
   onCrosshairMove: (position: number | null) => void;
+  // Set while a file error is showing, which takes the prompt's place.
+  hideSelectPrompt: boolean;
 }
 
 function EmptyState({ children }: { children: ReactNode }) {
@@ -32,7 +34,7 @@ function EmptyState({ children }: { children: ReactNode }) {
 // Renders one ChartLane per selected sensor, plus a delta lane when there is
 // a comparison lap. Owns interpolation, lane order and heights (view-local
 // state, reset on remount) and the loading/empty/error states.
-export function ChartLaneList({ crosshairPosition, onCrosshairMove }: ChartLaneListProps) {
+export function ChartLaneList({ crosshairPosition, onCrosshairMove, hideSelectPrompt }: ChartLaneListProps) {
   const laps = useTelemetryStore((state) => state.laps);
   const sensors = useTelemetryStore((state) => state.sensors);
   const viewport = useTelemetryStore((state) => state.viewport);
@@ -58,7 +60,7 @@ export function ChartLaneList({ crosshairPosition, onCrosshairMove }: ChartLaneL
   const { laps: loaded, isFetching, errors, retry } = useLapTelemetries(laps);
 
   // Corners are shaded behind the traces, lining up with the strip's pills.
-  const { data: sessions } = useSessions();
+  const { data: sessions, error: sessionsError, refetch: refetchSessions } = useSessions();
   const trackId = sessions?.find((s) => s.id === laps[0]?.sessionId)?.trackId ?? null;
   const meta = useTrackMeta(trackId);
   const bands = useMemo(() => (meta?.sections ?? []).filter((s) => s.type !== "straight"), [meta]);
@@ -69,8 +71,19 @@ export function ChartLaneList({ crosshairPosition, onCrosshairMove }: ChartLaneL
     [loaded, series]
   );
 
+  // Ahead of the lap checks: a linked lap would otherwise sit on "Loading telemetry…".
+  if (sessions === undefined && sessionsError !== null) {
+    return (
+      <div role="alert" className="flex flex-col items-center gap-3 p-8 text-sm text-red-400">
+        <span>Failed to load sessions: {sessionsError.message}</span>
+        <button type="button" onClick={() => void refetchSessions()} className="rounded-lg bg-tone-800 px-3 py-1.5 text-xs text-tone-100 hover:bg-tone-700">
+          Retry
+        </button>
+      </div>
+    );
+  }
   if (!isCompleteLap(laps[0])) {
-    return <EmptyState>Select a lap to begin</EmptyState>;
+    return hideSelectPrompt ? null : <EmptyState>Select a lap to begin</EmptyState>;
   }
   if (sensors.length === 0) {
     return <EmptyState>Select sensors to view telemetry</EmptyState>;

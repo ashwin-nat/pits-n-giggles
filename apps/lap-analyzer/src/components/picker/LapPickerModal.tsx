@@ -65,12 +65,20 @@ function Empty({ children }: { children: React.ReactNode }) {
   return <p className="px-2.5 py-3 text-xs text-tone-500">{children}</p>;
 }
 
+function LoadError({ what, error }: { what: string; error: Error }) {
+  return (
+    <p role="alert" className="px-2.5 py-3 text-xs break-words text-red-400">
+      Failed to load {what}: {error.message}
+    </p>
+  );
+}
+
 // Session, then driver, then lap. Replaces the sidebar's three cascading selects.
 export function LapPickerModal({ slot, trackId, onClose }: LapPickerModalProps) {
   const laps = useTelemetryStore((s) => s.laps);
   const game = useTelemetryStore((s) => s.game);
   const pickLap = useTelemetryStore((s) => s.pickLap);
-  const { data: sessions } = useSessions();
+  const { data: sessions, error: sessionsError } = useSessions();
 
   const current = laps[slot];
   const reference = sessions?.find((s) => s.id === laps[0]?.sessionId);
@@ -104,7 +112,7 @@ export function LapPickerModal({ slot, trackId, onClose }: LapPickerModalProps) 
 
   const [pickedDriver, setPickedDriver] = useState<number | null>(null);
   const [order, setOrder] = useState<LapOrder>("lap");
-  const { rows, isLoading } = useDriverBests(sessionId);
+  const { rows, isLoading, error: driversError } = useDriverBests(sessionId);
   // Every driver with laps, fastest personal best first; drivers with no valid timed lap last.
   const drivers = useMemo(
     () =>
@@ -153,7 +161,9 @@ export function LapPickerModal({ slot, trackId, onClose }: LapPickerModalProps) 
     >
       <div className="flex h-[min(520px,64vh)] min-h-0 border-t border-tone-800">
         <Column title="Session">
-          {sessions === undefined ? (
+          {sessions === undefined && sessionsError !== null ? (
+            <LoadError what="sessions" error={sessionsError} />
+          ) : sessions === undefined ? (
             <Empty>Loading…</Empty>
           ) : sessionList.length === 0 ? (
             <Empty>No sessions</Empty>
@@ -184,11 +194,13 @@ export function LapPickerModal({ slot, trackId, onClose }: LapPickerModalProps) 
         </Column>
 
         <Column title="Driver">
+          {/* Above the list: drivers whose laps did load are still pickable. */}
+          {driversError !== null && <LoadError what="drivers and laps" error={driversError} />}
           {sessionId === null ? (
             <Empty>Pick a session</Empty>
           ) : isLoading && drivers.length === 0 ? (
             <Empty>Loading…</Empty>
-          ) : drivers.length === 0 ? (
+          ) : drivers.length === 0 && driversError === null ? (
             <Empty>No driver has laps in this session</Empty>
           ) : (
             drivers.map(({ driver: d, bestMs }, rank) => {

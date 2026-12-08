@@ -16,7 +16,7 @@ export interface DriverBest {
 // restricted telemetry are not fetched and come back with no laps.
 export function useDriverBests(sessionId: string | null) {
   const active = useLapAnalyzerProvider();
-  const { data: drivers, isLoading: driversLoading } = useDrivers(sessionId);
+  const { data: drivers, isLoading: driversLoading, error: driversError } = useDrivers(sessionId);
   const list = drivers ?? [];
 
   const queries = useQueries({
@@ -37,5 +37,6 @@ export function useDriverBests(sessionId: string | null) {
     return { driver, laps, bestMs: bestValidLapMs(laps) };
   });
 
-  return { rows, isLoading: driversLoading || queries.some((q) => q.isLoading) };
+  const error = driversError ?? queries.find((q) => q.error !== null)?.error ?? null;
+  return { rows, isLoading: driversLoading || queries.some((q) => q.isLoading), error };
 }

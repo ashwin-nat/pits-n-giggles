@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProviderContext, type ActiveProvider } from "./providers/ProviderContext";
 import { LocalFileProvider } from "./providers/LocalFileProvider";
@@ -15,6 +15,8 @@ const queryClient = new QueryClient();
 export function App() {
   const [active, setActive] = useState<ActiveProvider | null>(null);
   const resetSelection = useTelemetryStore((state) => state.reset);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const latestPick = useRef(0);
 
   function switchProvider(provider: ActiveProvider["provider"]) {
     // Every distance/index in the current selection state is scoped to the
@@ -40,7 +42,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+  async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     // Reset so selecting the same path again still fires a change event --
     // otherwise retrying after a parse failure, or reloading a regenerated
@@ -49,7 +51,22 @@ export function App() {
     if (file === undefined) {
       return;
     }
-    switchProvider(new LocalFileProvider(file));
+    const pick = ++latestPick.current;
+    setFileError(null);
+    const provider = new LocalFileProvider(file);
+    try {
+      // Opened before switching, so a bad file leaves the current one in place.
+      await provider.getSessions();
+    } catch (error) {
+      console.error(`Lap Analyzer: could not read ${file.name}`, error);
+      if (pick === latestPick.current) {
+        setFileError(`Could not read the file. ${error instanceof Error ? error.message : String(error)}`);
+      }
+      return;
+    }
+    if (pick === latestPick.current) {
+      switchProvider(provider);
+    }
   }
 
   return (
@@ -65,7 +82,7 @@ export function App() {
           <Header onFileChange={IS_BACKEND_MODE ? undefined : handleFileChange} />
           <div className="min-h-0 flex-1">
             <Layout>
-              <ChartArea />
+              <ChartArea fileError={fileError} onDismissFileError={() => setFileError(null)} />
             </Layout>
           </div>
         </div>

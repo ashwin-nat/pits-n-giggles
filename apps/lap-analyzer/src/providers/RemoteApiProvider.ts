@@ -10,8 +10,8 @@ interface ApiErrorEnvelope {
 
 // Thrown for both a non-2xx response (code/message read from the API's own
 // {error: {code, message}} envelope, per the API spec) and a malformed one
-// (fetch/JSON failure) -- callers (see selectorStates.tsx's ErrorMessage) only
-// ever read `.message`, so both cases collapse to the same shape.
+// (fetch/JSON failure) -- the UI only ever reads `.message`, so both cases
+// collapse to the same shape.
 export class ApiError extends Error {
   constructor(readonly code: string, message: string) {
     super(message);
