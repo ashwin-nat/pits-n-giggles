@@ -22,12 +22,17 @@
 
 import random
 
+import allure
+
 from lib.f1_types import (F1PacketType, LobbyInfoData, Nationality, get_team_id_class,
                           PacketHeader, PacketLobbyInfoData, Platform, TelemetrySetting)
 
 from .tests_parser_base import F1TypesTest
 
+pytestmark = [allure.epic("f1_types"), allure.feature("Packets")]
 
+
+@allure.story("Lobby info packet")
 class TestPacketLobbyInfoData(F1TypesTest):
     """
     Tests for TestPacketLobbyInfoData
@@ -537,8 +542,8 @@ class TestPacketLobbyInfoData(F1TypesTest):
                 header=header,
                 ai_controlled=F1TypesTest.getRandomBool(),
                 team_id=team_id,
-                nationality=random.choice(list(Nationality)),
-                platform=random.choice(list(Platform)),
+                nationality=random.choice(Nationality.declared_members()),
+                platform=random.choice(Platform.declared_members()),
                 name=F1TypesTest.getRandomUserName(),
                 car_number=random.randint(1, 99),
             )
@@ -547,8 +552,8 @@ class TestPacketLobbyInfoData(F1TypesTest):
                 header=header,
                 ai_controlled=F1TypesTest.getRandomBool(),
                 team_id=team_id,
-                nationality=random.choice(list(Nationality)),
-                platform=random.choice(list(Platform)),
+                nationality=random.choice(Nationality.declared_members()),
+                platform=random.choice(Platform.declared_members()),
                 name=F1TypesTest.getRandomUserName(),
                 car_number=random.randint(1, 99),
                 your_telemetry=random.choice(list(TelemetrySetting)),
@@ -561,8 +566,8 @@ class TestPacketLobbyInfoData(F1TypesTest):
                 header=header,
                 ai_controlled=F1TypesTest.getRandomBool(),
                 team_id=team_id,
-                nationality=random.choice(list(Nationality)),
-                platform=random.choice(list(Platform)),
+                nationality=random.choice(Nationality.declared_members()),
+                platform=random.choice(Platform.declared_members()),
                 name=F1TypesTest.getRandomUserName(),
                 car_number=random.randint(1, 99),
                 your_telemetry=random.choice(list(TelemetrySetting)),
@@ -575,8 +580,8 @@ class TestPacketLobbyInfoData(F1TypesTest):
                 header=header,
                 ai_controlled=F1TypesTest.getRandomBool(),
                 team_id=team_id,
-                nationality=random.choice(list(Nationality)),
-                platform=random.choice(list(Platform)),
+                nationality=random.choice(Nationality.declared_members()),
+                platform=random.choice(Platform.declared_members()),
                 name=F1TypesTest.getRandomUserName(),
                 car_number=random.randint(1, 99),
                 your_telemetry=random.choice(list(TelemetrySetting)),

@@ -419,11 +419,11 @@ class ParticipantData(F1SubPacketBase):
                 self.m_teamId.value,
                 self.m_myTeam,
                 self.m_raceNumber,
-                self.m_nationality.value,
+                self.m_nationality.raw_value,
                 self.m_name.encode('utf-8'),
                 self.m_yourTelemetry.value,
                 self.m_showOnlineNames,
-                self.m_platform.value
+                self.m_platform.raw_value
             )
         if self.m_packetFormat == 2024:
             return self.COMPILED_PACKET_STRUCT_24.pack(
@@ -433,12 +433,12 @@ class ParticipantData(F1SubPacketBase):
                 self.m_teamId.value,
                 self.m_myTeam,
                 self.m_raceNumber,
-                self.m_nationality.value,
+                self.m_nationality.raw_value,
                 self.m_name.encode('utf-8'),
                 self.m_yourTelemetry.value,
                 self.m_showOnlineNames,
                 self.m_techLevel,
-                self.m_platform.value
+                self.m_platform.raw_value
             )
         if self.m_packetFormat >= 2026:
             return struct.pack(self.COMPILED_PACKET_STRUCT_26_BASE.format + "BBB" * self.MAX_LIVERY_COLOURS,
@@ -448,12 +448,12 @@ class ParticipantData(F1SubPacketBase):
                 self.m_teamId.value,
                 self.m_myTeam,
                 self.m_raceNumber,
-                self.m_nationality.value,
+                self.m_nationality.raw_value,
                 self.m_name.encode('utf-8'),
                 self.m_yourTelemetry.value,
                 self.m_showOnlineNames,
                 self.m_techLevel,
-                self.m_platform.value,
+                self.m_platform.raw_value,
                 self.m_numColours,
                 self.m_liveryColours[0].m_red,
                 self.m_liveryColours[0].m_green,
@@ -475,12 +475,12 @@ class ParticipantData(F1SubPacketBase):
             self.m_teamId.value,
             self.m_myTeam,
             self.m_raceNumber,
-            self.m_nationality.value,
+            self.m_nationality.raw_value,
             self.m_name.encode('utf-8'),
             self.m_yourTelemetry.value,
             self.m_showOnlineNames,
             self.m_techLevel,
-            self.m_platform.value,
+            self.m_platform.raw_value,
             self.m_numColours,
             self.m_liveryColours[0].m_red,
             self.m_liveryColours[0].m_green,
@@ -584,11 +584,11 @@ class ParticipantData(F1SubPacketBase):
                 team_id.value,
                 my_team,
                 race_number,
-                nationality.value,
+                nationality.raw_value,
                 name.encode('utf-8'),
                 your_telemetry.value,
                 show_online_names,
-                platform.value
+                platform.raw_value
             )
         elif header.m_packetFormat == 2024:
             data = ParticipantData.COMPILED_PACKET_STRUCT_24.pack(
@@ -598,12 +598,12 @@ class ParticipantData(F1SubPacketBase):
                 team_id.value,
                 my_team,
                 race_number,
-                nationality.value,
+                nationality.raw_value,
                 name.encode('utf-8'),
                 your_telemetry.value,
                 show_online_names,
                 tech_level,
-                platform.value
+                platform.raw_value
             )
         elif header.m_packetFormat == 2025:
             # one byte for num colours, 3*4 bytes for liveries
@@ -614,12 +614,12 @@ class ParticipantData(F1SubPacketBase):
                 team_id.value,
                 my_team,
                 race_number,
-                nationality.value,
+                nationality.raw_value,
                 name.encode('utf-8'),
                 your_telemetry.value,
                 show_online_names,
                 tech_level,
-                platform.value,
+                platform.raw_value,
                 num_colours,
                 liveries[0].m_red,
                 liveries[0].m_green,
@@ -642,12 +642,12 @@ class ParticipantData(F1SubPacketBase):
                 team_id.value,
                 my_team,
                 race_number,
-                nationality.value,
+                nationality.raw_value,
                 name.encode('utf-8'),
                 your_telemetry.value,
                 show_online_names,
                 tech_level,
-                platform.value,
+                platform.raw_value,
                 num_colours,
                 liveries[0].m_red,
                 liveries[0].m_green,
