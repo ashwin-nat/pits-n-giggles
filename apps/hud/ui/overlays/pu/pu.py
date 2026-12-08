@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import FrozenSet, List, final
+from typing import List, final
 
 from apps.hud.common import get_ers_mode_color
 from apps.hud.ui.overlays.base.base_overlay import BaseOverlay
@@ -40,7 +40,6 @@ class PuOverlay(BaseOverlay):
     # Remember to add the QML path to scripts/png.spec
     QML_FILE = Path(__file__).parent / "pu.qml"
     OVERLAY_ID = OverlayId.PU
-    CONFIG_FIELDS = frozenset({"pu_display_harvest_info"})
 
     def __init__(self, settings: PngSettings, logger: PngLogger) -> None:
         self._show_harvest_info = settings.HUD.pu_display_harvest_info
@@ -58,7 +57,7 @@ class PuOverlay(BaseOverlay):
                                         value=lambda: self._show_harvest_info)]
 
     @final
-    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+    def on_settings_changed(self, settings: PngSettings):
         self._show_harvest_info = settings.HUD.pu_display_harvest_info
         self.set_qml_property("showHarvestInfo", self._show_harvest_info)
         # The harvest values are only pushed while shown, so fill them now

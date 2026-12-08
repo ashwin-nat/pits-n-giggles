@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import FrozenSet, List, Optional
+from typing import List, Optional
 
 from PySide6.QtQuick import QQuickItem
 
@@ -49,7 +49,6 @@ class MfdPageBase(QmlBridge):
     PAGE_QML_FILE: Path = ""
     OVERLAY_ID: Optional[OverlayId] = None  # window identity used when hosted by StandalonePageHost
     STANDALONE_TITLE_FIELD: str = ""  # HUD field toggling the standalone title bar; required to run standalone
-    CONFIG_FIELDS: FrozenSet[str] = frozenset()  # HUD fields on_settings_changed() applies
 
     @classmethod
     def from_settings(cls, settings: PngSettings, logger: PngLogger) -> "MfdPageBase":  # pylint: disable=unused-argument
@@ -98,12 +97,11 @@ class MfdPageBase(QmlBridge):
         """Page settings, shown in the popover of whichever window hosts the page. None by default."""
         return []
 
-    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
-        """Apply new values of CONFIG_FIELDS. Called when any of them changes, whether the page is active or not.
+    def on_settings_changed(self, settings: PngSettings):
+        """Apply this page's settings. Called on every change to any overlay's settings, active or not.
 
         Args:
             settings: The new settings
-            changed: Names of the changed HUD fields, including ones this page does not read
         """
 
     # ------------------------------------------------------------------

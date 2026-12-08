@@ -126,12 +126,12 @@ A control tied to a config field (`for_config_field()`, or `Choice.field`) follo
 1. The popover passes `{field: value}` to `WindowManager.commit_settings()`. A slider only previews
    through `on_change` while dragged (if it has one), and commits on release.
 2. `SettingsStore` (`infra/settings_store.py`), the HUD's live copy of the settings, validates it.
-3. `__settings_changed__` reaches every overlay, hidden or not. Those listing a changed field in
-   `CONFIG_FIELDS` get `on_settings_changed(settings, changed)`, including the one being edited.
+3. `__settings_changed__` reaches every overlay, hidden or not, as `on_settings_changed(settings)`,
+   including the one being edited. Each re-applies its own fields; unchanged QML writes are skipped.
 4. On lock the HUD replies with the edited fields as `overlay_settings` next to `layout`; the
    launcher validates the merged settings and saves them.
 
-MFD pages declare `CONFIG_FIELDS`, `custom_popover_settings()` and `on_settings_changed()` the same
+MFD pages implement `custom_popover_settings()` and `on_settings_changed()` the same
 way, so one page edits the same in the MFD and in its standalone window. The standalone popover lists
 its title toggle, then the page's settings. The MFD popover lists the current page's settings under a
 `Pager`, whose arrows step the MFD through every page but the collapsed one. It rebuilds on any page

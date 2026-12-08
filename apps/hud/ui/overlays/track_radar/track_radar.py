@@ -24,7 +24,7 @@
 
 import math
 from pathlib import Path
-from typing import FrozenSet, List, Optional, final
+from typing import List, Optional, final
 
 from lib.config import OverlayId, PngSettings
 from lib.logger import PngLogger
@@ -48,7 +48,6 @@ class TrackRadarOverlay(BaseOverlay):
 
     QML_FILE = Path(__file__).parent / "track_radar.qml"
     OVERLAY_ID = OverlayId.TRACK_RADAR
-    CONFIG_FIELDS = frozenset({"track_radar_idle_opacity", "track_radar_range_m"})
     ANIMATION_DRIVEN = True
 
     def __init__(self, settings: PngSettings, logger: PngLogger):
@@ -97,7 +96,7 @@ class TrackRadarOverlay(BaseOverlay):
         ]
 
     @final
-    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+    def on_settings_changed(self, settings: PngSettings):
         self.set_idle_opacity(settings.HUD.track_radar_idle_opacity)
         self.set_radar_range(settings.HUD.track_radar_range_m)
 

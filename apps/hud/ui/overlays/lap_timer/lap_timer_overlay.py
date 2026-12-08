@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Optional, final
+from typing import Any, Dict, List, Optional, final
 
 from PySide6.QtCore import QTimer
 
@@ -44,7 +44,6 @@ class LapTimerOverlay(BaseOverlay):
 
     OVERLAY_ID = OverlayId.LAP_TIMER
     QML_FILE: Path = Path(__file__).parent / "lap_timer_overlay.qml"
-    CONFIG_FIELDS = frozenset({"lap_timer_minimal"})
 
     # Display constants
     DEFAULT_TIME = "--:--.---"
@@ -79,7 +78,7 @@ class LapTimerOverlay(BaseOverlay):
         return [Toggle.for_config_field("lap_timer_minimal", "Minimal style", value=lambda: self.min_overlay_style)]
 
     @final
-    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+    def on_settings_changed(self, settings: PngSettings):
         self.min_overlay_style = settings.HUD.lap_timer_minimal
         self.set_qml_property("minOverlayStyle", self.min_overlay_style)
         # The two styles fill different fields and SC texts

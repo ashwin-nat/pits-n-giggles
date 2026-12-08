@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import FrozenSet, List, final
+from typing import List, final
 
 from PySide6.QtCore import QObject, QUrl
 
@@ -63,7 +63,6 @@ class StandalonePageHost(BaseOverlay):
         assert page.STANDALONE_TITLE_FIELD, f"{page.KEY} | STANDALONE_TITLE_FIELD must be set to run standalone"
         self._page = page
         self._show_title_bar: bool = getattr(settings.HUD, page.STANDALONE_TITLE_FIELD)
-        self.CONFIG_FIELDS = page.CONFIG_FIELDS | {page.STANDALONE_TITLE_FIELD}
         # Identity comes from the hosted page (instance attribute shadows the
         # unset class attribute; set before super().__init__ asserts on it).
         self.OVERLAY_ID = page.OVERLAY_ID
@@ -76,11 +75,10 @@ class StandalonePageHost(BaseOverlay):
         return [title_toggle, *self._page.custom_popover_settings()]
 
     @final
-    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+    def on_settings_changed(self, settings: PngSettings):
         self._show_title_bar = getattr(settings.HUD, self._page.STANDALONE_TITLE_FIELD)
         self.root.setProperty("showTitleBar", self._show_title_bar)
-        if not self._page.CONFIG_FIELDS.isdisjoint(changed):
-            self._page.on_settings_changed(settings, changed)
+        self._page.on_settings_changed(settings)
 
     def _active_page(self) -> MfdPageBase:
         """The one page this host ever shows."""

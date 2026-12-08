@@ -24,7 +24,7 @@
 
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Optional, final
+from typing import Any, Dict, List, Optional, final
 
 from apps.hud.common import (format_tyre_wear, get_ers_cell_fields,
                              get_ref_row, get_relevant_race_table_rows,
@@ -51,8 +51,6 @@ class TimingTowerOverlay(BaseOverlay):
 
     OVERLAY_ID = OverlayId.TIMING_TOWER
     QML_FILE: Path = Path(__file__).parent / "timing_tower.qml"
-    CONFIG_FIELDS = frozenset({"timing_tower_tyre_info_mode", "timing_tower_relative_best_last_lap",
-                               "timing_tower_combined_tl_pens", "timing_tower_max_rows"})
 
     MAX_SUPPORTED_CARS = 24
     MAX_ROWS_PRESETS = (3, 5, 7, 11, MAX_SUPPORTED_CARS)
@@ -106,7 +104,7 @@ class TimingTowerOverlay(BaseOverlay):
         ]
 
     @final
-    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+    def on_settings_changed(self, settings: PngSettings):
         self.tyre_info_mode = settings.HUD.timing_tower_tyre_info_mode
         self.relative_best_last_lap = settings.HUD.timing_tower_relative_best_last_lap
         self.combined_tl_pens = settings.HUD.timing_tower_combined_tl_pens

@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import (Any, ClassVar, Dict, FrozenSet, List, Optional, Type,
+from typing import (Any, ClassVar, Dict, List, Optional, Type,
                     final)
 
 from PySide6.QtCore import QUrl
@@ -74,7 +74,6 @@ class MfdOverlay(BaseOverlay):
         self._mfd_pages: List[MfdPageBase] = []
         self._current_index = 0
         self._init_pages_order(settings)
-        self.CONFIG_FIELDS = frozenset().union(*(page.CONFIG_FIELDS for page in self.enabled_pages))
 
         super().__init__(settings, logger)
 
@@ -95,10 +94,9 @@ class MfdOverlay(BaseOverlay):
         ]
 
     @final
-    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+    def on_settings_changed(self, settings: PngSettings):
         for page in self._mfd_pages:
-            if not page.CONFIG_FIELDS.isdisjoint(changed):
-                page.on_settings_changed(settings, changed)
+            page.on_settings_changed(settings)
 
     def _active_page(self) -> Optional[MfdPageBase]:
         """The page the carousel is currently showing, or None before pages exist."""

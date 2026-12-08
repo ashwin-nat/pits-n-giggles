@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Optional, final
+from typing import Any, Dict, List, Optional, final
 
 from apps.hud.common import get_ref_row
 from apps.hud.ui.overlays.base.overlay_settings import (Choice,
@@ -42,7 +42,6 @@ class TyreInfoPage(MfdPageBase):
     KEY = MfdPageId.TYRE_INFO
     PAGE_QML_FILE: Path = Path(__file__).parent / "tyre_wear_page.qml"
     STANDALONE_TITLE_FIELD = "tyre_info_show_title"
-    CONFIG_FIELDS = frozenset({"mfd_tyre_wear_threshold", "mfd_tyre_wear_rate_type"})
 
     NUM_DECIMAL_PLACES = 2
     NUM_WEAR_ROWS = 3
@@ -81,7 +80,7 @@ class TyreInfoPage(MfdPageBase):
         ]
 
     @final
-    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+    def on_settings_changed(self, settings: PngSettings):
         self.tyre_wear_threshold = settings.HUD.mfd_tyre_wear_threshold
         self.tyre_wear_rate_type = settings.HUD.mfd_tyre_wear_rate_type
         self._rerender()

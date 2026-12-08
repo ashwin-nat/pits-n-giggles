@@ -209,7 +209,7 @@ class WindowManager(QObject):
         if changed:
             self.logger.debug("Overlay settings changed: %s", ", ".join(sorted(changed)))
             self.emit_event("__settings_changed__",
-                            {"settings": self._settings_store.settings, "changed": changed}, high_prio=True)
+                            {"settings": self._settings_store.settings}, high_prio=True)
 
     def get_edited_settings(self) -> Optional[Dict[str, Any]]:
         """The HUD fields edited since startup, by name. Blocks like request(); None on timeout."""

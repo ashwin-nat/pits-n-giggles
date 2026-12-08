@@ -24,7 +24,7 @@
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Optional, Tuple, final
+from typing import Any, Dict, List, Optional, Tuple, final
 
 from PySide6.QtCore import QTimer
 
@@ -46,7 +46,6 @@ class WeatherForecastPage(MfdPageBase):
     KEY = MfdPageId.WEATHER_FORECAST
     PAGE_QML_FILE: Path = Path(__file__).parent / "weather_page.qml"
     STANDALONE_TITLE_FIELD = "weather_show_title"
-    CONFIG_FIELDS = frozenset({"mfd_weather_page_ui_type"})
 
     MAX_SAMPLES = 5
 
@@ -64,7 +63,7 @@ class WeatherForecastPage(MfdPageBase):
                        field="mfd_weather_page_ui_type")]
 
     @final
-    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+    def on_settings_changed(self, settings: PngSettings):
         self.ui_type = settings.HUD.mfd_weather_page_ui_type
         self._apply_ui_type()
 

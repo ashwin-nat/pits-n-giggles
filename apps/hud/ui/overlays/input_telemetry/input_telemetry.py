@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import FrozenSet, List, final
+from typing import List, final
 
 from lib.config import OverlayId, PngSettings
 from lib.logger import PngLogger
@@ -46,7 +46,6 @@ class InputTelemetryOverlay(BaseOverlay):
     QML_FILE = Path(__file__).parent / "input_telemetry.qml"
     OVERLAY_ID = OverlayId.INPUT_TELEMETRY
     ANIMATION_DRIVEN = True
-    CONFIG_FIELDS = frozenset({"input_overlay_buffer_duration_sec"})
 
     def __init__(self, settings: PngSettings, logger: PngLogger) -> None:
         self._fps = 1000 // settings.Display.realtime_overlay_update_interval_ms
@@ -63,7 +62,7 @@ class InputTelemetryOverlay(BaseOverlay):
         ]
 
     @final
-    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+    def on_settings_changed(self, settings: PngSettings):
         self._read_window_settings(settings)
         self.set_qml_property("maxHistoryLength", self.num_window_samples)
 
