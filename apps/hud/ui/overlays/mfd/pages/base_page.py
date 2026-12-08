@@ -23,10 +23,11 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import Optional
+from typing import FrozenSet, List, Optional
 
 from PySide6.QtQuick import QQuickItem
 
+from apps.hud.ui.overlays.base.overlay_settings import OverlaySetting
 from apps.hud.ui.overlays.base.qml_bridge import QmlBridge
 from lib.config import OverlayId, PngSettings
 from lib.logger import PngLogger
@@ -48,6 +49,7 @@ class MfdPageBase(QmlBridge):
     PAGE_QML_FILE: Path = ""
     OVERLAY_ID: Optional[OverlayId] = None  # window identity used when hosted by StandalonePageHost
     STANDALONE_TITLE_FIELD: str = ""  # HUD field toggling the standalone title bar; required to run standalone
+    CONFIG_FIELDS: FrozenSet[str] = frozenset()  # HUD fields on_settings_changed() applies
 
     @classmethod
     def from_settings(cls, settings: PngSettings, logger: PngLogger) -> "MfdPageBase":  # pylint: disable=unused-argument
@@ -88,6 +90,21 @@ class MfdPageBase(QmlBridge):
         before calling super().__init__.
         """
         raise NotImplementedError
+
+    # ------------------------------------------------------------------
+    # Settings
+    # ------------------------------------------------------------------
+    def custom_popover_settings(self) -> List[OverlaySetting]:
+        """Page settings, shown in the popover of whichever window hosts the page. None by default."""
+        return []
+
+    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+        """Apply new values of CONFIG_FIELDS. Called when any of them changes, whether the page is active or not.
+
+        Args:
+            settings: The new settings
+            changed: Names of the changed HUD fields, including ones this page does not read
+        """
 
     # ------------------------------------------------------------------
     # Page lifecycle

@@ -23,9 +23,12 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, final
+from typing import Any, Dict, FrozenSet, List, Optional, final
 
 from apps.hud.common import get_ref_row
+from apps.hud.ui.overlays.base.overlay_settings import (Choice,
+                                                        OverlaySetting,
+                                                        Slider)
 from apps.hud.ui.overlays.mfd.pages.base_page import MfdPageBase
 from lib.config import MfdPageId, MfdTyreWearRateType, OverlayId, PngSettings
 from lib.logger import PngLogger
@@ -39,6 +42,7 @@ class TyreInfoPage(MfdPageBase):
     KEY = MfdPageId.TYRE_INFO
     PAGE_QML_FILE: Path = Path(__file__).parent / "tyre_wear_page.qml"
     STANDALONE_TITLE_FIELD = "tyre_info_show_title"
+    CONFIG_FIELDS = frozenset({"mfd_tyre_wear_threshold", "mfd_tyre_wear_rate_type"})
 
     NUM_DECIMAL_PLACES = 2
     NUM_WEAR_ROWS = 3
@@ -68,6 +72,30 @@ class TyreInfoPage(MfdPageBase):
         super().__init__(logger)
 
     @final
+    def custom_popover_settings(self) -> List[OverlaySetting]:
+        return [
+            Slider.for_config_field("mfd_tyre_wear_threshold", "Wear threshold", "%",
+                                    value=lambda: self.tyre_wear_threshold, on_change=self._preview_threshold),
+            Choice("Wear rate", tuple(MfdTyreWearRateType), value=lambda: self.tyre_wear_rate_type,
+                   field="mfd_tyre_wear_rate_type"),
+        ]
+
+    @final
+    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+        self.tyre_wear_threshold = settings.HUD.mfd_tyre_wear_threshold
+        self.tyre_wear_rate_type = settings.HUD.mfd_tyre_wear_rate_type
+        self._rerender()
+
+    def _preview_threshold(self, value: int):
+        self.tyre_wear_threshold = value
+        self._rerender()
+
+    def _rerender(self):
+        """Redraw from the last race table, so a setting change shows before the next one arrives."""
+        if self._last_race_table:
+            self.dispatch_event("race_table_update", self._last_race_table)
+
+    @final
     def on_page_activated(self):
         # Fresh page item, so its table model is empty; the next update has to
         # rebuild it rather than patch rows that aren't there.
@@ -76,10 +104,12 @@ class TyreInfoPage(MfdPageBase):
     @final
     def setup_page(self):
         self._differ = TableDiffer(self._stats)
+        self._last_race_table: Optional[Dict[str, Any]] = None
 
         @self.on_event("race_table_update")
         def _handle_race_table_update(data: Dict[str, Any]) -> None:
             """Update tyre wear information display."""
+            self._last_race_table = data
             ref_row = get_ref_row(data)
             if not ref_row:
                 return

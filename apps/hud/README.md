@@ -112,7 +112,8 @@ Settings that belong to one overlay are edited in that overlay's right-click pop
 never in the launcher. The launcher's Edit Overlays popup holds only settings shared by all overlays.
 
 - Overlays **declare** their settings as data (`overlays/base/overlay_settings.py`: `Toggle`,
-  `Slider`, `Choice` (drop-down), `Note` (conditional warning), `Text` (static line), `Divider`),
+  `Slider`, `Choice` (drop-down), `Note` (conditional warning), `Text` (static line), `Pager` (title
+  between arrows), `Divider`),
   with values read through callables. They never touch the popover.
 - `BaseOverlay.popover_settings()` is final: the opacity override, then a divider and
   `custom_popover_settings()`, which an overlay overrides to add its own (default: none).
@@ -129,6 +130,12 @@ A control tied to a config field (`for_config_field()`, or `Choice.field`) follo
    `CONFIG_FIELDS` get `on_settings_changed(settings, changed)`, including the one being edited.
 4. On lock the HUD replies with the edited fields as `overlay_settings` next to `layout`; the
    launcher validates the merged settings and saves them.
+
+MFD pages declare `CONFIG_FIELDS`, `custom_popover_settings()` and `on_settings_changed()` the same
+way, so one page edits the same in the MFD and in its standalone window. The standalone popover lists
+its title toggle, then the page's settings. The MFD popover lists the current page's settings under a
+`Pager`, whose arrows step the MFD through every page but the collapsed one. It rebuilds on any page
+change (`WindowManager.rebuild_overlay_popover()`).
 
 A field edited this way is `"visible": False` in the schema and is not in the launcher's HUD restart
 list.

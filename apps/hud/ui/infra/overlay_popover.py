@@ -27,14 +27,15 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QFont, QGuiApplication, QHideEvent
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout,
-                               QLabel, QSlider, QVBoxLayout, QWidget)
+                               QLabel, QSlider, QToolButton, QVBoxLayout,
+                               QWidget)
 
 from lib.logger import PngLogger
 
 from ..overlays import BaseOverlay
 from ..overlays.base.overlay_settings import (Choice, Divider, Note,
-                                              OverlaySetting, Slider, Text,
-                                              Toggle)
+                                              OverlaySetting, Pager, Slider,
+                                              Text, Toggle)
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -87,10 +88,33 @@ class _ChoiceRow(QWidget):
         layout.addWidget(self.combo, 1)
 
 
+class _PagerRow(QWidget):
+    """A title between previous and next arrows."""
+
+    def __init__(self, parent: QWidget, setting: Pager):
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.prev_button = self._make_arrow(Qt.ArrowType.LeftArrow, setting.on_prev)
+        self.next_button = self._make_arrow(Qt.ArrowType.RightArrow, setting.on_next)
+        title = QLabel(setting.text, self)
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.prev_button)
+        layout.addWidget(title, 1)
+        layout.addWidget(self.next_button)
+
+    def _make_arrow(self, arrow: Qt.ArrowType, on_click: Callable[[], None]) -> QToolButton:
+        button = QToolButton(self)
+        button.setArrowType(arrow)
+        button.clicked.connect(on_click)
+        return button
+
+
 class OverlayPopover(QWidget):
     """Popup that renders an overlay's popover_settings() and applies every change live.
 
-    Usage: `popover.open_for(overlay, global_pos)`; `refresh(overlay)` after the overlay changes from elsewhere.
+    Usage: `popover.open_for(overlay, global_pos)`; `refresh(overlay)` after a value changes from elsewhere,
+    `rebuild(overlay)` after the list of settings does.
     Clicking outside closes it (Qt.Popup). Settings tied to a config field are passed to commit.
     """
 
@@ -108,6 +132,16 @@ class OverlayPopover(QWidget):
         }
         QLabel#OverlayPopoverTitle {
             font-size: 16px;
+        }
+        QToolButton {
+            color: white;
+            background-color: #1e1e1e;
+            border: 1px solid #8a8a8a;
+            border-radius: 3px;
+            padding: 3px 8px;
+        }
+        QToolButton:hover {
+            border: 1px solid #E10600;
         }
         QLabel#OverlayPopoverNote {
             color: #F5B400;
@@ -208,15 +242,25 @@ class OverlayPopover(QWidget):
         if self.isVisible() and overlay is self._overlay:
             self._sync()
 
+    def rebuild(self, overlay: BaseOverlay):
+        """Render the settings again if open on overlay. A drag still in progress is committed."""
+        if self.isVisible() and overlay is self._overlay:
+            self._commit_drags()
+            self._render(overlay.popover_settings())
+
     def hideEvent(self, event: QHideEvent):
         """Log the close: an outside click, or the lock. A drag still in progress is committed."""
         self._logger.debug("%s | Overlay popover closed", self._overlay.OVERLAY_ID)
-        for setting, widget in self._rendered:
-            if isinstance(setting, Slider) and setting.field and widget.slider.isSliderDown():
-                self._commit({setting.field: widget.slider.value()})
+        self._commit_drags()
         super().hideEvent(event)
 
     # ---------------------------------------------------------
+    def _commit_drags(self):
+        """Commit a held slider, whose release would otherwise never arrive."""
+        for setting, widget in self._rendered:
+            if isinstance(setting, Slider) and setting.field and widget.slider.isSliderDown():
+                self._commit({setting.field: widget.slider.value()})
+
     def _render(self, settings: List[OverlaySetting]):
         for _setting, widget in self._rendered:
             self._layout.removeWidget(widget)
@@ -225,6 +269,7 @@ class OverlayPopover(QWidget):
         self._rendered = [(setting, self._make_widget(setting)) for setting in settings]
         for _setting, widget in self._rendered:
             self._layout.addWidget(widget)
+            widget.show()  # On an open popover Qt shows it later, and _sync() would size without it
         self._sync()
 
     def _make_widget(self, setting: OverlaySetting) -> QWidget:
@@ -243,6 +288,8 @@ class OverlayPopover(QWidget):
             # activated, not currentIndexChanged: only the user's picks, never _sync()
             choice.combo.activated.connect(lambda i: self._on_chosen(setting, i))
             return choice
+        if isinstance(setting, Pager):
+            return _PagerRow(self._inner, setting)
         if isinstance(setting, Note):
             return self._make_wrapped_label("OverlayPopoverNote")
         if isinstance(setting, Text):

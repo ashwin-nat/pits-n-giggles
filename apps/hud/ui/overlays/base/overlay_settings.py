@@ -97,8 +97,19 @@ class Text:
 
 
 @dataclass(frozen=True)
+class Pager:
+    """A title between previous and next arrows, for settings that come in pages.
+
+    The callbacks change what popover_settings() returns, then ask for the popover to be rebuilt.
+    """
+    text: str
+    on_prev: Callable[[], None]
+    on_next: Callable[[], None]
+
+
+@dataclass(frozen=True)
 class Divider:
     """A thin horizontal line between groups."""
 
 
-OverlaySetting = Union[Toggle, Slider, Choice, Note, Text, Divider]
+OverlaySetting = Union[Toggle, Slider, Choice, Note, Text, Pager, Divider]

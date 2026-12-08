@@ -63,7 +63,7 @@ class StandalonePageHost(BaseOverlay):
         assert page.STANDALONE_TITLE_FIELD, f"{page.KEY} | STANDALONE_TITLE_FIELD must be set to run standalone"
         self._page = page
         self._show_title_bar: bool = getattr(settings.HUD, page.STANDALONE_TITLE_FIELD)
-        self.CONFIG_FIELDS = frozenset({page.STANDALONE_TITLE_FIELD})
+        self.CONFIG_FIELDS = page.CONFIG_FIELDS | {page.STANDALONE_TITLE_FIELD}
         # Identity comes from the hosted page (instance attribute shadows the
         # unset class attribute; set before super().__init__ asserts on it).
         self.OVERLAY_ID = page.OVERLAY_ID
@@ -71,13 +71,16 @@ class StandalonePageHost(BaseOverlay):
 
     @final
     def custom_popover_settings(self) -> List[OverlaySetting]:
-        return [Toggle.for_config_field(self._page.STANDALONE_TITLE_FIELD, "Title bar",
-                                        value=lambda: self._show_title_bar)]
+        title_toggle = Toggle.for_config_field(self._page.STANDALONE_TITLE_FIELD, "Title bar",
+                                               value=lambda: self._show_title_bar)
+        return [title_toggle, *self._page.custom_popover_settings()]
 
     @final
     def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
         self._show_title_bar = getattr(settings.HUD, self._page.STANDALONE_TITLE_FIELD)
         self.root.setProperty("showTitleBar", self._show_title_bar)
+        if not self._page.CONFIG_FIELDS.isdisjoint(changed):
+            self._page.on_settings_changed(settings, changed)
 
     def _active_page(self) -> MfdPageBase:
         """The one page this host ever shows."""

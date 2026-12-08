@@ -29,8 +29,8 @@ import allure
 import pytest
 from pydantic import ValidationError
 
-from lib.config import (ForwardingSettings, HudSettings, NetworkSettings, OpacityOverride, OverlayId,
-                        OverlayPosition, PngSettings, TimingTowerTyreInfoMode)
+from lib.config import (ForwardingSettings, HudSettings, MfdTyreWearRateType, NetworkSettings, OpacityOverride,
+                        OverlayId, OverlayPosition, PngSettings, TimingTowerTyreInfoMode, WeatherMFDUIType)
 from lib.config.schema.mcp_cfg import McpSettings
 from lib.config.schema.utils import PortConflictError, UdpActionCodeConflictError
 
@@ -180,6 +180,9 @@ _OWNED = {
     "timing_tower_tyre_info_mode": TimingTowerTyreInfoMode.TYRE_AGE,
     "timing_tower_max_rows": 11,
     "input_overlay_buffer_duration_sec": 8.0,
+    "mfd_tyre_wear_threshold": 65,
+    "mfd_tyre_wear_rate_type": MfdTyreWearRateType.AVERAGE,
+    "mfd_weather_page_ui_type": WeatherMFDUIType.GRAPH,
 }
 # Checkbox fields, each set to the opposite of its default
 _OWNED.update({field: not getattr(PngSettings().HUD, field) for field in (
@@ -237,6 +240,9 @@ _INVALID = {
     "radar range above its maximum": ({}, {"track_radar_range_m": 999}),
     "circuit info length below its minimum": ({}, {"circuit_info_length": 10}),
     "unknown tyre info mode": ({}, {"timing_tower_tyre_info_mode": "Bogus"}),
+    "tyre wear threshold above 100": ({}, {"mfd_tyre_wear_threshold": 101}),
+    "unknown tyre wear rate type": ({}, {"mfd_tyre_wear_rate_type": "Bogus"}),
+    "unknown weather UI type": ({}, {"mfd_weather_page_ui_type": "Bogus"}),
     "even timing tower row count": ({}, {"timing_tower_max_rows": 6}),
     "input trace length above its maximum": ({}, {"input_overlay_buffer_duration_sec": 21}),
     **{f"non-boolean {field}": ({}, {field: "maybe"}) for field, value in _OWNED.items() if isinstance(value, bool)},

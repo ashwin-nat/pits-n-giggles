@@ -239,9 +239,11 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         description="Tyre wear threshold for MFD (Tyre Wear Page)",
         json_schema_extra={
             "ui": {
-                "type" : "text_box",
-                "visible": True,
+                "type" : "slider",
+                "visible": False,
                 "group": "MFD",
+                "min": 0,
+                "max": 100,
                 "ext_info": [
                     "Used by the Tyre Wear page in the MFD to select the end lap.\n"
                     "The first lap exceeding this wear value is chosen; if none do, the final prediction lap is used."
@@ -260,7 +262,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
                     "Max":     "The tyre with the max wear rate is displayed",
                     "Average": "The average wear rate of all tyres is displayed",
                 },
-                "visible": True,
+                "visible": False,
                 "group": "MFD",
             }
         }
@@ -272,7 +274,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
             "ui": {
                 "type": "radio_buttons",
                 "options": [e.value for e in WeatherMFDUIType],
-                "visible": True,
+                "visible": False,
                 "group": "MFD",
             }
         }

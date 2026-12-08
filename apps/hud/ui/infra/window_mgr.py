@@ -183,6 +183,11 @@ class WindowManager(QObject):
         if self._overlay_popover is not None:
             self._overlay_popover.refresh(overlay)
 
+    def rebuild_overlay_popover(self, overlay: BaseOverlay):
+        """Render the popover again if it is open on overlay, whose list of settings changed. GUI thread only."""
+        if self._overlay_popover is not None:
+            self._overlay_popover.rebuild(overlay)
+
     def close_overlay_popover(self):
         """Close the overlay popover if open. GUI thread only."""
         if self._overlay_popover is not None and self._overlay_popover.isVisible():
