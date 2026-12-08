@@ -22,7 +22,7 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QFont, QGuiApplication, QHideEvent
@@ -76,7 +76,7 @@ class OverlayPopover(QWidget):
     """Popup that renders an overlay's popover_settings() and applies every change live.
 
     Usage: `popover.open_for(overlay, global_pos)`; `refresh(overlay)` after the overlay changes from elsewhere.
-    Clicking outside closes it (Qt.Popup).
+    Clicking outside closes it (Qt.Popup). Settings tied to a config field are passed to commit.
     """
 
     _STYLE = """
@@ -135,11 +135,12 @@ class OverlayPopover(QWidget):
         }
     """
 
-    def __init__(self, logger: PngLogger):
+    def __init__(self, logger: PngLogger, commit: Callable[[Dict[str, Any]], None]):
         super().__init__(None, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setFixedWidth(280)
         self._logger = logger
+        self._commit = commit
         self._overlay: Optional[BaseOverlay] = None
         self._rendered: List[Tuple[OverlaySetting, QWidget]] = []
 
@@ -175,8 +176,11 @@ class OverlayPopover(QWidget):
             self._sync()
 
     def hideEvent(self, event: QHideEvent):
-        """Log the close: an outside click, or the lock."""
+        """Log the close: an outside click, or the lock. A drag still in progress is committed."""
         self._logger.debug("%s | Overlay popover closed", self._overlay.OVERLAY_ID)
+        for setting, widget in self._rendered:
+            if isinstance(setting, Slider) and setting.field and widget.slider.isSliderDown():
+                self._commit({setting.field: widget.slider.value()})
         super().hideEvent(event)
 
     # ---------------------------------------------------------
@@ -197,7 +201,9 @@ class OverlayPopover(QWidget):
             return box
         if isinstance(setting, Slider):
             row = _SliderRow(self._inner, setting)
-            row.slider.valueChanged.connect(lambda v: self._apply(setting.on_change, v))
+            row.slider.valueChanged.connect(lambda v: self._on_slider_value(setting, row.slider, v))
+            if setting.field:
+                row.slider.sliderReleased.connect(lambda: self._on_slider_released(setting, row.slider))
             return row
         if isinstance(setting, Note):
             note = QLabel(self._inner)
@@ -217,6 +223,17 @@ class OverlayPopover(QWidget):
 
     def _apply(self, on_change: Callable[[Any], None], value: Any):
         on_change(value)
+        self._sync()
+
+    def _on_slider_value(self, setting: Slider, slider: QSlider, value: int):
+        setting.on_change(value)
+        # Wheel, keys and track clicks never press the handle, so no release follows them
+        if setting.field and not slider.isSliderDown():
+            self._commit({setting.field: value})
+        self._sync()
+
+    def _on_slider_released(self, setting: Slider, slider: QSlider):
+        self._commit({setting.field: slider.value()})
         self._sync()
 
     def _sync(self):

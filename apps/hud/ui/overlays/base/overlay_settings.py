@@ -44,7 +44,10 @@ class Toggle:
 
 @dataclass(frozen=True)
 class Slider:
-    """An integer slider, with an optional label above it."""
+    """An integer slider, with an optional label above it.
+
+    With a field, on_change only previews while dragging; the value is committed to that HUD field on release.
+    """
     label: Optional[str]
     lo: int
     hi: int
@@ -52,13 +55,14 @@ class Slider:
     value: Callable[[], int]
     on_change: Callable[[int], None]
     enabled: Callable[[], bool] = lambda: True
+    field: Optional[str] = None
 
     @classmethod
     def for_config_field(cls, name: str, label: str, unit: str,
                          value: Callable[[], int], on_change: Callable[[int], None]) -> "Slider":
-        """A slider with the range a config field declares."""
+        """A slider that commits to a config field, with the range it declares."""
         ui = HudSettings.model_fields[name].json_schema_extra["ui"] # pylint: disable=unsubscriptable-object
-        return cls(label, ui["min"], ui["max"], unit, value, on_change)
+        return cls(label, ui["min"], ui["max"], unit, value, on_change, field=name)
 
 
 @dataclass(frozen=True)

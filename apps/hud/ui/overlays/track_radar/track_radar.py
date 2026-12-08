@@ -24,7 +24,7 @@
 
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Optional, final
+from typing import FrozenSet, List, Optional, final
 
 from lib.config import OverlayId, PngSettings
 from lib.logger import PngLogger
@@ -48,6 +48,7 @@ class TrackRadarOverlay(BaseOverlay):
 
     QML_FILE = Path(__file__).parent / "track_radar.qml"
     OVERLAY_ID = OverlayId.TRACK_RADAR
+    CONFIG_FIELDS = frozenset({"track_radar_idle_opacity", "track_radar_range_m"})
     ANIMATION_DRIVEN = True
 
     def __init__(self, settings: PngSettings, logger: PngLogger):
@@ -96,11 +97,9 @@ class TrackRadarOverlay(BaseOverlay):
         ]
 
     @final
-    def get_overlay_settings(self) -> Dict[str, Any]:
-        return {
-            "track_radar_idle_opacity": self.idle_opacity,
-            "track_radar_range_m": round(self.radar_range_m),
-        }
+    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+        self.set_idle_opacity(settings.HUD.track_radar_idle_opacity)
+        self.set_radar_range(settings.HUD.track_radar_range_m)
 
     def _idle_ignored_note(self) -> str:
         against = "the radar's opacity override" if self.config.opacity_override.enabled else "the global opacity"

@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, final
+from typing import Any, Dict, FrozenSet, List, Optional, final
 
 from lib.config import OverlayId, PngSettings
 from lib.f1_types import F1Utils
@@ -49,6 +49,7 @@ class CircuitInfoOverlay(BaseOverlay):
     # Remember to update the spec file with the new QML path
     QML_FILE = Path(__file__).parent / "circuit_info.qml"
     OVERLAY_ID = OverlayId.CIRCUIT_INFO
+    CONFIG_FIELDS = frozenset({"circuit_info_length"})
     ANIMATION_DRIVEN = True
 
     GREEN_SECTOR_COLOUR = "#28a745"
@@ -92,8 +93,8 @@ class CircuitInfoOverlay(BaseOverlay):
         ]
 
     @final
-    def get_overlay_settings(self) -> Dict[str, Any]:
-        return {"circuit_info_length": self.circuit_info_length}
+    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+        self.set_bar_width(settings.HUD.circuit_info_length)
 
     def set_bar_width(self, length: int):
         """Set the full-style bar width in pixels."""

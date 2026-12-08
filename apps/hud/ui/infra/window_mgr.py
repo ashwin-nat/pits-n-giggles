@@ -26,6 +26,7 @@ import os
 from time import perf_counter_ns
 from typing import Any, Callable, Dict, Optional, Tuple, Type
 
+from pydantic import ValidationError
 from PySide6.QtCore import (QDeadlineTimer, QMetaObject, QMutex, QMutexLocker,
                             QObject, QPoint, Qt, QTimer, QtMsgType,
                             QWaitCondition, Signal, Slot,
@@ -40,6 +41,7 @@ from lib.mailbox import LatestSlot
 from ..hf_types import HighFreqBase
 from ..overlays import BaseOverlay
 from .overlay_popover import OverlayPopover
+from .settings_store import SettingsStore
 
 # -------------------------------------- CONSTANTS ----------------------------------------------------------------------
 
@@ -107,6 +109,7 @@ class WindowManager(QObject):
         self._state_cursors: Dict[Tuple[OverlayId, str], int] = {}  # (overlay_id, topic) -> last-read seq
         self._topic_signals: Dict[str, _TopicSignal] = {}  # cmd -> proxy; only created for handled topics
         self._overlay_popover: Optional[OverlayPopover] = None  # one shared instance, built on first use
+        self._settings_store = SettingsStore(settings)
 
         qInstallMessageHandler(self._qt_message_handler)
 
@@ -119,6 +122,7 @@ class WindowManager(QObject):
 
         # Connect signals
         self.mgmt_response_signal.connect(self._store_response)
+        self.mgmt_request_signal.connect(self._handle_request)
 
         if post_init_cb:
             # Will be called once the event loop is running
@@ -171,7 +175,7 @@ class WindowManager(QObject):
         """Open overlay's settings popover at global_pos. GUI thread only."""
         if self._overlay_popover is None:
             self.logger.debug("Creating overlay popover")
-            self._overlay_popover = OverlayPopover(self.logger)
+            self._overlay_popover = OverlayPopover(self.logger, self.commit_settings)
         self._overlay_popover.open_for(overlay, global_pos)
 
     def refresh_overlay_popover(self, overlay: BaseOverlay):
@@ -184,6 +188,33 @@ class WindowManager(QObject):
         if self._overlay_popover is not None and self._overlay_popover.isVisible():
             self.logger.debug("Closing overlay popover on lock")
             self._overlay_popover.hide()
+
+    def commit_settings(self, changes: Dict[str, Any]):
+        """Apply HUD field values and tell every overlay. GUI thread only.
+
+        Args:
+            changes: HUD field name to new value. An invalid set is rejected as a whole
+        """
+        try:
+            changed = self._settings_store.commit(changes)
+        except ValidationError as e:
+            self.logger.error("Rejected overlay settings %s: %s", changes, e)
+            # Send the stored values again, to undo any preview of the rejected ones
+            changed = frozenset(changes)
+        if changed:
+            self.logger.debug("Overlay settings changed: %s", ", ".join(sorted(changed)))
+            self.emit_event("__settings_changed__",
+                            {"settings": self._settings_store.settings, "changed": changed}, high_prio=True)
+
+    def get_edited_settings(self) -> Optional[Dict[str, Any]]:
+        """The HUD fields edited since startup, by name. Blocks like request(); None on timeout."""
+        return self.request(None, "get_edited_settings")
+
+    @Slot(object, int, str, object)
+    def _handle_request(self, recipient: Optional[OverlayId], request_id: int, request_type: str, _data: object):
+        """Answer the requests addressed to the manager itself (no recipient)."""
+        if recipient is None and request_type == "get_edited_settings":
+            self.mgmt_response_signal.emit(request_id, request_type, self._settings_store.edited_fields())
 
     @Slot(int, str, object)
     def _store_response(self, request_id: int, request_type: str, response_data: Any):
@@ -198,13 +229,13 @@ class WindowManager(QObject):
             self.logger.debug("Received response: %s. Reponse=%s", request_type, response_data)
             self._response_condition.wakeAll()
 
-    def request(self, recipient: OverlayId, request_type: str,
+    def request(self, recipient: Optional[OverlayId], request_type: str,
                 request_data: Dict[str, Any] = None, timeout_ms: int = 5000) -> Dict[str, Any]:
         """
         Make a blocking request and wait for response. Call from one thread only.
 
         Args:
-            recipient: Target overlay ID
+            recipient: Target overlay ID, or None for the manager itself
             request_type: Type of request (e.g., "get_window_info")
             request_data: Optional request parameters
             timeout_ms: Maximum time to wait for response

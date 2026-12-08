@@ -25,8 +25,8 @@
 import ctypes
 from pathlib import Path
 from time import perf_counter_ns
-from typing import (TYPE_CHECKING, Any, Callable, Dict, List, Optional,
-                    Type, TypeVar, final)
+from typing import (TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List,
+                    Optional, Type, TypeVar, final)
 
 from PySide6.QtCore import (Q_ARG, QEvent, QMetaObject, QObject, QPoint,
                             QPropertyAnimation, QSize, Qt, QTimer, QUrl,
@@ -94,6 +94,7 @@ class BaseOverlay(QmlBridge, QObject):
     - QML should expose a root OverlayWindow {} (base/OverlayWindow.qml) containing
       `property real scaleFactor`; a background colour goes in backgroundColor, not color
     - render_frame() if a refresh interval is used
+    - CONFIG_FIELDS and on_settings_changed() for settings edited while running
 
     Lifecycle hooks (override in leaf classes):
         - pre_setup()   - before the QML window is created
@@ -108,6 +109,7 @@ class BaseOverlay(QmlBridge, QObject):
     OVERLAY_ID: Optional[OverlayId] = None  # Derived classes MUST set this
     QML_FILE: Path = ""  # Derived classes MUST set this
     ANIMATION_DRIVEN: bool = False  # leaf overlays needing a fixed-rate render tick set True
+    CONFIG_FIELDS: FrozenSet[str] = frozenset()  # HUD fields on_settings_changed() applies
 
     _RESIZE_MIN_SCALE = 0.1   # minimum allowed scale factor during resize
     _RESIZE_MIN_WIDTH = 50    # minimum pixel width used to clamp raw_w before scale computation
@@ -240,9 +242,13 @@ class BaseOverlay(QmlBridge, QObject):
         """Overlay-specific popover settings, shown below the opacity override. None by default."""
         return []
 
-    def get_overlay_settings(self) -> Dict[str, Any]:
-        """Config fields this overlay owns, by name, with their current values. Saved by the launcher on lock."""
-        return {}
+    def on_settings_changed(self, settings: PngSettings, changed: FrozenSet[str]):
+        """Apply new values of CONFIG_FIELDS. Called when any of them changes, hidden or not.
+
+        Args:
+            settings: The new settings
+            changed: Names of the changed HUD fields, including ones other overlays read
+        """
 
     @property
     def is_animation_overlay(self) -> bool:
@@ -809,11 +815,6 @@ class BaseOverlay(QmlBridge, QObject):
             self.logger.debug('%s | Received request "get_window_info"', self.OVERLAY_ID)
             return self.get_window_info().toJSON()
 
-        @self.on_request("get_overlay_settings")
-        def _get_overlay_settings(_data: dict):
-            self.logger.debug('%s | Received request "get_overlay_settings"', self.OVERLAY_ID)
-            return self.get_overlay_settings()
-
         @self.on_request("get_window_stats")
         def _get_stats(_data: dict):
             self.logger.debug('%s | Received request "get_window_stats"', self.OVERLAY_ID)
@@ -844,6 +845,11 @@ class BaseOverlay(QmlBridge, QObject):
             self._global_opacity = data["opacity"]
             self.set_opacity(self.opacity)
             self._window_manager.refresh_overlay_popover(self)
+
+        @self.on_event("__settings_changed__")
+        def _handle_settings_changed(data: Dict[str, Any]) -> None:
+            if not self.CONFIG_FIELDS.isdisjoint(data["changed"]):
+                self.on_settings_changed(data["settings"], data["changed"])
 
         @self.on_event("__set_config__")
         def _handle_set_window_config(data: Dict[str, Any]) -> None:
