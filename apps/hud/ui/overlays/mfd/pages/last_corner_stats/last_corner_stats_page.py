@@ -45,6 +45,7 @@ class LastCornerStatsPage(MfdPageBase):
     OVERLAY_ID = OverlayId.LAST_CORNER_STATS
     KEY = "last_corner_stats"
     PAGE_QML_FILE: Path = Path(__file__).parent / "last_corner_stats_page.qml"
+    STANDALONE_TITLE_FIELD = "last_corner_stats_show_title"
 
     def __init__(self, logger: PngLogger, speed_unit: OverlaysSpeedUnit = OverlaysSpeedUnit.KMPH):
         # Set before super().__init__ - it calls setup_page(), which doesn't
@@ -56,12 +57,6 @@ class LastCornerStatsPage(MfdPageBase):
     @classmethod
     def from_settings(cls, settings: PngSettings, logger: PngLogger) -> "LastCornerStatsPage":
         return cls(logger, speed_unit=settings.HUD.overlays_speed_unit)
-
-    @classmethod
-    def standalone_show_title(cls, settings: PngSettings) -> bool:
-        # No title bar for this overlay — it's a compact strip meant to sit
-        # unobtrusively without chrome.
-        return False
 
     @final
     def setup_page(self):

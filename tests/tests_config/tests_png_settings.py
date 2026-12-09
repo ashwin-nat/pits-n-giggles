@@ -29,8 +29,8 @@ import allure
 import pytest
 from pydantic import ValidationError
 
-from lib.config import (ForwardingSettings, HudSettings, NetworkSettings, OpacityOverride, OverlayId,
-                        OverlayPosition, PngSettings)
+from lib.config import (ForwardingSettings, HudSettings, MfdTyreWearRateType, NetworkSettings, OpacityOverride,
+                        OverlayId, OverlayPosition, PngSettings, TimingTowerTyreInfoMode, WeatherMFDUIType)
 from lib.config.schema.mcp_cfg import McpSettings
 from lib.config.schema.utils import PortConflictError, UdpActionCodeConflictError
 
@@ -177,7 +177,33 @@ _OWNED = {
     "track_radar_idle_opacity": 55,
     "track_radar_range_m": 30,
     "circuit_info_length": 900,
+    "timing_tower_tyre_info_mode": TimingTowerTyreInfoMode.TYRE_AGE,
+    "rivals_status_tyre_info_mode": TimingTowerTyreInfoMode.TYRE_WEAR,
+    "timing_tower_max_rows": 11,
+    "input_overlay_buffer_duration_sec": 8.0,
+    "mfd_tyre_wear_threshold": 65,
+    "mfd_tyre_wear_rate_type": MfdTyreWearRateType.AVERAGE,
+    "mfd_weather_page_ui_type": WeatherMFDUIType.GRAPH,
 }
+# Checkbox fields, each set to the opposite of its default
+_OWNED.update({field: not getattr(PngSettings().HUD, field) for field in (
+    "lap_timer_minimal",
+    "timing_tower_relative_best_last_lap",
+    "timing_tower_combined_tl_pens",
+    "circuit_info_minimal",
+    "pu_display_harvest_info",
+    "fuel_info_show_title",
+    "lap_times_show_title",
+    "pace_comp_show_title",
+    "pit_rejoin_show_title",
+    "rivals_status_show_title",
+    "traffic_monitor_show_title",
+    "tyre_sets_show_title",
+    "tyre_info_show_title",
+    "tyres_status_show_title",
+    "weather_show_title",
+    "last_corner_stats_show_title",
+)})
 
 @allure.story("Overlay changes")
 @allure.title("An overlay-owned HUD field is applied ({field})")
@@ -214,6 +240,14 @@ def test_overlay_changes_unchanged():
 _INVALID = {
     "radar range above its maximum": ({}, {"track_radar_range_m": 999}),
     "circuit info length below its minimum": ({}, {"circuit_info_length": 10}),
+    "unknown tyre info mode": ({}, {"timing_tower_tyre_info_mode": "Bogus"}),
+    "unknown rivals status tyre info mode": ({}, {"rivals_status_tyre_info_mode": "Bogus"}),
+    "tyre wear threshold above 100": ({}, {"mfd_tyre_wear_threshold": 101}),
+    "unknown tyre wear rate type": ({}, {"mfd_tyre_wear_rate_type": "Bogus"}),
+    "unknown weather UI type": ({}, {"mfd_weather_page_ui_type": "Bogus"}),
+    "even timing tower row count": ({}, {"timing_tower_max_rows": 6}),
+    "input trace length above its maximum": ({}, {"input_overlay_buffer_duration_sec": 21}),
+    **{f"non-boolean {field}": ({}, {field: "maybe"}) for field, value in _OWNED.items() if isinstance(value, bool)},
     # model_construct skips validation, so the bad value reaches with_overlay_changes
     "layout entry with a bad scale": ({OverlayId.MFD: OverlayPosition.model_construct(
         x=0, y=0, scale_factor=-1, opacity_override=OpacityOverride())}, {}),
@@ -226,11 +260,13 @@ def test_overlay_changes_invalid_rejected(case):
     """
     Applies a layout entry or overlay-owned HUD field value that fails its constraint.
 
-    Expected: a ValidationError, so the launcher saves nothing.
+    Expected: a ValidationError, so the launcher saves nothing, and the starting settings are unmodified.
     """
     layout, owned = _INVALID[case]
+    curr = PngSettings()
     with pytest.raises(ValidationError):
-        PngSettings().with_overlay_changes(layout, owned)
+        curr.with_overlay_changes(layout, owned)
+    assert curr == PngSettings()
 
 
 @allure.story("Overlay changes")

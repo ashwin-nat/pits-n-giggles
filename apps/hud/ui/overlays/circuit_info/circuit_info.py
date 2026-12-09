@@ -34,7 +34,7 @@ from lib.track_segments_classifier import (ComplexCornerSegmentInfo,
 from ....common import get_ref_row
 from ...hf_types import HudOverlayData
 from ..base.base_overlay import BaseOverlay
-from ..base.overlay_settings import OverlaySetting, Slider
+from ..base.overlay_settings import OverlaySetting, Slider, Toggle
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -83,17 +83,20 @@ class CircuitInfoOverlay(BaseOverlay):
 
     @final
     def custom_popover_settings(self) -> List[OverlaySetting]:
-        """Bar width; the minimal style has a fixed width, so it gets none."""
-        if self.circuit_info_minimal:
-            return []
+        """Minimal style and bar width. The minimal style has a fixed width, so the slider is disabled in it."""
         return [
+            Toggle.for_config_field("circuit_info_minimal", "Minimal style",
+                                    value=lambda: self.circuit_info_minimal),
             Slider.for_config_field("circuit_info_length", "Bar width", " px",
-                                    value=lambda: self.circuit_info_length, on_change=self.set_bar_width),
+                                    value=lambda: self.circuit_info_length, on_change=self.set_bar_width,
+                                    enabled=lambda: not self.circuit_info_minimal),
         ]
 
     @final
-    def get_overlay_settings(self) -> Dict[str, Any]:
-        return {"circuit_info_length": self.circuit_info_length}
+    def on_settings_changed(self, settings: PngSettings):
+        self.circuit_info_minimal = settings.HUD.circuit_info_minimal
+        self.set_qml_property("minOverlayStyle", self.circuit_info_minimal)
+        self.set_bar_width(settings.HUD.circuit_info_length)
 
     def set_bar_width(self, length: int):
         """Set the full-style bar width in pixels."""

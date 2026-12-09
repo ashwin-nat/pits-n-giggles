@@ -103,10 +103,7 @@ class OverlaysMgr:
             assert page_cls.OVERLAY_ID is not None, f"{page_cls.__name__} must define OVERLAY_ID"
             if page_cls.OVERLAY_ID in enabled:
                 page = page_cls.from_settings(settings, self.logger)
-                host = StandalonePageHost(
-                    page, settings, self.logger,
-                    show_title_bar=page_cls.standalone_show_title(settings),
-                )
+                host = StandalonePageHost(page, settings, self.logger)
                 self.window_manager.register_overlay(page_cls.OVERLAY_ID, host)
             else:
                 self.logger.debug("%s overlay is disabled", page_cls.OVERLAY_ID)
@@ -221,7 +218,6 @@ class OverlaysMgr:
         # 3. Capture layout (transactional)
         # --------------------------------------------------
         layout = {}
-        overlay_settings: Dict[str, Any] = {}
 
         for overlay_id in list(self.window_manager.overlays.keys()):
             try:
@@ -231,13 +227,9 @@ class OverlaysMgr:
                     overlay_id,
                     curr_params,
                 )
-                # Config fields the overlay edits in its popover (radar idle opacity and range, circuit info width)
-                owned = self.window_manager.request(overlay_id, "get_overlay_settings")
-                # A timeout must fail the whole capture, not save the layout without this overlay's edits
-                if curr_params is None or owned is None:
-                    raise TimeoutError("no reply to get_window_info or get_overlay_settings")
+                if curr_params is None:
+                    raise TimeoutError("no reply to get_window_info")
                 layout[overlay_id] = curr_params.toJSON()
-                overlay_settings.update(owned)
 
             except Exception as e:  # pylint: disable=broad-exception-caught
                 self.logger.exception(
@@ -250,10 +242,20 @@ class OverlaysMgr:
                 return rsp
 
         # --------------------------------------------------
-        # 4. Finalise response
+        # 4. Capture the settings edited in the popovers
+        # --------------------------------------------------
+        edited_settings = self.window_manager.get_edited_settings()
+        # A timeout must fail the whole capture, not save the layout without these edits
+        if edited_settings is None:
+            rsp["status"] = "error"
+            rsp["message"] = "Failed to capture overlay settings"
+            return rsp
+
+        # --------------------------------------------------
+        # 5. Finalise response
         # --------------------------------------------------
         rsp["layout"] = layout
-        rsp["overlay_settings"] = overlay_settings
+        rsp["overlay_settings"] = edited_settings
         return rsp
 
     def set_global_opacity(self, opacity: int):
