@@ -520,8 +520,8 @@ class HudAppMgr(PngAppMgrBase):
                 "show_last_corner_stats",
                 "show_rivals_status",
                 "show_tyres_status",
-                # Edited in the overlay popovers. Lock saves skip this check, so only Reset to Defaults
-                # gets here, and the HUD must restart or its next lock writes the old values back.
+                # Popover fields. Lock saves bypass this check, so only Reset to Defaults lands here: e.g. a reset
+                # radar range must restart the HUD, or its next lock writes the old range back.
                 "track_radar_idle_opacity",
                 "track_radar_range_m",
                 "circuit_info_length",
@@ -546,6 +546,7 @@ class HudAppMgr(PngAppMgrBase):
                 "traffic_monitor_show_title",
                 "last_corner_stats_show_title",
                 "rivals_status_show_title",
+                "rivals_status_tyre_info_mode",
                 "tyres_status_show_title",
             ],
             "Network": [

@@ -58,6 +58,14 @@ class TimingTowerTyreInfoMode(str, Enum):
     TYRE_WEAR = "Tyre Wear"
     HYBRID = "Hybrid"
 
+_TYRE_INFO_MODE_TOOLTIPS = {
+    "Tyre Age":  "Always show tyre age in laps",
+    "Tyre Wear": "Show max tyre wear %. Drivers with restricted telemetry show a dash, "
+                 "since wear is not broadcast for them",
+    "Hybrid":    "If the driver's telemetry is set to Public, show tyre wear %; "
+                 "otherwise fall back to tyre age in laps",
+}
+
 class HudSettings(ConfigDiffMixin, BaseModel):
     ui_meta: ClassVar[Dict[str, Any]] = {
         "visible": True,
@@ -171,13 +179,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
             "ui": {
                 "type": "radio_buttons",
                 "options": [e.value for e in TimingTowerTyreInfoMode],
-                "tooltips": {
-                    "Tyre Age":  "Always show tyre age in laps",
-                    "Tyre Wear": "Show max tyre wear %. Drivers with restricted telemetry show a dash, "
-                                 "since wear is not broadcast for them",
-                    "Hybrid":    "If the driver's telemetry is set to Public, show tyre wear %; "
-                                 "otherwise fall back to tyre age in laps",
-                },
+                "tooltips": _TYRE_INFO_MODE_TOOLTIPS,
                 "visible": False,
                 "group": "Timing Tower",
             }
@@ -561,6 +563,19 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         default=True,
         description="Show title bar in rivals status overlay",
         json_schema_extra={"ui": {"type": "check_box", "visible": False, "group": "Rivals Status"}},
+    )
+    rivals_status_tyre_info_mode: TimingTowerTyreInfoMode = Field(
+        default=TimingTowerTyreInfoMode.HYBRID,
+        description="Rivals status tyre column content",
+        json_schema_extra={
+            "ui": {
+                "type": "radio_buttons",
+                "options": [e.value for e in TimingTowerTyreInfoMode],
+                "tooltips": _TYRE_INFO_MODE_TOOLTIPS,
+                "visible": False,
+                "group": "Rivals Status",
+            }
+        }
     )
     show_tyres_status: bool = overlay_enable_field(
         description="Enable tyres status overlay",

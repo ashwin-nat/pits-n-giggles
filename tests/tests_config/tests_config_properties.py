@@ -442,6 +442,7 @@ FIELDS: Dict[Type[BaseModel], Dict[str, FieldSpec]] = {
         "overlays_fuel_estimation_mode": Choice(OverlaysFuelEstimationMode, ("Linear regression", "Game built-in")),
         "timing_tower_max_rows": IntChoice(frozenset({*range(1, 24, 2), 24})),
         "timing_tower_tyre_info_mode": Choice(TimingTowerTyreInfoMode, ("Tyre Age", "Tyre Wear", "Hybrid")),
+        "rivals_status_tyre_info_mode": Choice(TimingTowerTyreInfoMode, ("Tyre Age", "Tyre Wear", "Hybrid")),
         "mfd_tyre_wear_threshold": PERCENT,
         "mfd_tyre_wear_rate_type": Choice(MfdTyreWearRateType, ("Max", "Average")),
         "mfd_weather_page_ui_type": Choice(WeatherMFDUIType, ("Cards", "Graph")),

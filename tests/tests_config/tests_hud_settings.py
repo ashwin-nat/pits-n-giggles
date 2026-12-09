@@ -120,6 +120,7 @@ _DEFAULTS = {
     "last_corner_stats_show_title": False,
     "show_rivals_status": False,
     "rivals_status_show_title": True,
+    "rivals_status_tyre_info_mode": TimingTowerTyreInfoMode.HYBRID,
     "show_tyres_status": False,
     "tyres_status_show_title": True,
     "auto_hide_in_menu": True,
