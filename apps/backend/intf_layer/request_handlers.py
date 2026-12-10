@@ -23,11 +23,14 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from dataclasses import dataclass
-from enum import Enum, auto
-from typing import Any, Dict, Optional
+from enum import Enum, StrEnum, auto
+from typing import Any, Dict, List, Optional, Union
+
+import numpy as np
 
 from apps.backend.state_mgmt_layer import SessionState
 from apps.backend.state_mgmt_layer.intf import DriverInfoRsp
+from lib.pngt import CompletedLap, judge_lap_coverage, measure_lap_coverage
 
 # -------------------------------------- TYPES -------------------------------------------------------------------------
 
@@ -35,9 +38,23 @@ class RequestError(Enum):
     MISSING_PARAM   = auto()
     INVALID_PARAM   = auto()
     NOT_FOUND       = auto()
+    RECORDING_OFF   = auto()
+    NO_BEST_LAP     = auto()
+    LAP_NOT_RECORDED = auto()
+    LAP_INCOMPLETE  = auto()
+
+class ReferenceMode(StrEnum):
+    PB = "pb"
+    SB = "sb"
+
+# Distance between samples of the reference lap sent to the HUD
+REFERENCE_STEP_M = 2.0
+
+# Reply key -> recorded sensor it is resampled from
+_REFERENCE_CHANNELS = {"time-ms": "lap_time_ms", "throttle": "throttle", "brake": "brake", "steering": "steering"}
 
 @dataclass
-class DriverInfoResult:
+class RequestResult:
     data:   Optional[Dict[str, Any]]  # set on success
     error:  Optional[RequestError]    # set on failure
     detail: Optional[str]             # human-readable detail for error cases
@@ -47,16 +64,23 @@ class DriverInfoResult:
         return self.error is None
 
     @classmethod
-    def success(cls, data: Dict[str, Any]) -> "DriverInfoResult":
+    def success(cls, data: Dict[str, Any]) -> "RequestResult":
         return cls(data=data, error=None, detail=None)
 
     @classmethod
-    def failure(cls, error: RequestError, detail: str) -> "DriverInfoResult":
+    def failure(cls, error: RequestError, detail: str) -> "RequestResult":
         return cls(data=None, error=error, detail=detail)
+
+@dataclass(frozen=True)
+class _BestLap:
+    index:      int
+    name:       str
+    lap_number: int
+    lap:        CompletedLap
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
 
-def handleDriverInfoRequest(session_state: SessionState, index_arg: Any) -> DriverInfoResult:
+def handleDriverInfoRequest(session_state: SessionState, index_arg: Any) -> RequestResult:
     """Process a driver info request given a raw index argument.
 
     Args:
@@ -64,17 +88,94 @@ def handleDriverInfoRequest(session_state: SessionState, index_arg: Any) -> Driv
         index_arg (Any): Raw index value (string from HTTP query param or dict value from IPC).
 
     Returns:
-        DriverInfoResult: Transport-agnostic result; inspect .ok to determine success.
+        RequestResult: Transport-agnostic result; inspect .ok to determine success.
     """
 
     if index_arg is None:
-        return DriverInfoResult.failure(RequestError.MISSING_PARAM, 'Provide "index" parameter')
+        return RequestResult.failure(RequestError.MISSING_PARAM, 'Provide "index" parameter')
 
     if not isinstance(index_arg, int) and not str(index_arg).isdigit():
-        return DriverInfoResult.failure(RequestError.INVALID_PARAM, '"index" parameter must be numeric')
+        return RequestResult.failure(RequestError.INVALID_PARAM, '"index" parameter must be numeric')
 
     index_int = int(index_arg)
     if not session_state.isIndexValid(index_int):
-        return DriverInfoResult.failure(RequestError.NOT_FOUND, f'No driver at index {index_int}')
+        return RequestResult.failure(RequestError.NOT_FOUND, f'No driver at index {index_int}')
 
-    return DriverInfoResult.success(DriverInfoRsp(session_state, index_int).toJSON())
+    return RequestResult.success(DriverInfoRsp(session_state, index_int).toJSON())
+
+
+def _findBestLap(session_state: SessionState, mode: ReferenceMode) -> Union[_BestLap, RequestResult]:
+    """The recorded best lap of the car mode names, or the failure that says why there is none."""
+
+    if not session_state.m_lap_analyzer_settings.enable:
+        return RequestResult.failure(RequestError.RECORDING_OFF, "Lap analyzer is off")
+
+    index = session_state.ref_index if mode == ReferenceMode.PB else session_state.m_fastest_index
+    if index is None or not session_state.isIndexValid(index):
+        return RequestResult.failure(RequestError.NO_BEST_LAP, "No best lap yet")
+
+    driver = session_state.m_driver_data[index]
+    history = driver.m_packet_copies.m_packet_session_history
+    lap_number = history.m_bestLapTimeLapNum if history is not None else 0
+    if not lap_number:
+        return RequestResult.failure(RequestError.NO_BEST_LAP, "No best lap yet")
+
+    lap = next((lap for lap in driver.exportTelemetry().completed_laps if lap.metadata.lap_number == lap_number),
+               None)
+    if lap is None:
+        return RequestResult.failure(RequestError.LAP_NOT_RECORDED, f"Lap {lap_number} was not recorded")
+    return _BestLap(index=index, name=driver.m_driver_info.name, lap_number=lap_number, lap=lap)
+
+
+def _resampleLap(lap: CompletedLap, track_len: float) -> Dict[str, List[float]]:
+    """The lap's time, throttle, brake and steering on a REFERENCE_STEP_M distance grid over [0, track_len)."""
+
+    distance = np.asarray(lap.telemetry["lap_distance"], dtype=np.float64)
+    # Only samples on the lap; np.interp needs a non-decreasing x, which a flashback breaks
+    keep = np.flatnonzero(np.isfinite(distance) & (distance >= 0) & (distance <= track_len))
+    x = np.maximum.accumulate(distance[keep])
+    grid = np.arange(0.0, track_len, REFERENCE_STEP_M)
+
+    return {
+        key: np.round(np.interp(grid, x, np.asarray(lap.telemetry[sensor], dtype=np.float64)[keep]), 1).tolist()
+        for key, sensor in _REFERENCE_CHANNELS.items()
+    }
+
+
+def handleReferenceLapRequest(session_state: SessionState, mode_arg: Any) -> RequestResult:
+    """Resolve the personal-best or session-best lap and resample it onto a fixed distance grid.
+
+    Args:
+        session_state (SessionState): The session state.
+        mode_arg (Any): "pb" or "sb".
+
+    Returns:
+        RequestResult: On success, data holds the lap's metadata and the resampled channels.
+    """
+
+    try:
+        mode = ReferenceMode(mode_arg)
+    except ValueError:
+        return RequestResult.failure(RequestError.INVALID_PARAM, '"mode" parameter must be "pb" or "sb"')
+
+    best = _findBestLap(session_state, mode)
+    if isinstance(best, RequestResult):
+        return best
+
+    track_len = float(session_state.m_session_info.m_track_len or 0)
+    coverage = measure_lap_coverage(best.lap.telemetry["lap_distance"])
+    verdict = judge_lap_coverage(best.lap.metadata.lap_time_ms, coverage, track_len)
+    if not verdict.complete:
+        return RequestResult.failure(RequestError.LAP_INCOMPLETE, verdict.reason or "Lap is incomplete")
+
+    return RequestResult.success({
+        "mode": mode.value,
+        "driver-index": best.index,
+        "driver-name": best.name,
+        "is-ref-driver": best.index == session_state.ref_index,
+        "lap-number": best.lap_number,
+        "lap-time-ms": best.lap.metadata.lap_time_ms,
+        "track-length-m": track_len,
+        "step-m": REFERENCE_STEP_M,
+        **_resampleLap(best.lap, track_len),
+    })

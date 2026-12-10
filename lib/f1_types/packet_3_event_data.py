@@ -186,6 +186,20 @@ class PacketEventData(F1PacketBase):
                 self.lapTime
             ) = self.COMPILED_PACKET_STRUCT.unpack(data[:self.PACKET_LEN])
 
+        @classmethod
+        def from_values(cls, vehicle_idx: int, lap_time_s: float, packet_format: int) -> "PacketEventData.FastestLap":
+            """Create a FastestLap object from values, through the parser.
+
+            Args:
+                vehicle_idx (int): Index of the car that set the fastest lap
+                lap_time_s (float): Lap time in seconds
+                packet_format (int): The packet format
+
+            Returns:
+                PacketEventData.FastestLap: The created object
+            """
+            return cls(cls.COMPILED_PACKET_STRUCT.pack(vehicle_idx, lap_time_s), packet_format)
+
         def __str__(self) -> str:
             """
             Returns a string representation of the FastestLap object.

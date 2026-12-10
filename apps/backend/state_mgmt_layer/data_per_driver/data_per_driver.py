@@ -1690,6 +1690,12 @@ class DataPerDriver:
             return (sector1, sector1 + sector2)
         return None
 
+    def getBestLapNumber(self) -> int:
+        """Lap number of the driver's best lap time per Session History, or 0 if none is set yet
+        (or Session History hasn't arrived)."""
+        history = self.m_packet_copies.m_packet_session_history
+        return history.m_bestLapTimeLapNum if history is not None else 0
+
     def exportTelemetry(self) -> DriverExportData:
         """Exports recorded telemetry, reconciling lap_time_ms/valid against Session
         History (onLapChange() can't know either -- only Session History reports them)

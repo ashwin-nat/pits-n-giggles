@@ -157,11 +157,14 @@ class SpeedSpec:
     """One CAR_TELEMETRY entry. Build with speed()."""
     index: int
     kmph: int
+    throttle: float
+    brake: float
+    steer: float
 
 
-def speed(index: int, kmph: int) -> SpeedSpec:
-    """A car travelling at kmph."""
-    return SpeedSpec(index=index, kmph=kmph)
+def speed(index: int, kmph: int, *, throttle: float = 0.0, brake: float = 0.0, steer: float = 0.0) -> SpeedSpec:
+    """A car travelling at kmph. throttle and brake run 0 to 1, steer -1 to 1; unset ones are 0."""
+    return SpeedSpec(index=index, kmph=kmph, throttle=throttle, brake=brake, steer=steer)
 
 
 @dataclass(frozen=True)
@@ -261,11 +264,12 @@ class Packets:
                          session_uid=session_uid)
                 for distance in distances]
 
-    def session_history(self, *, car_idx: int, laps: List[LapHistoryData], session_uid: int,
+    def session_history(self, *, car_idx: int, laps: List[LapHistoryData], session_uid: int, best_lap_num: int = 0,
                         **header_kwargs: Optional[int]) -> PacketSessionHistoryData:
-        """A SESSION_HISTORY packet for one car."""
+        """A SESSION_HISTORY packet for one car. best_lap_num is the lap its best time was set on (0 = none)."""
         return PacketSessionHistoryData.from_values(
-            self.header(F1PacketType.SESSION_HISTORY, session_uid, **header_kwargs), car_idx, laps)
+            self.header(F1PacketType.SESSION_HISTORY, session_uid, **header_kwargs), car_idx, laps,
+            best_lap_num=best_lap_num)
 
     def session_history_burst(self, *, laps: List[LapHistoryData], session_uid: int,
                               overall_frame: int) -> List[PacketSessionHistoryData]:
@@ -323,12 +327,14 @@ class Packets:
 
     def car_telemetry(self, *cars: SpeedSpec, session_uid: int,
                       **header_kwargs: Optional[int]) -> PacketCarTelemetryData:
-        """A CAR_TELEMETRY packet. Speed comes from cars. Every other field, and every car index not in cars, is
-        zero. MFD panels are closed (255)."""
+        """A CAR_TELEMETRY packet. Speed and the throttle, brake and steering inputs come from cars. Every other
+        field, and every car index not in cars, is zero. MFD panels are closed (255)."""
         by_index: Dict[int, SpeedSpec] = {spec.index: spec for spec in cars}
-        entries = [CarTelemetryData.from_values(by_index[index].kmph if index in by_index else 0, *([0] * 30),
-                                                packet_format=self.packet_format)
-                   for index in range(get_num_cars(self.packet_format))]
+        entries = []
+        for index in range(get_num_cars(self.packet_format)):
+            spec = by_index.get(index, SpeedSpec(index=index, kmph=0, throttle=0.0, brake=0.0, steer=0.0))
+            entries.append(CarTelemetryData.from_values(spec.kmph, spec.throttle, spec.steer, spec.brake, *([0] * 27),
+                                                        packet_format=self.packet_format))
         return PacketCarTelemetryData.from_values(
             self.header(F1PacketType.CAR_TELEMETRY, session_uid, **header_kwargs),
             entries, mfd_panel_index=255, mfd_panel_index_secondary_player=255, suggested_gear=0)

@@ -33,7 +33,7 @@ from apps.backend.intf_layer.ipc import (handleCaptureConfigChange,
                                          handleLapAnalyzerConfigChange,
                                          handleManualSave,
                                          handleUdpActionCodesChange)
-from apps.backend.intf_layer.request_handlers import handleDriverInfoRequest
+from apps.backend.intf_layer.request_handlers import handleDriverInfoRequest, handleReferenceLapRequest
 from apps.backend.state_mgmt_layer import (SessionState,
                                            initStateManagementLayer)
 from apps.backend.state_mgmt_layer.intf import RaceInfoData
@@ -99,6 +99,14 @@ class BackendSubsystem(AsyncSubsystem[BackendArgs]):
         async def _driver_info_request(data: dict, sender: str) -> dict:
             self.logger.debug("Received driver info request via router: %s from %s", data, sender)
             result = handleDriverInfoRequest(self.session_state, data.get("index"))
+            if result.ok:
+                return {"ok": True, "data": result.data}
+            return {"ok": False, "error": result.detail, "error_code": result.error.name, "data": None}
+
+        @self.dealer.route("reference-lap-request")
+        async def _reference_lap_request(data: dict, sender: str) -> dict:
+            self.logger.debug("Received reference lap request via router: %s from %s", data, sender)
+            result = handleReferenceLapRequest(self.session_state, data.get("mode"))
             if result.ok:
                 return {"ok": True, "data": result.data}
             return {"ok": False, "error": result.detail, "error_code": result.error.name, "data": None}
