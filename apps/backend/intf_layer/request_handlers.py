@@ -115,8 +115,7 @@ def _findBestLap(session_state: SessionState, mode: ReferenceMode) -> Union[_Bes
         return RequestResult.failure(RequestError.NO_BEST_LAP, "No best lap yet")
 
     driver = session_state.m_driver_data[index]
-    history = driver.m_packet_copies.m_packet_session_history
-    lap_number = history.m_bestLapTimeLapNum if history is not None else 0
+    lap_number = driver.getBestLapNumber()
     if not lap_number:
         return RequestResult.failure(RequestError.NO_BEST_LAP, "No best lap yet")
 

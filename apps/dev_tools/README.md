@@ -14,6 +14,7 @@ poetry run python -m apps.dev_tools.pcap_trace <f1pcap-file-path> [--car N ...] 
 poetry run python -m apps.dev_tools.pcap_trace <f1pcap-file-path> --around <session-time> [--window S] [--car N ...]
 poetry run python -m apps.dev_tools.pcap_trace <f1pcap-file-path> --at-lap <lap> --lap-time <seconds> [--window S] [--car N ...]
 poetry run python -m apps.dev_tools.ipc_injector --port <port> <msg.json>
+poetry run python -m apps.dev_tools.router_request <topic> [--data '<json>'] [--to <identity>] [--summary]
 poetry run python -m apps.dev_tools.pngt_sensor_encoding <pngt-files-dirs-or-globs> [--sensor KEY ...] [--scale KEY=VALUE ...] [--max-laps N] [--candidates]
 ```
 
@@ -77,6 +78,21 @@ Sends management IPC commands to a subsystem that the launcher is already runnin
 - `--timeout <seconds>` (default 5) - reply timeout per message
 - `--force` - allow `__shutdown__` and `__terminate__`. `__heartbeat__` is always refused
 - Prints one JSON reply per line. Exits 0 only if every reply has `"status": "success"`, so `__ping__` exits 1 even when it gets a reply
+
+## Router Request
+
+Sends one request over the broker's router, as another subsystem's dealer would, and prints the reply. The other half of the IPC injector: that one drives a subsystem's management channel, this one its router routes (`driver-info-request`, `race-info-request`, `reference-lap-request`).
+
+```bash
+poetry run python -m apps.dev_tools.router_request reference-lap-request --data '{"mode": "pb"}' --summary
+```
+
+- `<topic>` (required) - the route name the destination registered with `dealer.route()`
+- `--data <json>` (default `{}`) - the request payload, a JSON object
+- `--to <identity>` (default `backend`) - the destination's dealer identity
+- `--port <int>` - the router port. Defaults to the config default (53836). Unlike the management ports it is fixed, so nothing needs looking up
+- `--summary` - shortens every list in the reply to its first and last three items and the count, for the lap-sized ones
+- Needs the launcher running. Exits 0 for a reply that is not an error, 1 for a handler error (`"ok": false`) or a transport error (unknown topic, timeout)
 
 ## Save Invariant Checker
 
