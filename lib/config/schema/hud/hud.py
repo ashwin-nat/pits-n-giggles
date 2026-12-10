@@ -58,6 +58,14 @@ class TimingTowerTyreInfoMode(str, Enum):
     TYRE_WEAR = "Tyre Wear"
     HYBRID = "Hybrid"
 
+_TYRE_INFO_MODE_TOOLTIPS = {
+    "Tyre Age":  "Always show tyre age in laps",
+    "Tyre Wear": "Show max tyre wear %. Drivers with restricted telemetry show a dash, "
+                 "since wear is not broadcast for them",
+    "Hybrid":    "If the driver's telemetry is set to Public, show tyre wear %; "
+                 "otherwise fall back to tyre age in laps",
+}
+
 class HudSettings(ConfigDiffMixin, BaseModel):
     ui_meta: ClassVar[Dict[str, Any]] = {
         "visible": True,
@@ -129,7 +137,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         json_schema_extra={
             "ui": {
                 "type": "check_box",
-                "visible": True,
+                "visible": False,
                 "group": "Lap Timer",
             }
         }
@@ -148,7 +156,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         json_schema_extra={
             "ui": {
                 "type" : "text_box",
-                "visible": True,
+                "visible": False,
                 "group": "Timing Tower"
             }
         }
@@ -171,14 +179,8 @@ class HudSettings(ConfigDiffMixin, BaseModel):
             "ui": {
                 "type": "radio_buttons",
                 "options": [e.value for e in TimingTowerTyreInfoMode],
-                "tooltips": {
-                    "Tyre Age":  "Always show tyre age in laps",
-                    "Tyre Wear": "Show max tyre wear %. Drivers with restricted telemetry show a dash, "
-                                 "since wear is not broadcast for them",
-                    "Hybrid":    "If the driver's telemetry is set to Public, show tyre wear %; "
-                                 "otherwise fall back to tyre age in laps",
-                },
-                "visible": True,
+                "tooltips": _TYRE_INFO_MODE_TOOLTIPS,
+                "visible": False,
                 "group": "Timing Tower",
             }
         }
@@ -189,7 +191,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         json_schema_extra={
             "ui": {
                 "type": "check_box",
-                "visible": True,
+                "visible": False,
                 "group": "Timing Tower",
                 "ext_info": [
                     "Show best/last lap times relative to the player or selected reference driver"
@@ -203,7 +205,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         json_schema_extra={
             "ui": {
                 "type": "check_box",
-                "visible": True,
+                "visible": False,
                 "group": "Timing Tower",
                 "ext_info": [
                     "Combine track limit and penalties into a single column, showing the sum of both values."
@@ -239,9 +241,11 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         description="Tyre wear threshold for MFD (Tyre Wear Page)",
         json_schema_extra={
             "ui": {
-                "type" : "text_box",
-                "visible": True,
+                "type" : "slider",
+                "visible": False,
                 "group": "MFD",
+                "min": 0,
+                "max": 100,
                 "ext_info": [
                     "Used by the Tyre Wear page in the MFD to select the end lap.\n"
                     "The first lap exceeding this wear value is chosen; if none do, the final prediction lap is used."
@@ -260,7 +264,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
                     "Max":     "The tyre with the max wear rate is displayed",
                     "Average": "The average wear rate of all tyres is displayed",
                 },
-                "visible": True,
+                "visible": False,
                 "group": "MFD",
             }
         }
@@ -272,7 +276,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
             "ui": {
                 "type": "radio_buttons",
                 "options": [e.value for e in WeatherMFDUIType],
-                "visible": True,
+                "visible": False,
                 "group": "MFD",
             }
         }
@@ -305,8 +309,10 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         description="Input telemetry overlay buffer duration (sec)",
         json_schema_extra={
             "ui": {
-                "type" : "text_box",
-                "visible": True,
+                "type" : "slider",
+                "visible": False,
+                "min": 1,
+                "max": 20,
                 "group": "Input Telemetry",
                 "ext_info": [
                     "Controls how much recent throttle, brake, and steering input history is shown in the overlay. "
@@ -416,7 +422,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         json_schema_extra={
             "ui": {
                 "type": "check_box",
-                "visible": True,
+                "visible": False,
                 "group": "Circuit Info",
             }
         }
@@ -428,7 +434,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
     pu_display_harvest_info: bool = Field(
         default=False,
         description="Display harvest info in power unit overlay",
-        json_schema_extra={"ui": {"type": "check_box", "visible": True, "group": "Power Unit"}},
+        json_schema_extra={"ui": {"type": "check_box", "visible": False, "group": "Power Unit"}},
     )
     pu_toggle_udp_action_code: Optional[int] = udp_action_field(
         description="Toggle power unit overlay UDP action code", group="Power Unit")
@@ -444,7 +450,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
     fuel_info_show_title: bool = Field(
         default=True,
         description="Show title bar in fuel info overlay",
-        json_schema_extra={"ui": {"type": "check_box", "visible": True, "group": "Fuel Info"}},
+        json_schema_extra={"ui": {"type": "check_box", "visible": False, "group": "Fuel Info"}},
     )
     show_tyre_info: bool = overlay_enable_field(
         description="Enable tyre info standalone overlay",
@@ -456,7 +462,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
     tyre_info_show_title: bool = Field(
         default=True,
         description="Show title bar in tyre info overlay",
-        json_schema_extra={"ui": {"type": "check_box", "visible": True, "group": "Tyre Info"}},
+        json_schema_extra={"ui": {"type": "check_box", "visible": False, "group": "Tyre Info"}},
     )
     show_lap_times: bool = overlay_enable_field(
         description="Enable lap times history overlay",
@@ -468,7 +474,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
     lap_times_show_title: bool = Field(
         default=True,
         description="Show title bar in lap times overlay",
-        json_schema_extra={"ui": {"type": "check_box", "visible": True, "group": "Lap Times"}},
+        json_schema_extra={"ui": {"type": "check_box", "visible": False, "group": "Lap Times"}},
     )
     show_weather: bool = overlay_enable_field(
         description="Enable weather forecast overlay",
@@ -485,7 +491,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
     weather_show_title: bool = Field(
         default=True,
         description="Show title bar in weather forecast overlay",
-        json_schema_extra={"ui": {"type": "check_box", "visible": True, "group": "Weather"}},
+        json_schema_extra={"ui": {"type": "check_box", "visible": False, "group": "Weather"}},
     )
     show_pit_rejoin: bool = overlay_enable_field(
         description="Enable pit rejoin prediction overlay",
@@ -497,7 +503,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
     pit_rejoin_show_title: bool = Field(
         default=True,
         description="Show title bar in pit rejoin prediction overlay",
-        json_schema_extra={"ui": {"type": "check_box", "visible": True, "group": "Pit Rejoin"}},
+        json_schema_extra={"ui": {"type": "check_box", "visible": False, "group": "Pit Rejoin"}},
     )
     show_tyre_sets: bool = overlay_enable_field(
         description="Enable tyre sets overlay",
@@ -509,7 +515,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
     tyre_sets_show_title: bool = Field(
         default=True,
         description="Show title bar in tyre sets overlay",
-        json_schema_extra={"ui": {"type": "check_box", "visible": True, "group": "Tyre Sets"}},
+        json_schema_extra={"ui": {"type": "check_box", "visible": False, "group": "Tyre Sets"}},
     )
     show_pace_comp: bool = overlay_enable_field(
         description="Enable pace comparison overlay",
@@ -521,7 +527,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
     pace_comp_show_title: bool = Field(
         default=True,
         description="Show title bar in pace comparison overlay",
-        json_schema_extra={"ui": {"type": "check_box", "visible": True, "group": "Pace Comparison"}},
+        json_schema_extra={"ui": {"type": "check_box", "visible": False, "group": "Pace Comparison"}},
     )
     show_traffic_monitor: bool = overlay_enable_field(
         description="Enable traffic monitor overlay",
@@ -533,13 +539,18 @@ class HudSettings(ConfigDiffMixin, BaseModel):
     traffic_monitor_show_title: bool = Field(
         default=True,
         description="Show title bar in traffic monitor overlay",
-        json_schema_extra={"ui": {"type": "check_box", "visible": True, "group": "Traffic Monitor"}},
+        json_schema_extra={"ui": {"type": "check_box", "visible": False, "group": "Traffic Monitor"}},
     )
     show_last_corner_stats: bool = overlay_enable_field(
         description="Enable last corner stats standalone overlay",
         group="Last Corner Stats",
         default=False,
         preview_image="assets/overlay-previews/last-corner-stats.png",
+    )
+    last_corner_stats_show_title: bool = Field(
+        default=False,
+        description="Show title bar in last corner stats overlay",
+        json_schema_extra={"ui": {"type": "check_box", "visible": False, "group": "Last Corner Stats"}},
     )
     show_rivals_status: bool = overlay_enable_field(
         description="Enable rivals status overlay",
@@ -551,7 +562,20 @@ class HudSettings(ConfigDiffMixin, BaseModel):
     rivals_status_show_title: bool = Field(
         default=True,
         description="Show title bar in rivals status overlay",
-        json_schema_extra={"ui": {"type": "check_box", "visible": True, "group": "Rivals Status"}},
+        json_schema_extra={"ui": {"type": "check_box", "visible": False, "group": "Rivals Status"}},
+    )
+    rivals_status_tyre_info_mode: TimingTowerTyreInfoMode = Field(
+        default=TimingTowerTyreInfoMode.HYBRID,
+        description="Rivals status tyre column content",
+        json_schema_extra={
+            "ui": {
+                "type": "radio_buttons",
+                "options": [e.value for e in TimingTowerTyreInfoMode],
+                "tooltips": _TYRE_INFO_MODE_TOOLTIPS,
+                "visible": False,
+                "group": "Rivals Status",
+            }
+        }
     )
     show_tyres_status: bool = overlay_enable_field(
         description="Enable tyres status overlay",
@@ -563,7 +587,7 @@ class HudSettings(ConfigDiffMixin, BaseModel):
     tyres_status_show_title: bool = Field(
         default=True,
         description="Show title bar in tyres status overlay",
-        json_schema_extra={"ui": {"type": "check_box", "visible": True, "group": "Tyres Status"}},
+        json_schema_extra={"ui": {"type": "check_box", "visible": False, "group": "Tyres Status"}},
     )
 
     # ============== AUTO-HIDE IN MENU ==============
@@ -604,10 +628,9 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         json_schema_extra={
             "ui": {
                 "type" : "slider",
-                "visible": False,
+                "visible": True,
                 "min": 0,
                 "max": 100,
-                "group": "Global Controls"
             }
         }
     )

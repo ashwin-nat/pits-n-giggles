@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple, final
 
 from apps.hud.common import get_ers_mode_color, get_ref_row_index
 from apps.hud.ui.overlays.mfd.pages.base_page import MfdPageBase
-from lib.config import MfdPageId, OverlayId, PngSettings
+from lib.config import MfdPageId, OverlayId
 from lib.table_differ import TableDiffer
 from lib.track_segments_classifier import TrackSegmentsDatabase
 
@@ -44,12 +44,9 @@ class TrafficMonitorPage(MfdPageBase):
     OVERLAY_ID = OverlayId.TRAFFIC_MONITOR
     KEY = MfdPageId.TRAFFIC_MONITOR
     PAGE_QML_FILE: Path = Path(__file__).parent / "traffic_monitor_page.qml"
+    STANDALONE_TITLE_FIELD = "traffic_monitor_show_title"
 
     NUM_BEHIND = 5
-
-    @classmethod
-    def standalone_show_title(cls, settings: PngSettings) -> bool:
-        return settings.HUD.traffic_monitor_show_title
 
     @final
     def on_page_activated(self):

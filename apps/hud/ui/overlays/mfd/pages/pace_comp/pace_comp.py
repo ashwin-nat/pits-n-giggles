@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional, final
 from apps.hud.common import (get_ref_row, get_relevant_race_table_rows,
                              is_race_type_session, is_tt_session)
 from apps.hud.ui.overlays.mfd.pages.base_page import MfdPageBase
-from lib.config import MfdPageId, OverlayId, PngSettings
+from lib.config import MfdPageId, OverlayId
 from lib.f1_types import F1Utils
 from lib.table_differ import TableDiffer
 
@@ -40,12 +40,9 @@ class PaceCompPage(MfdPageBase):
     OVERLAY_ID = OverlayId.PACE_COMP
     KEY = MfdPageId.PACE_COMP
     PAGE_QML_FILE: Path = Path(__file__).parent / "pace_comp_page.qml"
+    STANDALONE_TITLE_FIELD = "pace_comp_show_title"
 
     NUM_ADJ_CARS = 2
-
-    @classmethod
-    def standalone_show_title(cls, settings: PngSettings) -> bool:
-        return settings.HUD.pace_comp_show_title
 
     # -- Event wiring ----------------------------------------------------------
 

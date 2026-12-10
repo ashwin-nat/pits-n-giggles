@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, final
 
 from PySide6.QtCore import QTimer
 
@@ -31,6 +31,8 @@ from apps.hud.common import (get_ref_row, is_practice_session,
                              is_qualifying_session, is_race_type_session,
                              is_tt_session)
 from apps.hud.ui.overlays.base.base_overlay import BaseOverlay
+from apps.hud.ui.overlays.base.overlay_settings import (OverlaySetting,
+                                                    Toggle)
 from lib.config import OverlayId, PngSettings
 from lib.f1_types import F1Utils
 from lib.logger import PngLogger
@@ -70,6 +72,17 @@ class LapTimerOverlay(BaseOverlay):
 
         self.set_qml_property("minOverlayStyle", self.min_overlay_style)
         self._init_event_handlers()
+
+    @final
+    def custom_popover_settings(self) -> List[OverlaySetting]:
+        return [Toggle.for_config_field("lap_timer_minimal", "Minimal style", value=lambda: self.min_overlay_style)]
+
+    @final
+    def on_settings_changed(self, settings: PngSettings):
+        self.min_overlay_style = settings.HUD.lap_timer_minimal
+        self.set_qml_property("minOverlayStyle", self.min_overlay_style)
+        # The two styles fill different fields and SC texts
+        self._replay_cached_state()
 
     def _init_event_handlers(self):
         """Initialize event handlers."""

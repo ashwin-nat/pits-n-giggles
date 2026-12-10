@@ -39,6 +39,8 @@ Inits and runs the overlay windows, while providing means of communicating with 
 - `send_high_freq_data()` — publish high-frequency sensor data to the per-type mailbox (skipped if unsubscribed)
 - `get_latest_hf_data()` — pull the latest published snapshot for a given HF type
 - `request()` — synchronous request/response mechanism
+- `commit_settings()` — apply popover edits to the live settings and broadcast them (GUI thread)
+- `get_edited_settings()` — the fields edited since startup, for the lock reply
 
 ### WindowManager Signals
 - one `_TopicSignal` per event type an overlay handles — only overlays that handle that
@@ -107,18 +109,37 @@ override is enabled, otherwise the global value (`_global_opacity`, set by
 ### Overlay popover (per-overlay settings)
 
 Settings that belong to one overlay are edited in that overlay's right-click popover while unlocked,
-never in the launcher. The launcher's Edit Overlays popup holds only settings shared by all overlays.
+never in the launcher. Settings shared by all overlays, such as the global opacity, are in the launcher's Settings window.
 
 - Overlays **declare** their settings as data (`overlays/base/overlay_settings.py`: `Toggle`,
-  `Slider`, `Note`, `Divider`), each value read through a callable. They never touch the popover.
+  `Slider`, `Choice` (drop-down), `Note` (conditional warning), `Text` (static line), `Pager` (title
+  between arrows), `Divider`),
+  with values read through callables. They never touch the popover.
 - `BaseOverlay.popover_settings()` is final: the opacity override, then a divider and
   `custom_popover_settings()`, which an overlay overrides to add its own (default: none).
 - `OverlayPopover` (`infra/overlay_popover.py`, one instance owned by `WindowManager`) renders the
   list, applies each change live, then re-reads every value. `WindowManager.refresh_overlay_popover()`
   re-reads on a global opacity change or reset while it is open.
-- Saving is separate from display. An overlay that owns config fields returns them from
-  `get_overlay_settings()` as `{field_name: value}`. On lock the HUD replies with these as
-  `overlay_settings` next to `layout`; the launcher validates the merged settings and saves them.
+
+A control tied to a config field (`for_config_field()`, or `Choice.field`) follows one path:
+
+1. The popover passes `{field: value}` to `WindowManager.commit_settings()`. A slider only previews
+   through `on_change` while dragged (if it has one), and commits on release.
+2. `SettingsStore` (`infra/settings_store.py`), the HUD's live copy of the settings, validates it.
+3. `__settings_changed__` reaches every overlay, hidden or not, as `on_settings_changed(settings)`,
+   including the one being edited. Each re-applies its own fields; unchanged QML writes are skipped.
+4. On lock the HUD replies with the edited fields as `overlay_settings` next to `layout`; the
+   launcher validates the merged settings and saves them.
+
+MFD pages implement `custom_popover_settings()` and `on_settings_changed()` the same
+way, so one page edits the same in the MFD and in its standalone window. The standalone popover lists
+its title toggle, then the page's settings. The MFD popover lists the current page's settings under a
+`Pager`, whose arrows step the MFD through every page but the collapsed one. It rebuilds on any page
+change (`WindowManager.rebuild_overlay_popover()`).
+
+A field edited this way is `"visible": False` in the schema and stays on the launcher's HUD restart
+list: lock saves skip that check, so only Reset to Defaults reaches it, and the HUD must restart to pick
+that up.
 
 ---
 
@@ -154,6 +175,7 @@ Use for displays that will never live inside the MFD:
 events exclusively through their host calling `dispatch_event`.
 
 - `KEY`, `PAGE_QML_FILE`, `OVERLAY_ID` class attributes
+- `STANDALONE_TITLE_FIELD` — the HUD field behind the standalone window's title bar toggle
 - Page-item lifecycle: `_on_page_activated`/`_on_page_deactivated` (internal state-clearers,
   each calling the matching empty public hook), `is_active`
 - `_qml_target` → `self._page_item` (the active `QQuickItem`)

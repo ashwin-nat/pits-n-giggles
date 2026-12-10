@@ -23,12 +23,16 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import Any, ClassVar, Dict, List, Optional, Type, final
+from typing import (Any, ClassVar, Dict, List, Optional, Type,
+                    final)
 
 from PySide6.QtCore import QUrl
 from PySide6.QtQuick import QQuickItem
 
 from apps.hud.ui.overlays.base.base_overlay import BaseOverlay
+from apps.hud.ui.overlays.base.overlay_settings import (Divider,
+                                                        OverlaySetting, Pager,
+                                                        Text)
 from apps.hud.ui.overlays.mfd.page_host import register_page_event_handlers
 from apps.hud.ui.overlays.mfd.pages import (CollapsedPage, FuelInfoPage,
                                             LapTimesPage, MfdPageBase,
@@ -75,6 +79,24 @@ class MfdOverlay(BaseOverlay):
 
         register_page_event_handlers(self, self._mfd_pages, self._active_page)
         self._init_cmd_handlers()
+
+    @final
+    def custom_popover_settings(self) -> List[OverlaySetting]:
+        page = self._active_page()
+        title = "Collapsed" if page.KEY == CollapsedPage.KEY else page.OVERLAY_ID.display_name
+        return [
+            Pager(title,
+                  on_prev=lambda: self._step_page(-1, skip_collapsed=True),
+                  on_next=lambda: self._step_page(1, skip_collapsed=True)),
+            *page.custom_popover_settings(),
+            Divider(),
+            Text("Pages can be reordered in the launcher's Settings window."),
+        ]
+
+    @final
+    def on_settings_changed(self, settings: PngSettings):
+        for page in self._mfd_pages:
+            page.on_settings_changed(settings)
 
     def _active_page(self) -> Optional[MfdPageBase]:
         """The page the carousel is currently showing, or None before pages exist."""
@@ -216,7 +238,7 @@ class MfdOverlay(BaseOverlay):
             "__PAGES__": page_stats,
         }
 
-    def _step_page(self, delta: int):
+    def _step_page(self, delta: int, skip_collapsed: bool = False):
         """Step the current page index by delta (wrapping) and apply it."""
         if not self._mfd_pages:
             self.logger.error("%s | MFD initialised with no pages!", self.OVERLAY_ID)
@@ -224,6 +246,10 @@ class MfdOverlay(BaseOverlay):
 
         old = self._current_index
         self._current_index = (old + delta) % len(self._mfd_pages)
+        if skip_collapsed and self._current_index == 0:  # The collapsed page is always first
+            self._current_index = delta % len(self._mfd_pages)
 
         self._apply_current_page()
+        if self._window_manager is not None:
+            self._window_manager.rebuild_overlay_popover(self)
         self.logger.silent("%s | Page %s -> %s", self.OVERLAY_ID, old, self._current_index)

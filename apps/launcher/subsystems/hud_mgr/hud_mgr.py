@@ -37,7 +37,6 @@ from lib.button_debouncer import ButtonDebouncer
 from lib.config import HudSettings, OverlayId, OverlayPosition, PngSettings
 
 from ..base_mgr import AppState, PngAppMgrBase, PngAppMgrConfig
-from .popup import OverlaysAdjustPopup, SliderItem
 
 if TYPE_CHECKING:
     from apps.launcher.gui import PngLauncherWindow
@@ -92,10 +91,6 @@ class HudAppMgr(PngAppMgrBase):
             self._set_state(AppState.DISABLED)
         elif not self.supported:
             self._set_state(AppState.UNSUPPORTED)
-
-        self.overlays_adj_popup = OverlaysAdjustPopup(self.window)
-        self.overlays_adj_popup.set_hint("Right-click an overlay for its own settings")
-        self.overlays_adj_popup.hide()
 
     def _get_button_configs(self) -> List[ButtonConfig]:
         """Define button configurations
@@ -237,7 +232,32 @@ class HudAppMgr(PngAppMgrBase):
         if not self.debouncer.onButtonPress("lock_button"):
             self.debug_log("Lock button press debounced.")
             return
+        self._toggle_lock()
 
+    def lock_before_settings(self) -> bool:
+        """Offer to lock unlocked overlays before the Settings window opens.
+
+        Returns:
+            True if the overlays are locked, already or now, so Settings may open
+        """
+        # Settings is modal, so this keeps it and unlocked overlays apart: a Settings save
+        # that restarts an unlocked HUD would lose its unsaved drags and popover edits.
+        if self.locked:
+            return True
+        reply = QMessageBox.question(
+            self.window,
+            "Lock Overlays",
+            "The overlays are unlocked. Lock them and save their changes before opening Settings?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return False
+        self._toggle_lock()
+        return self.locked
+
+    def _toggle_lock(self):
+        """Lock or unlock the overlays, saving their layout and popover edits on lock."""
         self.debug_log("Toggling HUD lock state...")
         self.set_button_state(self.buttons["lock"], False)
 
@@ -263,20 +283,18 @@ class HudAppMgr(PngAppMgrBase):
         self._show_lock_state()
 
     def _show_lock_state(self) -> None:
-        """Set the lock button and the overlays adjust popup to match self.locked."""
+        """Set the lock button to match self.locked."""
         if self.locked:
             self.set_button_icon(self.buttons["lock"], self.get_icon("unlock"))
             self.set_button_tooltip(self.buttons["lock"], "Edit Overlays")
-            self.overlays_adj_popup.hide()
         else:
             self.set_button_icon(self.buttons["lock"], self.get_icon("lock"))
-            self.set_button_tooltip(self.buttons["lock"], "Lock Overlays")
-            self.show_overlays_adj_popup()
+            self.set_button_tooltip(self.buttons["lock"], "Lock Overlays (right-click an overlay for its settings)")
 
     def _reset_to_locked(self) -> None:
         """A HUD process starts locked, and a stopped one cannot be edited: match the launcher to that."""
         # No lock round trip here, so a stop or restart while unlocked loses unsaved drags and popover edits.
-        # Accepted: start/stop is a developer action, and a settings-driven restart mid-edit is rare.
+        # Accepted: start/stop is a developer action, and Settings can't open while unlocked (lock_before_settings).
         self.locked = True
         self._show_lock_state()
 
@@ -413,18 +431,22 @@ class HudAppMgr(PngAppMgrBase):
             self.stop("Disabling HUD")
             self._update_all_button_states(running=False)
 
-    def _send_global_opacity_change(self, opacity: int) -> None:
+    def _send_global_opacity_change(self, opacity: int) -> bool:
         """Send global opacity change to HUD app
 
         Args:
             opacity (int): New global opacity
+
+        Returns:
+            bool: True if the HUD applied it
         """
         self.debug_log("Sending set-global-opacity command to HUD...")
         rsp = self.mgmt_request("set-global-opacity", {"opacity": opacity})
         if rsp.get("status") != "success":
             self.error_log(f"Failed to set global opacity: {rsp}")
-        else:
-            self.debug_log("Set global opacity command was successful")
+            return False
+        self.debug_log("Set global opacity command was successful")
+        return True
 
     def _start_integration_test_thread(self):
         """Start the integration test thread"""
@@ -476,48 +498,55 @@ class HudAppMgr(PngAppMgrBase):
                 "overlays_speed_unit",
                 "auto_hide_in_menu",
                 "show_lap_timer",
-                "lap_timer_minimal",
                 "show_timing_tower",
-                "timing_tower_max_rows",
                 "timing_tower_col_options",
-                "timing_tower_tyre_info_mode",
-                "timing_tower_relative_best_last_lap",
-                "timing_tower_combined_tl_pens",
                 "show_mfd",
                 "show_track_radar_overlay",
                 "mfd_settings",
-                "mfd_tyre_wear_threshold",
-                "mfd_tyre_wear_rate_type",
-                "mfd_weather_page_ui_type",
                 "use_windowed_overlays",
-                "input_overlay_buffer_duration_sec",
                 "show_input_overlay",
                 "show_hud_overlay",
                 "overlays_fuel_estimation_mode",
                 "show_circuit_info",
-                "circuit_info_minimal",
                 "show_pu_info",
-                "pu_display_harvest_info",
                 "show_fuel_info",
-                "fuel_info_show_title",
                 "show_tyre_info",
-                "tyre_info_show_title",
                 "show_lap_times",
-                "lap_times_show_title",
                 "show_weather",
-                "weather_show_title",
                 "show_pit_rejoin",
-                "pit_rejoin_show_title",
                 "show_tyre_sets",
-                "tyre_sets_show_title",
                 "show_pace_comp",
-                "pace_comp_show_title",
                 "show_traffic_monitor",
-                "traffic_monitor_show_title",
                 "show_last_corner_stats",
                 "show_rivals_status",
-                "rivals_status_show_title",
                 "show_tyres_status",
+                # Popover fields. Lock saves bypass this check, so only Reset to Defaults lands here: e.g. a reset
+                # radar range must restart the HUD, or its next lock writes the old range back.
+                "track_radar_idle_opacity",
+                "track_radar_range_m",
+                "circuit_info_length",
+                "circuit_info_minimal",
+                "pu_display_harvest_info",
+                "lap_timer_minimal",
+                "timing_tower_max_rows",
+                "timing_tower_tyre_info_mode",
+                "timing_tower_relative_best_last_lap",
+                "timing_tower_combined_tl_pens",
+                "input_overlay_buffer_duration_sec",
+                "mfd_tyre_wear_threshold",
+                "mfd_tyre_wear_rate_type",
+                "mfd_weather_page_ui_type",
+                "fuel_info_show_title",
+                "tyre_info_show_title",
+                "lap_times_show_title",
+                "weather_show_title",
+                "pit_rejoin_show_title",
+                "tyre_sets_show_title",
+                "pace_comp_show_title",
+                "traffic_monitor_show_title",
+                "last_corner_stats_show_title",
+                "rivals_status_show_title",
+                "rivals_status_tyre_info_mode",
                 "tyres_status_show_title",
             ],
             "Network": [
@@ -536,6 +565,12 @@ class HudAppMgr(PngAppMgrBase):
             self.enabled = new_settings.HUD.enabled
             return True
 
+        # Global opacity is applied live, or by a restart if the push fails
+        new_opacity = new_settings.HUD.overlays_opacity
+        if self.is_running and self.curr_settings.HUD.overlays_opacity != new_opacity:
+            if not self._send_global_opacity_change(new_opacity):
+                return True
+
         # Keybinds are applied live, or by a restart if the push fails. A restart needs no push: the config
         # is saved before the managers are notified, so the new process loads the new codes.
         return not self.push_udp_action_codes_change(new_settings, "HUD", [
@@ -552,70 +587,6 @@ class HudAppMgr(PngAppMgrBase):
             "circuit_info_toggle_udp_action_code",
             "pu_toggle_udp_action_code",
         ])
-
-    def show_overlays_adj_popup(self):
-        """Show the overlays adjustment popup: settings shared by every overlay. Per-overlay ones live in the HUD."""
-        hud_settings = self.curr_settings.HUD
-
-        # pylint: disable=unsubscriptable-object
-        self.overlays_adj_popup.set_items([
-            SliderItem(
-                key="overlays_opacity",
-                label="Overlays Opacity",
-                min=HudSettings.model_fields["overlays_opacity"].json_schema_extra["ui"]["min"],
-                max=HudSettings.model_fields["overlays_opacity"].json_schema_extra["ui"]["max"],
-                value=hud_settings.overlays_opacity,
-                visible=True,
-            ),
-        ])
-        self.overlays_adj_popup.set_confirm_callback(self._overlays_adj_popup_on_confirm)
-
-        # Position below button
-        btn = self.buttons["lock"]
-        gpos = btn.mapToGlobal(btn.rect().bottomLeft())
-        self.overlays_adj_popup.move(gpos)
-        self.overlays_adj_popup.show()
-
-    def _overlays_adj_popup_on_confirm(self, values: dict[str, int]):
-        """
-        Confirm callback for the overlays adjust popup.
-
-        Applies slider values, forces Pydantic re-validation (including cross-field
-        constraints), sends IPC updates, and persists settings on success.
-        """
-
-        # ---- Build candidate settings (ALLOW invalid intermediate state here) ----
-        new_settings = self.curr_settings.model_copy(deep=True)
-        new_settings.HUD.overlays_opacity = values["overlays_opacity"]
-
-        # ---- FORCE VALIDATION (this is the important bit) ----
-        try:
-            validated_settings = type(new_settings).model_validate(
-                new_settings.model_dump()
-            )
-        except ValidationError as e:
-            for err in e.errors():
-                field = ".".join(str(p) for p in err.get("loc", []))
-                message = err.get("msg", "Invalid value")
-
-                self.warning_log(f"HUD validation failed at '{field}': {message}")
-                raw_msg = e.errors()[0]["msg"]
-                prefix = "Value error, "
-                if raw_msg.startswith(prefix):
-                    error_text = raw_msg[len(prefix):]
-                else:
-                    error_text = raw_msg
-            self.warning_log(error_text)
-            self.show_error("Invalid HUD Settings", error_text)
-
-            return
-
-        # ---- Apply and persist only VALIDATED settings ----
-        if self.curr_settings.HUD.overlays_opacity != validated_settings.HUD.overlays_opacity:
-            self._send_global_opacity_change(validated_settings.HUD.overlays_opacity)
-            self.window.update_settings(validated_settings)
-            self.window.save_settings_to_disk(validated_settings)
-
 
     def _request_lock_state_change(self, old_value: bool, new_value: bool) -> Tuple[bool, Optional[Dict[str, Any]]]:
         """

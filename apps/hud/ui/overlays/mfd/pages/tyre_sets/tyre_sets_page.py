@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, final
 
 from apps.hud.ui.overlays.mfd.pages.base_page import MfdPageBase
-from lib.config import MfdPageId, OverlayId, PngSettings
+from lib.config import MfdPageId, OverlayId
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -35,13 +35,10 @@ class TyreSetsPage(MfdPageBase):
     OVERLAY_ID = OverlayId.TYRE_SETS
     KEY = MfdPageId.TYRE_SETS
     PAGE_QML_FILE: Path = Path(__file__).parent / "tyre_sets_page.qml"
+    STANDALONE_TITLE_FIELD = "tyre_sets_show_title"
 
     ALL_COMPOUNDS = ["Super Soft", "Soft", "Medium", "Hard", "Inters", "Wet"]
     SLICK_COMPOUNDS = ["Super Soft", "Soft", "Medium", "Hard"]
-
-    @classmethod
-    def standalone_show_title(cls, settings: PngSettings) -> bool:
-        return settings.HUD.tyre_sets_show_title
 
     @final
     def setup_page(self):

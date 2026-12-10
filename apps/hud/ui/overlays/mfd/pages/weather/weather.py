@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional, Tuple, final
 
 from PySide6.QtCore import QTimer
 
+from apps.hud.ui.overlays.base.overlay_settings import Choice, OverlaySetting
 from apps.hud.ui.overlays.mfd.pages.base_page import MfdPageBase
 from lib.config import MfdPageId, OverlayId, PngSettings, WeatherMFDUIType
 from lib.logger import PngLogger
@@ -44,23 +45,30 @@ class WeatherForecastPage(MfdPageBase):
     OVERLAY_ID = OverlayId.WEATHER
     KEY = MfdPageId.WEATHER_FORECAST
     PAGE_QML_FILE: Path = Path(__file__).parent / "weather_page.qml"
+    STANDALONE_TITLE_FIELD = "weather_show_title"
 
     MAX_SAMPLES = 5
 
     @classmethod
     def from_settings(cls, settings: PngSettings, logger: PngLogger) -> "WeatherForecastPage":
-        return cls(
-            logger,
-            graph_based_ui=(settings.HUD.mfd_weather_page_ui_type == WeatherMFDUIType.GRAPH),
-        )
+        return cls(logger, ui_type=settings.HUD.mfd_weather_page_ui_type)
 
-    @classmethod
-    def standalone_show_title(cls, settings: PngSettings) -> bool:
-        return settings.HUD.weather_show_title
-
-    def __init__(self, logger: PngLogger, graph_based_ui: bool):
-        self.graph_based_ui = graph_based_ui
+    def __init__(self, logger: PngLogger, ui_type: WeatherMFDUIType):
+        self.ui_type = ui_type
         super().__init__(logger)
+
+    @final
+    def custom_popover_settings(self) -> List[OverlaySetting]:
+        return [Choice("Forecast style", tuple(WeatherMFDUIType), value=lambda: self.ui_type,
+                       field="mfd_weather_page_ui_type")]
+
+    @final
+    def on_settings_changed(self, settings: PngSettings):
+        self.ui_type = settings.HUD.mfd_weather_page_ui_type
+        self._apply_ui_type()
+
+    def _apply_ui_type(self):
+        self.set_qml_property("graphBasedUI", self.ui_type == WeatherMFDUIType.GRAPH)
 
     @final
     def setup_page(self):
@@ -99,7 +107,7 @@ class WeatherForecastPage(MfdPageBase):
 
     @final
     def on_page_activated(self):
-        self.set_qml_property("graphBasedUI", self.graph_based_ui)
+        self._apply_ui_type()
         # Invalidate the cache after a delay
         QTimer.singleShot(1000, self._invalidate_cache)
 

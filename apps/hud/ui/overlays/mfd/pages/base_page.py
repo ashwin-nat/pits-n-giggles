@@ -23,10 +23,11 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from PySide6.QtQuick import QQuickItem
 
+from apps.hud.ui.overlays.base.overlay_settings import OverlaySetting
 from apps.hud.ui.overlays.base.qml_bridge import QmlBridge
 from lib.config import OverlayId, PngSettings
 from lib.logger import PngLogger
@@ -47,6 +48,7 @@ class MfdPageBase(QmlBridge):
     KEY: str = ""
     PAGE_QML_FILE: Path = ""
     OVERLAY_ID: Optional[OverlayId] = None  # window identity used when hosted by StandalonePageHost
+    STANDALONE_TITLE_FIELD: str = ""  # HUD field toggling the standalone title bar; required to run standalone
 
     @classmethod
     def from_settings(cls, settings: PngSettings, logger: PngLogger) -> "MfdPageBase":  # pylint: disable=unused-argument
@@ -58,15 +60,6 @@ class MfdPageBase(QmlBridge):
         duplicating "which settings does this page need" separately.
         """
         return cls(logger)
-
-    @classmethod
-    def standalone_show_title(cls, settings: PngSettings) -> bool:
-        """Whether StandalonePageHost should show a title bar for this page.
-
-        Only required for pages registered in OverlaysMgr.STANDALONE_PAGE_CLASSES;
-        e.g. FuelInfoPage -> settings.HUD.fuel_info_show_title.
-        """
-        raise NotImplementedError
 
     def __init__(self, logger: PngLogger):
         assert self.KEY, "KEY must be set in subclass"
@@ -96,6 +89,20 @@ class MfdPageBase(QmlBridge):
         before calling super().__init__.
         """
         raise NotImplementedError
+
+    # ------------------------------------------------------------------
+    # Settings
+    # ------------------------------------------------------------------
+    def custom_popover_settings(self) -> List[OverlaySetting]:
+        """Page settings, shown in the popover of whichever window hosts the page. None by default."""
+        return []
+
+    def on_settings_changed(self, settings: PngSettings):
+        """Apply this page's settings. Called on every change to any overlay's settings, active or not.
+
+        Args:
+            settings: The new settings
+        """
 
     # ------------------------------------------------------------------
     # Page lifecycle

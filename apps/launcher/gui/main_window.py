@@ -859,6 +859,9 @@ class PngLauncherWindow(QMainWindow):
 
     def on_settings_clicked(self):
         """Handle settings button click"""
+        hud_mgr = next(s for s in self.subsystems if isinstance(s, HudAppMgr))
+        if not hud_mgr.lock_before_settings():
+            return
 
         dialog = SettingsWindow(self, self.settings, self.icons, self.on_settings_changed)
         dialog.exec()

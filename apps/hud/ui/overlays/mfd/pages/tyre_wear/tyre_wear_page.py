@@ -26,6 +26,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, final
 
 from apps.hud.common import get_ref_row
+from apps.hud.ui.overlays.base.overlay_settings import (Choice,
+                                                        OverlaySetting,
+                                                        Slider)
 from apps.hud.ui.overlays.mfd.pages.base_page import MfdPageBase
 from lib.config import MfdPageId, MfdTyreWearRateType, OverlayId, PngSettings
 from lib.logger import PngLogger
@@ -38,6 +41,7 @@ class TyreInfoPage(MfdPageBase):
     OVERLAY_ID = OverlayId.TYRE_INFO
     KEY = MfdPageId.TYRE_INFO
     PAGE_QML_FILE: Path = Path(__file__).parent / "tyre_wear_page.qml"
+    STANDALONE_TITLE_FIELD = "tyre_info_show_title"
 
     NUM_DECIMAL_PLACES = 2
     NUM_WEAR_ROWS = 3
@@ -59,16 +63,36 @@ class TyreInfoPage(MfdPageBase):
             tyre_wear_rate_type=settings.HUD.mfd_tyre_wear_rate_type,
         )
 
-    @classmethod
-    def standalone_show_title(cls, settings: PngSettings) -> bool:
-        return settings.HUD.tyre_info_show_title
-
     def __init__(self, logger: PngLogger,
                  tyre_wear_threshold: int,
                  tyre_wear_rate_type: MfdTyreWearRateType = MfdTyreWearRateType.MAX):
         self.tyre_wear_threshold = tyre_wear_threshold
         self.tyre_wear_rate_type = tyre_wear_rate_type
         super().__init__(logger)
+
+    @final
+    def custom_popover_settings(self) -> List[OverlaySetting]:
+        return [
+            Slider.for_config_field("mfd_tyre_wear_threshold", "Wear threshold", "%",
+                                    value=lambda: self.tyre_wear_threshold, on_change=self._preview_threshold),
+            Choice("Wear rate", tuple(MfdTyreWearRateType), value=lambda: self.tyre_wear_rate_type,
+                   field="mfd_tyre_wear_rate_type"),
+        ]
+
+    @final
+    def on_settings_changed(self, settings: PngSettings):
+        self.tyre_wear_threshold = settings.HUD.mfd_tyre_wear_threshold
+        self.tyre_wear_rate_type = settings.HUD.mfd_tyre_wear_rate_type
+        self._rerender()
+
+    def _preview_threshold(self, value: int):
+        self.tyre_wear_threshold = value
+        self._rerender()
+
+    def _rerender(self):
+        """Redraw from the last race table, so a setting change shows before the next one arrives."""
+        if self._last_race_table:
+            self.dispatch_event("race_table_update", self._last_race_table)
 
     @final
     def on_page_activated(self):
@@ -79,10 +103,12 @@ class TyreInfoPage(MfdPageBase):
     @final
     def setup_page(self):
         self._differ = TableDiffer(self._stats)
+        self._last_race_table: Optional[Dict[str, Any]] = None
 
         @self.on_event("race_table_update")
         def _handle_race_table_update(data: Dict[str, Any]) -> None:
             """Update tyre wear information display."""
+            self._last_race_table = data
             ref_row = get_ref_row(data)
             if not ref_row:
                 return
