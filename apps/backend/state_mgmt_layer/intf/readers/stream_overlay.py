@@ -111,6 +111,9 @@ class StreamOverlayData(BaseAPI):
             key: (getattr(telemetry, attr) * scale if telemetry else 0)
             for key, (attr, scale) in fields.items()
         }
+        # Lets the HUD tell a fresh sample from a repeat of the last packet
+        self.m_car_telemetry["frame-id"] = \
+            self.m_ref_obj.m_packet_copies.m_car_telemetry_frame if self.m_ref_obj else None
 
     def __initLapTimes(self) -> None:
         """Prepares the player's lap history data.
@@ -322,6 +325,7 @@ class StreamOverlayData(BaseAPI):
             "sector" : None,
             "circuit-length" : self.m_circuit_len,
             "pit-limiter-enabled" : pit_limiter,
+            "in-pit-lane" : False,
         }
 
         if not self.m_ref_obj or \
@@ -376,6 +380,7 @@ class StreamOverlayData(BaseAPI):
             "sector" : sector,
             "circuit-length" : self.m_circuit_len, # TODO: can we get rid of this? segments db has this info
             "pit-limiter-enabled" : pit_limiter,
+            "in-pit-lane" : lap_data.m_pitStatus.isInPits(),
         }
 
     def _getPUData(self) -> Dict[str, Any]:

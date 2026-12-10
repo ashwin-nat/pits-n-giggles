@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import List, final
+from typing import List, Optional, final
 
 from lib.config import OverlayId, PngSettings
 from lib.logger import PngLogger
@@ -31,6 +31,15 @@ from lib.logger import PngLogger
 from ...hf_types import InputTelemetryData
 from ..base.base_overlay import BaseOverlay
 from ..base.overlay_settings import OverlaySetting, Slider
+
+# -------------------------------------- HELPERS -----------------------------------------------------------------------
+
+def _is_new_sample(prev: Optional[int], curr: Optional[int]) -> bool:
+    """True when `curr` is a telemetry frame not yet drawn. A missing id always counts as new.
+
+    Uses `!=`, not `>`, because a flashback sends frame ids backwards.
+    """
+    return curr is None or curr != prev
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -49,6 +58,7 @@ class InputTelemetryOverlay(BaseOverlay):
 
     def __init__(self, settings: PngSettings, logger: PngLogger) -> None:
         self._fps = 1000 // settings.Display.realtime_overlay_update_interval_ms
+        self._last_frame_id: Optional[int] = None
         self._read_window_settings(settings)
         super().__init__(settings, logger)
         self.subscribe_hf(InputTelemetryData)
@@ -80,5 +90,10 @@ class InputTelemetryOverlay(BaseOverlay):
         data = self.get_latest_hf_data(InputTelemetryData)
         if not data:
             return
+
+        # Paused game keeps re-sending the last packet; don't add flat samples
+        if not _is_new_sample(self._last_frame_id, data.frame_id):
+            return
+        self._last_frame_id = data.frame_id
 
         self.invoke_qml_method("updateTelemetry", data.throttle, data.brake, data.steering, data.rev_pct)
