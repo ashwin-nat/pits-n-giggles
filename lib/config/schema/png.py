@@ -159,7 +159,8 @@ class PngSettings(ConfigDiffMixin, BaseModel):
         new_settings.HUD.layout = {**self.HUD.layout, **layout}
         for name, value in overlay_settings.items():
             setattr(new_settings.HUD, name, value)
-        return type(self).model_validate(new_settings.model_dump())
+        # Values were set unvalidated; model_validate below rejects bad ones, so skip the serializer warning
+        return type(self).model_validate(new_settings.model_dump(warnings=False))
 
     def __str__(self) -> str:
         lines = ["PngSettings:"]
