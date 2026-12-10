@@ -581,6 +581,7 @@ class HudAppMgr(PngAppMgrBase):
             "cycle_mfd_udp_action_code",
             "prev_mfd_page_udp_action_code",
             "input_overlay_toggle_udp_action_code",
+            "input_overlay_ref_cycle_udp_action_code",
             "track_radar_overlay_toggle_udp_action_code",
             "mfd_interaction_udp_action_code",
             "hud_overlay_toggle_udp_action_code",

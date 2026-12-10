@@ -278,6 +278,10 @@ class OverlaysMgr:
         self.logger.silent("MFD interaction requested")
         self.window_manager.emit_event('mfd_interact', {})
 
+    def cycle_input_reference(self):
+        """Cycle the input overlay reference lap mode (stub, filled in with the mode cycle)"""
+        self.logger.silent("Input overlay reference cycle requested")
+
     def set_overlays_layout(self, layout: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         """Apply overlays layout to specified overlays
 

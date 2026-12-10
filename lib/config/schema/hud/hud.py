@@ -302,6 +302,9 @@ class HudSettings(ConfigDiffMixin, BaseModel):
                                                     preview_image="assets/overlay-previews/input-telemetry.png")
     input_overlay_toggle_udp_action_code: Optional[int] = udp_action_field(
         description="Toggle input telemetry overlay UDP action code", group="Input Telemetry")
+    input_overlay_ref_cycle_udp_action_code: Optional[int] = udp_action_field(
+        description="Cycle input overlay reference lap (none, personal best, session best). Needs the lap analyzer",
+        group="Input Telemetry")
     input_overlay_buffer_duration_sec: float = Field(
         default=5.0,
         ge=1.0,

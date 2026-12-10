@@ -71,6 +71,7 @@ HUD_FIELDS = [
     "mfd_toggle_udp_action_code",
     "track_radar_overlay_toggle_udp_action_code",
     "input_overlay_toggle_udp_action_code",
+    "input_overlay_ref_cycle_udp_action_code",
     "hud_overlay_toggle_udp_action_code",
     "circuit_info_toggle_udp_action_code",
     "pu_toggle_udp_action_code",
