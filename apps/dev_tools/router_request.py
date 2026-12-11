@@ -80,12 +80,12 @@ def main() -> int:
     Returns:
         int: 0 if a reply came back that is not an error, else 1
     """
+    default_port = NetworkSettings.model_fields["broker_router_port"].default  # pylint: disable=unsubscriptable-object
     parser = argparse.ArgumentParser(description="Send one router/dealer request to a running subsystem")
     parser.add_argument("topic", help="Route name the destination registered, e.g. reference-lap-request")
     parser.add_argument("--data", default="{}", help="Request payload, a JSON object (default: {})")
     parser.add_argument("--to", default=str(PngSubsysId.BACKEND), help="Destination identity (default: backend)")
-    parser.add_argument("--port", type=int, default=NetworkSettings.model_fields["broker_router_port"].default,
-                        help="Router port (default: the config default)")
+    parser.add_argument("--port", type=int, default=default_port, help="Router port (default: the config default)")
     parser.add_argument("--summary", action="store_true", help="Shorten long lists in the reply")
     args = parser.parse_args()
 
