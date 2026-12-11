@@ -12,7 +12,7 @@ Only **response signals** flow upward, and these paths are shown as **dotted arr
 These threads act as the entry point for all data and control events:
 
 - **IPC Server Thread** (`IpcServerSync`) — receives control commands and req/rep requests from the launcher (lock, opacity, layout, heartbeat, shutdown).
-- **HUD Dealer Thread** (`IpcDealerClient`) — receives the UDP action codes the backend forwards (`udp-action {code}`) via the ZeroMQ broker. `UdpActionDispatcher` maps each code to its overlay action (toggle visibility, next/prev MFD page, MFD interact) from the HUD's own settings.
+- **HUD Dealer Thread** (`IpcDealerClient`) — receives the UDP action codes the backend forwards (`udp-action {code}`) via the ZeroMQ broker. `UdpActionDispatcher` maps each code to its overlay action (toggle visibility, next/prev MFD page, MFD interact, cycle the input overlay reference lap) from the HUD's own settings.
 - **IPC Subscriber Thread** (`IpcSubscriberSync`) — receives real-time data updates from the backend (race-table-update, stream-overlay-update).
 
 ---
@@ -21,6 +21,12 @@ These threads act as the entry point for all data and control events:
 
 Abstracts the external threads away from Qt related stuff.
 Provides purpose-specific convenience methods using the WindowManager APIs.
+
+It also owns the input overlay's reference lap mode (off, personal best, session best; no session best in Time Trial).
+The mode is runtime-only and resets to off on a session change. Each press that selects a mode starts a short-lived
+thread that fetches the lap from the backend (`reference-lap-request` over the dealer), because the dealer thread
+that runs the action must not block. Every press bumps a sequence number, and a reply from an older press is dropped.
+The mode and the lap are sent to the input overlay as unicast events.
 
 ---
 

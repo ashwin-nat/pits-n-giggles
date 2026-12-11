@@ -23,13 +23,14 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from dataclasses import dataclass
-from enum import Enum, StrEnum, auto
+from enum import Enum, auto
 from typing import Any, Dict, List, Optional, Union
 
 import numpy as np
 
 from apps.backend.state_mgmt_layer import SessionState
 from apps.backend.state_mgmt_layer.intf import DriverInfoRsp
+from apps.common.constants import ReferenceMode
 from lib.pngt import CompletedLap, judge_lap_coverage, measure_lap_coverage
 
 # -------------------------------------- TYPES -------------------------------------------------------------------------
@@ -42,10 +43,6 @@ class RequestError(Enum):
     NO_BEST_LAP     = auto()
     LAP_NOT_RECORDED = auto()
     LAP_INCOMPLETE  = auto()
-
-class ReferenceMode(StrEnum):
-    PB = "pb"
-    SB = "sb"
 
 # Distance between samples of the reference lap sent to the HUD
 REFERENCE_STEP_M = 2.0
@@ -152,10 +149,9 @@ def handleReferenceLapRequest(session_state: SessionState, mode_arg: Any) -> Req
         RequestResult: On success, data holds the lap's metadata and the resampled channels.
     """
 
-    try:
-        mode = ReferenceMode(mode_arg)
-    except ValueError:
+    if mode_arg not in (ReferenceMode.PB, ReferenceMode.SB):
         return RequestResult.failure(RequestError.INVALID_PARAM, '"mode" parameter must be "pb" or "sb"')
+    mode = ReferenceMode(mode_arg)
 
     best = _findBestLap(session_state, mode)
     if isinstance(best, RequestResult):

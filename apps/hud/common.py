@@ -25,6 +25,7 @@
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from apps.common.constants import ReferenceMode
 from lib.config import TimingTowerTyreInfoMode
 from lib.f1_types import F1Utils
 
@@ -61,6 +62,14 @@ def is_race_type_session(session_type: str) -> bool:
 def is_tt_session(session_type: str) -> bool:
     """Helper to determine if the session type is a time trial session."""
     return session_type == "Time Trial"
+
+def next_reference_mode(mode: ReferenceMode, is_tt: bool) -> ReferenceMode:
+    """Next input overlay reference mode: OFF -> PB -> SB -> OFF, or OFF -> PB -> OFF in Time Trial."""
+    if mode == ReferenceMode.OFF:
+        return ReferenceMode.PB
+    if mode == ReferenceMode.PB and not is_tt:
+        return ReferenceMode.SB
+    return ReferenceMode.OFF
 
 def is_practice_session(session_type: str) -> bool:
     """Helper to determine if the session type is a practice session."""
