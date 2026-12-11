@@ -23,14 +23,17 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from pathlib import Path
-from typing import List, Optional, final
+from typing import Any, Dict, List, Optional, final
 
+from apps.common.constants import ReferenceMode
 from lib.config import OverlayId, PngSettings
 from lib.logger import PngLogger
 
 from ...hf_types import InputTelemetryData
 from ..base.base_overlay import BaseOverlay
 from ..base.overlay_settings import OverlaySetting, Slider
+from .reference import (ReferenceLap, build_reference, failure_tag, ghost_at,
+                        mode_tag)
 
 # -------------------------------------- HELPERS -----------------------------------------------------------------------
 
@@ -59,9 +62,13 @@ class InputTelemetryOverlay(BaseOverlay):
     def __init__(self, settings: PngSettings, logger: PngLogger) -> None:
         self._fps = 1000 // settings.Display.realtime_overlay_update_interval_ms
         self._last_frame_id: Optional[int] = None
+        self._ref_mode = ReferenceMode.OFF
+        self._ref_seq = 0
+        self._reference: Optional[ReferenceLap] = None
         self._read_window_settings(settings)
         super().__init__(settings, logger)
         self.subscribe_hf(InputTelemetryData)
+        self._register_reference_handlers()
 
     @final
     def custom_popover_settings(self) -> List[OverlaySetting]:
@@ -96,4 +103,47 @@ class InputTelemetryOverlay(BaseOverlay):
             return
         self._last_frame_id = data.frame_id
 
-        self.invoke_qml_method("updateTelemetry", data.throttle, data.brake, data.steering, data.rev_pct)
+        ghost_t, ghost_b, ghost_s = ghost_at(self._reference, data.lap_distance, data.in_pit_lane)
+        self.invoke_qml_method("updateTelemetry", data.throttle, data.brake, data.steering, data.rev_pct,
+                               ghost_t, ghost_b, ghost_s)
+
+    def _register_reference_handlers(self):
+        """Reference lap and session events from OverlaysMgr. Each carries the seq it belongs to."""
+
+        @self.on_event("session_reset")
+        def _session_reset(data: Dict[str, Any]):
+            self._ref_mode = ReferenceMode.OFF
+            self._ref_seq = data["seq"]
+            self._reference = None
+            self._last_frame_id = None
+            self.set_qml_property("referenceEnabled", False)
+            self.set_qml_property("refTag", "")
+            self.invoke_qml_method("resetAll")
+
+        @self.on_event("set_reference_mode")
+        def _set_reference_mode(data: Dict[str, Any]):
+            self._ref_mode = ReferenceMode(data["mode"])
+            self._ref_seq = data["seq"]
+            self._reference = None
+            self.invoke_qml_method("clearGhost")
+            self.set_qml_property("referenceEnabled", self._ref_mode != ReferenceMode.OFF)
+            self._show_tag(mode_tag(self._ref_mode))
+
+        @self.on_event("reference_lap")
+        def _reference_lap(data: Dict[str, Any]):
+            # OverlaysMgr drops stale results too, but its check and its unicast are not atomic
+            if data["seq"] != self._ref_seq:
+                self.logger.debug("%s | Dropping stale reference lap (seq %d, now %d)",
+                                  self.OVERLAY_ID, data["seq"], self._ref_seq)
+                return
+            rsp = data["rsp"]
+            if rsp.get("ok") is True:
+                self._reference = build_reference(rsp["data"])
+                self._show_tag(self._reference.tag)
+            else:
+                self.logger.info("%s | Reference lap unavailable: %s", self.OVERLAY_ID, rsp)
+                self._show_tag(failure_tag(self._ref_mode, rsp))
+
+    def _show_tag(self, tag: str):
+        self.set_qml_property("refTag", tag)
+        self.invoke_qml_method("flashTag")

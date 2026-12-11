@@ -439,16 +439,14 @@ class OverlaysMgr:
         self._session_uid = uid
 
     def _reset_reference(self, is_tt: bool):
-        """New session: record whether it is Time Trial and put the reference mode back to off."""
+        """New session: record whether it is Time Trial, put the reference mode back to off and reset the input
+        overlay. The seq bump makes any fetch still in flight stale."""
         with self._ref_lock:
             self._is_tt = is_tt
-            if self._ref_mode == ReferenceMode.OFF:
-                return
             self._ref_mode = ReferenceMode.OFF
             self._ref_seq += 1
             seq = self._ref_seq
-        self.window_manager.unicast_event(
-            OverlayId.INPUT_TELEMETRY, "set_reference_mode", {"mode": ReferenceMode.OFF, "seq": seq})
+        self.window_manager.unicast_event(OverlayId.INPUT_TELEMETRY, "session_reset", {"seq": seq})
 
     def _handle_in_menu_status(self, data: Dict[str, Any]):
         """Hide overlays when backend reports in-menu state; restore when session resumes."""

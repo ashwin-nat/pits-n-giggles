@@ -9,7 +9,8 @@ OverlayWindow {
 
     property real scaleFactor: 1.0
     readonly property int baseWidth: 450
-    readonly property int baseHeight: 120
+    readonly property int tagHeaderHeight: 24   // strip above the chart for the reference tag
+    readonly property int baseHeight: 120 + tagHeaderHeight
 
     width: baseWidth * scaleFactor
     height: baseHeight * scaleFactor
@@ -31,6 +32,16 @@ OverlayWindow {
     property real revLightsSmoothed: 0
     property real smoothingFactor:  0.2
 
+    // Reference lap ghost (NaN = no ghost sample)
+    property bool referenceEnabled: false
+    property string refTag: ""
+    property bool tagFlashing: false
+    property real ghostAlpha: 0.5
+    property real ghostLineWidth: 1.5
+    property real ghostThrottleSmoothed: NaN
+    property real ghostBrakeSmoothed:    NaN
+    property real ghostSteeringSmoothed: NaN
+
 
     // ----------------------------------------------------------
     // HISTORY - fixed-size circular buffer (Float32Array x 3)
@@ -40,6 +51,9 @@ OverlayWindow {
     property var throttleHistory: null
     property var brakeHistory:    null
     property var steeringHistory: null
+    property var ghostThrottleHistory: null
+    property var ghostBrakeHistory:    null
+    property var ghostSteeringHistory: null
     property int maxHistoryLength: 175
     property int historyHead:  0
     property int historyCount: 0
@@ -48,22 +62,71 @@ OverlayWindow {
         throttleHistory = new Float32Array(maxHistoryLength)
         brakeHistory    = new Float32Array(maxHistoryLength)
         steeringHistory = new Float32Array(maxHistoryLength)
+        ghostThrottleHistory = new Float32Array(maxHistoryLength).fill(NaN)
+        ghostBrakeHistory    = new Float32Array(maxHistoryLength).fill(NaN)
+        ghostSteeringHistory = new Float32Array(maxHistoryLength).fill(NaN)
         historyHead  = 0
         historyCount = 0
+    }
+
+    function clearGhost() {
+        if (ghostThrottleHistory) {
+            ghostThrottleHistory.fill(NaN)
+            ghostBrakeHistory.fill(NaN)
+            ghostSteeringHistory.fill(NaN)
+        }
+        ghostThrottleSmoothed = NaN
+        ghostBrakeSmoothed    = NaN
+        ghostSteeringSmoothed = NaN
+        canvas.requestPaint()
+    }
+
+    // New session: empty trace, no ghost, no tag
+    function resetAll() {
+        _resetHistory()
+        throttleSmoothed  = 0
+        brakeSmoothed     = 0
+        steeringSmoothed  = 0
+        revLightsSmoothed = 0
+        ghostThrottleSmoothed = NaN
+        ghostBrakeSmoothed    = NaN
+        ghostSteeringSmoothed = NaN
+        tagTimer.stop()
+        tagFlashing = false
+        canvas.requestPaint()
+    }
+
+    // Big tag in the middle of the graph, shrinking into the header strip after 2 s
+    function flashTag() {
+        tagFlashing = true
+        tagTimer.restart()
+    }
+
+    // EMA that restarts after a gap: a NaN sample resets it, the next valid one starts fresh
+    function _ghostEma(prev, x) {
+        if (isNaN(x)) return NaN
+        if (isNaN(prev)) return x
+        return prev * smoothingFactor + x * (1 - smoothingFactor)
     }
 
     Component.onCompleted:     _resetHistory()
     onMaxHistoryLengthChanged: _resetHistory()
 
-    function updateTelemetry(throttle, brake, steering, revPct) {
+    function updateTelemetry(throttle, brake, steering, revPct, ghostThrottle, ghostBrake, ghostSteering) {
         throttleSmoothed = throttleSmoothed * smoothingFactor + throttle * (1 - smoothingFactor)
         brakeSmoothed    = brakeSmoothed    * smoothingFactor + brake * (1 - smoothingFactor)
         steeringSmoothed = steeringSmoothed * smoothingFactor + steering * (1 - smoothingFactor)
         revLightsSmoothed = revLightsSmoothed * smoothingFactor + revPct * (1 - smoothingFactor)
+        ghostThrottleSmoothed = _ghostEma(ghostThrottleSmoothed, ghostThrottle)
+        ghostBrakeSmoothed    = _ghostEma(ghostBrakeSmoothed, ghostBrake)
+        ghostSteeringSmoothed = _ghostEma(ghostSteeringSmoothed, ghostSteering)
 
         throttleHistory[historyHead] = throttleSmoothed
         brakeHistory[historyHead]    = brakeSmoothed
         steeringHistory[historyHead] = steeringSmoothed
+        ghostThrottleHistory[historyHead] = ghostThrottleSmoothed
+        ghostBrakeHistory[historyHead]    = ghostBrakeSmoothed
+        ghostSteeringHistory[historyHead] = ghostSteeringSmoothed
         historyHead = (historyHead + 1) % maxHistoryLength
         if (historyCount < maxHistoryLength) historyCount++
 
@@ -108,6 +171,7 @@ OverlayWindow {
                 id: mainLayout
                 anchors.fill: parent
                 anchors.margins: 8
+                anchors.topMargin: 8 + root.tagHeaderHeight
                 spacing: 10   // tighter spacing between chart and bars
 
             //----------------------------------------------------------------
@@ -196,36 +260,37 @@ OverlayWindow {
                             ctx.closePath()
                             ctx.fill()
 
-                            // --- THROTTLE LINE ---
-                            ctx.strokeStyle = root.throttleColor
-                            ctx.lineWidth = 2
-                            ctx.beginPath()
-                            for (let t2=0; t2<len; t2++) {
-                                let yT2 = height - (root.throttleHistory[(start + t2) % root.maxHistoryLength]/100)*height
-                                if (t2===0) ctx.moveTo(0,yT2)
-                                else ctx.lineTo(t2*spacing, yT2)
+                            // y = base - v * k. A NaN sample lifts the pen; the next valid one starts a new path
+                            function strokeSeries(hist, color, alpha, lineWidth, base, k) {
+                                ctx.strokeStyle = Qt.rgba(color.r, color.g, color.b, alpha)
+                                ctx.lineWidth = lineWidth
+                                ctx.beginPath()
+                                let penDown = false
+                                for (let i = 0; i < len; i++) {
+                                    let v = hist[(start + i) % root.maxHistoryLength]
+                                    if (isNaN(v)) {
+                                        penDown = false
+                                        continue
+                                    }
+                                    let y = base - v * k
+                                    if (penDown) ctx.lineTo(i * spacing, y)
+                                    else ctx.moveTo(i * spacing, y)
+                                    penDown = true
+                                }
+                                ctx.stroke()
                             }
-                            ctx.stroke()
+                            let pedalK = height / 100        // 0..100 from the bottom edge
+                            let steerK = height / 200        // -100..100 around the centre line
 
-                            // --- BRAKE LINE ---
-                            ctx.strokeStyle = root.brakeColor
-                            ctx.beginPath()
-                            for (let b2=0; b2<len; b2++) {
-                                let yB2 = height - (root.brakeHistory[(start + b2) % root.maxHistoryLength]/100)*height
-                                if (b2===0) ctx.moveTo(0,yB2)
-                                else ctx.lineTo(b2*spacing, yB2)
-                            }
-                            ctx.stroke()
+                            // --- GHOST LINES (reference lap, behind the live ones) ---
+                            strokeSeries(root.ghostBrakeHistory,    root.brakeColor,    root.ghostAlpha, root.ghostLineWidth, height, pedalK)
+                            strokeSeries(root.ghostThrottleHistory, root.throttleColor, root.ghostAlpha, root.ghostLineWidth, height, pedalK)
+                            strokeSeries(root.ghostSteeringHistory, root.steeringColor, root.ghostAlpha, root.ghostLineWidth, height / 2, steerK)
 
-                            // --- STEERING LINE ---
-                            ctx.strokeStyle = root.steeringColor
-                            ctx.beginPath()
-                            for (let s=0; s<len; s++) {
-                                let yS = height/2 - (root.steeringHistory[(start + s) % root.maxHistoryLength]/100)*(height/2)
-                                if (s===0) ctx.moveTo(0,yS)
-                                else ctx.lineTo(s*spacing, yS)
-                            }
-                            ctx.stroke()
+                            // --- LIVE LINES ---
+                            strokeSeries(root.throttleHistory, root.throttleColor, 1, 2, height, pedalK)
+                            strokeSeries(root.brakeHistory,    root.brakeColor,    1, 2, height, pedalK)
+                            strokeSeries(root.steeringHistory, root.steeringColor, 1, 2, height / 2, steerK)
                         }
                     }
                 }
@@ -247,6 +312,15 @@ OverlayWindow {
                         color: "#202020"
                         border.color: root.brakeColor
                         clip: true
+
+                        // Reference level, behind the live fill
+                        Rectangle {
+                            visible: !isNaN(root.ghostBrakeSmoothed)
+                            anchors.bottom: parent.bottom
+                            width: parent.width
+                            height: isNaN(root.ghostBrakeSmoothed) ? 0 : (root.ghostBrakeSmoothed / 100) * parent.height
+                            color: Qt.rgba(root.brakeColor.r, root.brakeColor.g, root.brakeColor.b, root.ghostAlpha)
+                        }
 
                         Rectangle {
                             anchors.bottom: parent.bottom
@@ -274,6 +348,15 @@ OverlayWindow {
                         border.color: root.throttleColor
                         clip: true
 
+                        // Reference level, behind the live fill
+                        Rectangle {
+                            visible: !isNaN(root.ghostThrottleSmoothed)
+                            anchors.bottom: parent.bottom
+                            width: parent.width
+                            height: isNaN(root.ghostThrottleSmoothed) ? 0 : (root.ghostThrottleSmoothed / 100) * parent.height
+                            color: Qt.rgba(root.throttleColor.r, root.throttleColor.g, root.throttleColor.b, root.ghostAlpha)
+                        }
+
                         Rectangle {
                             anchors.bottom: parent.bottom
                             width: parent.width
@@ -291,6 +374,38 @@ OverlayWindow {
                         }
                     }
                 }
+            }
+
+            // Reference tag: large over the middle of the chart while flashing, then small in the header strip,
+            // centred over the chart. Hidden after the flash when the reference is off.
+            Text {
+                id: refTagText
+                readonly property real centreX: mainLayout.x + graphArea.x + graphArea.width / 2
+                readonly property real flashCentreY: mainLayout.y + graphArea.y + graphArea.height / 2
+                readonly property real headerCentreY: (mainLayout.y - 2) / 2
+                text: root.refTag
+                font.pixelSize: 20
+                font.bold: true
+                font.family: "Formula1"
+                color: "#E0E0E0"
+                style: Text.Outline
+                styleColor: "#000000"
+                transformOrigin: Item.Center
+                scale: root.tagFlashing ? 1.0 : 0.8
+                x: centreX - width / 2
+                y: (root.tagFlashing ? flashCentreY : headerCentreY) - height / 2
+                opacity: root.refTag !== "" && (root.tagFlashing || root.referenceEnabled) ? 1 : 0
+                visible: opacity > 0
+
+                Behavior on scale   { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                Behavior on y       { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                Behavior on opacity { NumberAnimation { duration: 200 } }
+            }
+
+            Timer {
+                id: tagTimer
+                interval: 2000
+                onTriggered: root.tagFlashing = false
             }
         }
     }
