@@ -116,6 +116,34 @@ OverlayWindow {
             color: Qt.rgba(1, 1, 1, 0.28)
         }
 
+        // --- Track road: world-metre geometry placed by one per-frame affine, under the glows and cars ---
+        // The layer has no size and sits at (0, 0), so it shares the 300x300 radar space of the car pool.
+        Item {
+            id: trackLayer
+            visible: root.hasTrack && root.showTrack
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(root.trackXform[0], root.trackXform[1], 0, root.trackXform[4],
+                                     root.trackXform[2], root.trackXform[3], 0, root.trackXform[5],
+                                     0, 0, 1, 0,
+                                     0, 0, 0, 1)
+            }
+            Shape {
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {     // road surface; WindingFill unions the per-span quads (correct at crossovers)
+                    fillColor: Qt.rgba(1, 1, 1, 0.06)
+                    strokeColor: "transparent"
+                    fillRule: ShapePath.WindingFill
+                    PathMultiline { paths: root.roadPolys }
+                }
+                ShapePath {     // white lines, width in metres
+                    fillColor: "transparent"
+                    strokeColor: Qt.rgba(1, 1, 1, 0.55)
+                    strokeWidth: 0.3
+                    PathMultiline { paths: root.edgePolys }
+                }
+            }
+        }
+
         // --- Sector glows — pre-baked images, GPU opacity fade (scene graph) ---
         Image {
             anchors.fill: parent
