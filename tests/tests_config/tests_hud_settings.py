@@ -91,6 +91,7 @@ _DEFAULTS = {
     "track_radar_overlay_toggle_udp_action_code": None,
     "track_radar_idle_opacity": 30,
     "track_radar_range_m": 25,
+    "track_radar_show_track": True,
     "show_hud_overlay": True,
     "hud_overlay_toggle_udp_action_code": None,
     "show_circuit_info": True,
