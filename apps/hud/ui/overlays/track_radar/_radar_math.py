@@ -22,6 +22,7 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
+import math
 from typing import NamedTuple
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
@@ -60,6 +61,14 @@ def car_px(formula_type: str, range_m: float) -> tuple[float, float]:
     return round(dims.width_m * px_per_m, 1), round(dims.length_m * px_per_m, 1)
 
 
+def relative_position(dx: float, dz: float, ref_yaw: float) -> tuple[float, float]:
+    """Rotate a world offset from the reference car into its frame: (rel_x right, rel_z forward)."""
+    cos_yaw = math.cos(-ref_yaw)
+    sin_yaw = math.sin(-ref_yaw)
+    # Swap axes: use Z as the primary forward axis
+    return dz * sin_yaw + dx * cos_yaw, dz * cos_yaw - dx * sin_yaw
+
+
 def to_radar_coords(rel_x: float, rel_z: float, range_m: float) -> tuple[float, float]:
     # Match legacy QML projection exactly:
     #   radarArea.center + local offset where radarArea was inset in 300x300 root.
@@ -67,3 +76,16 @@ def to_radar_coords(rel_x: float, rel_z: float, range_m: float) -> tuple[float, 
     center = _RADAR_BASE_WIDTH / 2
     scale = (_RADAR_AREA_PX / 2) / range_m
     return center - rel_x * scale, center - rel_z * scale
+
+
+def world_to_radar_affine(ref_x: float, ref_z: float, ref_yaw: float, range_m: float
+                          ) -> tuple[float, float, float, float, float, float]:
+    """(m11, m12, m21, m22, tx, ty) mapping world (x, z) to radar pixels, matching to_radar_coords."""
+    center = _RADAR_BASE_WIDTH / 2
+    k = (_RADAR_AREA_PX / 2) / range_m
+    c = math.cos(ref_yaw)
+    s = math.sin(ref_yaw)
+    return (-k * c, k * s,
+            -k * s, -k * c,
+            center + k * (c * ref_x - s * ref_z),
+            center + k * (c * ref_z + s * ref_x))

@@ -33,7 +33,7 @@ from ...hf_types import DriverMotionInfo, LiveSessionMotionInfo
 from ..base.base_overlay import BaseOverlay
 from ..base.overlay_settings import Note, OverlaySetting, Slider
 from ._glow_provider import RadarGlowImageProvider
-from ._radar_math import _RADAR_AREA_RATIO, car_px, to_radar_coords
+from ._radar_math import _RADAR_AREA_RATIO, car_px, relative_position, to_radar_coords
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -197,9 +197,6 @@ class TrackRadarOverlay(BaseOverlay):
         ref_pos = ref_driver.car_motion.world_position
         ref_yaw = ref_driver.car_motion.orientation.yaw
 
-        cos_yaw = math.cos(-ref_yaw)
-        sin_yaw = math.sin(-ref_yaw)
-
         for driver in session.motion_data:
             if not driver.car_motion:
                 # Can be none if the motion packet has not arrived by then
@@ -209,9 +206,7 @@ class TrackRadarOverlay(BaseOverlay):
             dx = pos.x - ref_pos.x
             dz = pos.z - ref_pos.z
 
-            # Swap axes: use Z as the primary forward axis
-            rel_x = dz * sin_yaw + dx * cos_yaw  # Right
-            rel_z = dz * cos_yaw - dx * sin_yaw  # Forward
+            rel_x, rel_z = relative_position(dx, dz, ref_yaw)  # right, forward
 
             driver_yaw = driver.car_motion.orientation.yaw
             rel_heading = math.degrees(driver_yaw - ref_yaw)
