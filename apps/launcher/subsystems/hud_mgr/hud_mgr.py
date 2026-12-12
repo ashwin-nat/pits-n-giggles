@@ -524,6 +524,7 @@ class HudAppMgr(PngAppMgrBase):
                 # radar range must restart the HUD, or its next lock writes the old range back.
                 "track_radar_idle_opacity",
                 "track_radar_range_m",
+                "track_radar_show_track",
                 "circuit_info_length",
                 "circuit_info_minimal",
                 "pu_display_harvest_info",

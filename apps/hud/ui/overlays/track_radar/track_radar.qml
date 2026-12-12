@@ -31,6 +31,13 @@ OverlayWindow {
 
     // Single property write per frame — flat array [x, y, heading, inRange, ...] stride 4
     property var carData: []
+
+    // Track road, pushed once per circuit; trackXform is the per-frame world-to-radar affine (m11 m12 m21 m22 tx ty)
+    property var trackXform: [1, 0, 0, 1, 0, 0]
+    property var roadPolys: []
+    property var edgePolys: []
+    property bool hasTrack: false
+    property bool showTrack: true
     readonly property int maxCars: 22
 
     onCarDataChanged: {

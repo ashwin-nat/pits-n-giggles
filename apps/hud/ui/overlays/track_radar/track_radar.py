@@ -26,14 +26,17 @@ import math
 from pathlib import Path
 from typing import List, Optional, final
 
+from PySide6.QtCore import QPointF
+
 from lib.config import OverlayId, PngSettings
 from lib.logger import PngLogger
+from lib.track_geometry import Point, TrackEdges, TrackGeometryDatabase
 
-from ...hf_types import DriverMotionInfo, LiveSessionMotionInfo
+from ...hf_types import DriverMotionInfo, HudOverlayData, LiveSessionMotionInfo
 from ..base.base_overlay import BaseOverlay
-from ..base.overlay_settings import Note, OverlaySetting, Slider
+from ..base.overlay_settings import Note, OverlaySetting, Slider, Toggle
 from ._glow_provider import RadarGlowImageProvider
-from ._radar_math import _RADAR_AREA_RATIO, car_px, relative_position, to_radar_coords
+from ._radar_math import _RADAR_AREA_RATIO, car_px, relative_position, to_radar_coords, world_to_radar_affine
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -53,8 +56,12 @@ class TrackRadarOverlay(BaseOverlay):
     def __init__(self, settings: PngSettings, logger: PngLogger):
         self.idle_opacity = settings.HUD.track_radar_idle_opacity
         self.radar_range_m: float = float(settings.HUD.track_radar_range_m)
+        self.show_track: bool = settings.HUD.track_radar_show_track
+        self._track_db = TrackGeometryDatabase(Path(__file__).parents[5] / "assets/track-data")
+        self._circuit_num: Optional[int] = None
         super().__init__(settings, logger)
         self.subscribe_hf(LiveSessionMotionInfo)
+        self.subscribe_hf(HudOverlayData)
 
     @final
     def pre_setup(self):
@@ -69,6 +76,7 @@ class TrackRadarOverlay(BaseOverlay):
         self._set_idle_opacity_property(self.idle_opacity)
         self.set_qml_property("radarAreaRatio", _RADAR_AREA_RATIO)
         self._apply_radar_range_to_qml()
+        self.set_qml_property("showTrack", self.show_track)
 
     @final
     def set_opacity(self, opacity: int):
@@ -86,19 +94,21 @@ class TrackRadarOverlay(BaseOverlay):
 
     @final
     def custom_popover_settings(self) -> List[OverlaySetting]:
-        """Idle opacity (noted when ignored) and range."""
+        """Idle opacity (noted when ignored), range and track edges."""
         return [
             Slider.for_config_field("track_radar_idle_opacity", "Idle opacity", "%",
                                     value=lambda: self.idle_opacity, on_change=self.set_idle_opacity),
             Note(text=self._idle_ignored_note, visible=lambda: self.idle_opacity > self.opacity),
             Slider.for_config_field("track_radar_range_m", "Range", " m",
                                     value=lambda: round(self.radar_range_m), on_change=self.set_radar_range),
+            Toggle.for_config_field("track_radar_show_track", "Show track edges", value=lambda: self.show_track),
         ]
 
     @final
     def on_settings_changed(self, settings: PngSettings):
         self.set_idle_opacity(settings.HUD.track_radar_idle_opacity)
         self.set_radar_range(settings.HUD.track_radar_range_m)
+        self.set_show_track(settings.HUD.track_radar_show_track)
 
     def _idle_ignored_note(self) -> str:
         against = "the radar's opacity override" if self.config.opacity_override.enabled else "the global opacity"
@@ -113,6 +123,13 @@ class TrackRadarOverlay(BaseOverlay):
         """Set the distance in metres the radar's edge represents."""
         self.radar_range_m = float(range_m)
         self._apply_radar_range_to_qml()
+
+    def set_show_track(self, show: bool):
+        """Show or hide the road. Turning it on reloads the current circuit's geometry on the next frame."""
+        if show and not self.show_track:
+            self._circuit_num = None
+        self.show_track = show
+        self.set_qml_property("showTrack", show)
 
     @final
     def render_frame(self):
@@ -136,6 +153,45 @@ class TrackRadarOverlay(BaseOverlay):
         self.set_qml_property("carOnLeft",  car_on_left)
         self.set_qml_property("carOnRight", car_on_right)
         self.set_qml_property("carData",    car_data)
+
+        if self.show_track:
+            self._update_track(ref_driver)
+
+    def _update_track(self, ref_driver: DriverMotionInfo):
+        """Reload the road when the circuit changes, then place it for this frame."""
+        hud = self.get_latest_hf_data(HudOverlayData)
+        if hud and hud.circuit_num != self._circuit_num:
+            self._circuit_num = hud.circuit_num
+            self._push_track(self._track_db.get(hud.circuit_num))
+        pos = ref_driver.car_motion.world_position
+        yaw = ref_driver.car_motion.orientation.yaw
+        self.set_qml_property("trackXform", list(world_to_radar_affine(pos.x, pos.z, yaw, self.radar_range_m)))
+
+    def _push_track(self, edges: Optional[TrackEdges]):
+        """Send the road as polygons in world metres, or clear it when the circuit has no geometry."""
+        if edges is None:
+            self.set_qml_property("hasTrack", False)
+            self.set_qml_property("roadPolys", [])
+            self.set_qml_property("edgePolys", [])
+            return
+        self.set_qml_property("roadPolys", self._road_polys(edges.left, edges.right))
+        self.set_qml_property("edgePolys", self._edge_polys(edges.left, edges.right))
+        self.set_qml_property("hasTrack", True)
+
+    @staticmethod
+    def _edge_polys(left: List[Point], right: List[Point]) -> List[List[QPointF]]:
+        """The two white lines as closed polylines (first point repeated so the stroke closes)."""
+        return [[QPointF(p.x, p.z) for p in (*side, side[0])] for side in (left, right)]
+
+    @staticmethod
+    def _road_polys(left: List[Point], right: List[Point]) -> List[List[QPointF]]:
+        """One quad per span, all wound the same way so WindingFill unions them (correct at crossovers)."""
+        n = len(left)
+        polys = []
+        for i in range(n):
+            j = (i + 1) % n
+            polys.append([QPointF(p.x, p.z) for p in (left[i], left[j], right[j], right[i])])
+        return polys
 
     def _compute_radar_frame(self, driver_list: list) -> tuple[bool, bool, bool, list]:
         """Compute per-frame radar state from relative driver positions."""
