@@ -18,6 +18,7 @@
 # AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
 # pylint: skip-file
 
 import math
@@ -118,6 +119,20 @@ def test_smooth_is_closed():
 def test_missing_file(tmp_path):
     """get() returns None when there is no c<n>.npz for the circuit."""
     assert TrackGeometryDatabase(tmp_path).get(7) is None
+
+
+@allure.story("Lookup")
+@allure.title("No circuit gives no edges")
+def test_no_circuit(tmp_path):
+    """
+    get(None) returns None without touching the cache. The HUD sees circuit_num None while a new session's
+    circuit has not arrived yet.
+    """
+    _write_npz(tmp_path / "c7.npz")
+    db = TrackGeometryDatabase(tmp_path)
+
+    assert db.get(None) is None
+    assert db.get(7) is not None
 
 
 @allure.story("Lookup")

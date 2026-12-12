@@ -69,7 +69,7 @@ def smooth_closed(points: List[Point], per_gate: int = POINTS_PER_GATE) -> List[
 class TrackGeometryDatabase:
     """Loads c<n>.npz from track_dir on demand; caches by circuit number, misses included.
 
-    get() returns None for a missing file or another format version.
+    get() returns None for no circuit, a missing file or another format version.
     A file that exists but cannot be read raises.
     """
 
@@ -77,8 +77,10 @@ class TrackGeometryDatabase:
         self._track_dir = Path(track_dir)
         self._cache: Dict[int, Optional[TrackEdges]] = {}
 
-    def get(self, circuit_num: int) -> Optional[TrackEdges]:
-        """The smoothed edges for circuit_num, or None when there are none to draw."""
+    def get(self, circuit_num: Optional[int]) -> Optional[TrackEdges]:
+        """The smoothed edges for circuit_num, or None when there are none to draw (circuit_num None included)."""
+        if circuit_num is None:
+            return None
         if circuit_num not in self._cache:
             self._cache[circuit_num] = self._load(circuit_num)
         return self._cache[circuit_num]

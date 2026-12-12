@@ -23,6 +23,7 @@
 import math
 import os
 import sys
+from pathlib import Path
 
 import allure
 import pytest
@@ -30,11 +31,22 @@ import pytest
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from apps.hud.ui.overlays.track_radar._radar_math import (
-    _RADAR_BASE_WIDTH, relative_position, to_radar_coords, world_to_radar_affine)
+    _RADAR_BASE_WIDTH, edge_loops, relative_position, road_quads, to_radar_coords, world_to_radar_affine)
+from lib.track_geometry import Point, TrackGeometryDatabase
 
 pytestmark = [allure.epic("HUD"), allure.feature("Track radar projection")]
 
 CENTER = _RADAR_BASE_WIDTH / 2
+TRACK_DIR = Path(__file__).resolve().parents[1] / "assets" / "track-data"
+SHIPPED = sorted(p.name for p in TRACK_DIR.glob("c*.npz"))
+
+
+def _ring(n: int, radius: float) -> list:
+    return [Point(radius * math.cos(2 * math.pi * i / n), radius * math.sin(2 * math.pi * i / n)) for i in range(n)]
+
+
+def _signed_area(poly) -> float:
+    return 0.5 * sum(a.x * b.z - b.x * a.z for a, b in zip(poly, (*poly[1:], poly[0])))
 
 
 def _apply(affine, x: float, z: float) -> tuple:
@@ -75,3 +87,46 @@ def test_affine_is_not_a_reflection(yaw):
     """The determinant is k squared. Expected: positive, so the road is not mirrored against the cars."""
     m11, m12, m21, m22, _, _ = world_to_radar_affine(10.0, 20.0, yaw, 25.0)
     assert m11 * m22 - m12 * m21 > 0
+
+
+@allure.story("Road polygons")
+@allure.title("Edge lines are two closed loops")
+def test_edge_loops_are_closed():
+    """Each side comes back with its first point repeated at the end, so the stroke closes. Expected: n + 1 points,
+    last equal to first, left before right."""
+    left, right = _ring(8, 100.0), _ring(8, 110.0)
+
+    loops = edge_loops(left, right)
+
+    assert loops == [[*left, left[0]], [*right, right[0]]]
+
+
+@allure.story("Road polygons")
+@allure.title("Road quads cover every span and wrap at the end")
+def test_road_quads_wrap():
+    """One quad per span in the order (L_i, L_i+1, R_i+1, R_i). Expected: n quads, the last joining point n-1 back
+    to point 0."""
+    left, right = _ring(6, 100.0), _ring(6, 110.0)
+
+    quads = road_quads(left, right)
+
+    assert len(quads) == 6
+    assert quads[0] == (left[0], left[1], right[1], right[0])
+    assert quads[-1] == (left[5], left[0], right[0], right[5])
+
+
+@allure.story("Road polygons")
+@allure.title("Every road quad of {file_name} winds the same way")
+@pytest.mark.parametrize("file_name", SHIPPED)
+def test_shipped_road_quads_wind_one_way(file_name):
+    """
+    WindingFill unions the quads only while all wind the same way; a flipped quad would cut a hole where it
+    overlaps a neighbour (crossovers included). Expected: every quad's signed area has the same sign, none zero.
+    """
+    edges = TrackGeometryDatabase(TRACK_DIR).get(int(file_name[1:-len(".npz")]))
+    assert edges is not None
+
+    areas = [_signed_area(q) for q in road_quads(edges.left, edges.right)]
+
+    flipped = [i for i, a in enumerate(areas) if (a > 0) != (areas[0] > 0) or a == 0]
+    assert not flipped, f"{len(flipped)} of {len(areas)} quads wind the other way, first at span {flipped[0]}"

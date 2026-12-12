@@ -23,7 +23,9 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 import math
-from typing import NamedTuple
+from typing import List, NamedTuple, Tuple
+
+from lib.track_geometry import Point
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
@@ -89,3 +91,15 @@ def world_to_radar_affine(ref_x: float, ref_z: float, ref_yaw: float, range_m: f
             -k * s, -k * c,
             center + k * (c * ref_x - s * ref_z),
             center + k * (c * ref_z + s * ref_x))
+
+
+def edge_loops(left: List[Point], right: List[Point]) -> List[List[Point]]:
+    """The two white lines as closed polylines: each side with its first point repeated at the end."""
+    return [[*side, side[0]] for side in (left, right)]
+
+
+def road_quads(left: List[Point], right: List[Point]) -> List[Tuple[Point, Point, Point, Point]]:
+    """One quad per span (L_i, L_i+1, R_i+1, R_i), wrapping at the end. All wind the same way, so WindingFill
+    unions them, including where the road crosses itself."""
+    n = len(left)
+    return [(left[i], left[(i + 1) % n], right[(i + 1) % n], right[i]) for i in range(n)]

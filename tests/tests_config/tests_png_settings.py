@@ -204,6 +204,7 @@ _OWNED.update({field: not getattr(PngSettings().HUD, field) for field in (
     "timing_tower_relative_best_last_lap",
     "timing_tower_combined_tl_pens",
     "circuit_info_minimal",
+    "track_radar_show_track",
     "pu_display_harvest_info",
     "fuel_info_show_title",
     "lap_times_show_title",
