@@ -104,14 +104,13 @@ def test_edge_loops_are_closed():
 @allure.story("Road polygons")
 @allure.title("Road quads cover every span and wrap at the end")
 def test_road_quads_wrap():
-    """One quad per span in the order (L_i, L_i+1, R_i+1, R_i). Expected: n quads, the last joining point n-1 back
-    to point 0."""
+    """One quad per span in the order (L_i, L_i+1, R_i+1, R_i). Expected: exactly these n quads, the last joining
+    point n-1 back to point 0."""
     left, right = _ring(6, 100.0), _ring(6, 110.0)
 
     quads = road_quads(left, right)
 
-    assert len(quads) == 6
-    assert quads[0] == (left[0], left[1], right[1], right[0])
+    assert quads == [(left[i], left[(i + 1) % 6], right[(i + 1) % 6], right[i]) for i in range(6)]
     assert quads[-1] == (left[5], left[0], right[0], right[5])
 
 

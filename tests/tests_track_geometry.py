@@ -99,6 +99,25 @@ def test_smooth_passes_through_inputs(per_gate):
 
 
 @allure.story("Smoothing")
+@allure.title("Mid-span samples are the Catmull-Rom midpoint")
+def test_smooth_midpoint_matches_catmull_rom():
+    """
+    At t = 0.5 a Catmull-Rom span through p1 and p2 is (-p0 + 9 p1 + 9 p2 - p3) / 16. Checked on an irregular loop
+    so a no-op smoother (repeating each input point) cannot pass. Expected: every span's middle sample matches.
+    """
+    points = [Point(0.0, 0.0), Point(10.0, 0.0), Point(15.0, 5.0), Point(12.0, 14.0), Point(3.0, 12.0),
+              Point(-4.0, 6.0)]
+    n = len(points)
+
+    out = smooth_closed(points, per_gate=4)
+
+    for i in range(n):
+        p0, p1, p2, p3 = points[(i - 1) % n], points[i], points[(i + 1) % n], points[(i + 2) % n]
+        expected = Point((-p0.x + 9 * p1.x + 9 * p2.x - p3.x) / 16, (-p0.z + 9 * p1.z + 9 * p2.z - p3.z) / 16)
+        assert out[i * 4 + 2] == pytest.approx(expected)
+
+
+@allure.story("Smoothing")
 @allure.title("Smoothing is closed: rotating the input rotates the output")
 def test_smooth_is_closed():
     """
