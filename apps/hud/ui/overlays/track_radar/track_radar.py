@@ -59,6 +59,7 @@ class TrackRadarOverlay(BaseOverlay):
         self.show_track: bool = settings.HUD.track_radar_show_track
         self._track_db = TrackGeometryDatabase(Path(__file__).parents[5] / "assets/track-data")
         self._circuit_num: Optional[int] = None
+        self._has_track: bool = False
         super().__init__(settings, logger)
         self.subscribe_hf(LiveSessionMotionInfo)
         self.subscribe_hf(HudOverlayData)
@@ -163,12 +164,15 @@ class TrackRadarOverlay(BaseOverlay):
         if hud and hud.circuit_num != self._circuit_num:
             self._circuit_num = hud.circuit_num
             self._push_track(self._track_db.get(hud.circuit_num))
+        if not self._has_track:
+            return
         pos = ref_driver.car_motion.world_position
         yaw = ref_driver.car_motion.orientation.yaw
         self.set_qml_property("trackXform", list(world_to_radar_affine(pos.x, pos.z, yaw, self.radar_range_m)))
 
     def _push_track(self, edges: Optional[TrackEdges]):
         """Send the road as polygons in world metres, or clear it when the circuit has no geometry."""
+        self._has_track = edges is not None
         if edges is None:
             self.set_qml_property("hasTrack", False)
             self.set_qml_property("roadPolys", [])
