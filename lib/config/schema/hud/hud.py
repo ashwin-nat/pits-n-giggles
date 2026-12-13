@@ -363,6 +363,17 @@ class HudSettings(ConfigDiffMixin, BaseModel):
             }
         }
     )
+    track_radar_show_track: bool = Field(
+        default=True,
+        description="Draw the track edges under the cars in the track radar",
+        json_schema_extra={
+            "ui": {
+                "type": "check_box",
+                "visible": False,
+                "group": "Track Radar",
+            }
+        }
+    )
 
     # ============== HUD OVERLAY ==============
     show_hud_overlay: bool = overlay_enable_field(description="Enable HUD overlay", group="HUD Overlay",
