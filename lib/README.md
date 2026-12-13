@@ -29,6 +29,7 @@ This directory contains shared code used across multiple apps in the Pits N Gigg
 | `race_analyzer.py` | Post-race analysis utilities |
 | `collisions_analyzer.py` | Collision detection and tracking |
 | `overtake_analyzer.py` | Overtake detection |
+| `track_geometry.py` | Reads the per-layout track edges in `assets/track-data/c<n>.npz` and smooths them into plain-Python point loops |
 | `rolling_history.py` | Rolling window data history |
 | `rate_limiter.py` | Rate limiting for event emissions |
 | `table_differ.py` | Row-granularity diffing of table data for UI patching |
