@@ -20,14 +20,14 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Input overlay reference lap: the lap built from a reference-lap-request reply, its tags and the ghost lookup.
-Qt-free."""
+"""Input overlay reference lap: the lap built from a reference-lap-request reply, its tags, the ghost lookup and the
+look-ahead index. Qt-free."""
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 import math
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from apps.common.constants import ReferenceMode
 from lib.f1_types import F1Utils
@@ -48,13 +48,18 @@ _ERROR_TAGS = {
 
 @dataclass(frozen=True, slots=True)
 class ReferenceLap:
-    """A reference lap on a uniform distance grid: sample i is at i * step_m metres."""
+    """A reference lap on a uniform distance grid (sample i is at i * step_m metres), plus its inputs on a uniform
+    time grid for the look-ahead strip (sample k is at k * period_ms into the lap)."""
     step_m: float
     time_ms: List[float]
     throttle: List[float]
     brake: List[float]
     steering: List[float]
     tag: str
+    period_ms: float
+    ahead_throttle: List[float]
+    ahead_brake: List[float]
+    ahead_steering: List[float]
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
 
@@ -68,9 +73,9 @@ def failure_tag(mode: ReferenceMode, rsp: Dict[str, Any]) -> str:
     """Tag for a failed reference-lap-request reply, e.g. `PB: no lap yet`."""
     return f"{mode.name}: {_ERROR_TAGS.get(rsp.get('error_code'), 'no reply')}"
 
-def build_reference(data: Dict[str, Any]) -> ReferenceLap:
-    """Build the reference from a successful reply's `data`. The tag reads `PB | 01:29.123 L5`,
-    `SB | VER | 01:28.901 L5` or `SB | (you) | 01:28.901 L5`."""
+def build_reference(data: Dict[str, Any], period_ms: float) -> ReferenceLap:
+    """Build the reference from a successful reply's `data`, with look-ahead samples `period_ms` apart.
+    The tag reads `PB | 01:29.123 L5`, `SB | VER | 01:28.901 L5` or `SB | (you) | 01:28.901 L5`."""
     lap = f'{F1Utils.millisecondsToMinutesSecondsMilliseconds(int(data["lap-time-ms"]))} L{data["lap-number"]}'
     mode = ReferenceMode(data["mode"])
     if mode == ReferenceMode.PB:
@@ -79,6 +84,8 @@ def build_reference(data: Dict[str, Any]) -> ReferenceLap:
         tag = f"SB | (you) | {lap}"
     else:
         tag = f"SB | {str(data['driver-name'])[:3].upper()} | {lap}"
+    ahead_t, ahead_b, ahead_s = _resample_by_time(
+        data["time-ms"], (data["throttle"], data["brake"], data["steering"]), float(data["lap-time-ms"]), period_ms)
     return ReferenceLap(
         step_m=float(data["step-m"]),
         time_ms=data["time-ms"],
@@ -86,6 +93,10 @@ def build_reference(data: Dict[str, Any]) -> ReferenceLap:
         brake=data["brake"],
         steering=data["steering"],
         tag=tag,
+        period_ms=period_ms,
+        ahead_throttle=ahead_t,
+        ahead_brake=ahead_b,
+        ahead_steering=ahead_s,
     )
 
 def ghost_at(ref: Optional[ReferenceLap], d: Optional[float], in_pit_lane: bool) -> Tuple[float, float, float]:
@@ -93,13 +104,52 @@ def ghost_at(ref: Optional[ReferenceLap], d: Optional[float], in_pit_lane: bool)
 
     NaN for all three when there is no reference, no distance, or the car is in the pit lane.
     """
-    if ref is None or d is None or in_pit_lane or len(ref.throttle) < 2:
+    if not _has_lookup(ref, d, in_pit_lane):
         return _NO_GHOST
+    i, frac = _grid_pos(ref, d)
+    return _lerp(ref.throttle, i, frac), _lerp(ref.brake, i, frac), _lerp(ref.steering, i, frac)
+
+def ahead_index(ref: Optional[ReferenceLap], d: Optional[float], in_pit_lane: bool) -> float:
+    """Fractional index into the look-ahead arrays for the car at lap distance `d`: the reference's lap time there,
+    in look-ahead samples, wrapped to the array length. NaN in the same cases as `ghost_at`."""
+    if not _has_lookup(ref, d, in_pit_lane) or not ref.ahead_throttle:
+        return math.nan
+    i, frac = _grid_pos(ref, d)
+    return (_lerp(ref.time_ms, i, frac) / ref.period_ms) % len(ref.ahead_throttle)
+
+def _has_lookup(ref: Optional[ReferenceLap], d: Optional[float], in_pit_lane: bool) -> bool:
+    return ref is not None and d is not None and not in_pit_lane and len(ref.throttle) >= 2
+
+def _grid_pos(ref: ReferenceLap, d: float) -> Tuple[int, float]:
+    """(i, frac) on the distance grid for lap distance `d`, clamped to the ends of the lap."""
     pos = d / ref.step_m
     i = min(max(int(pos), 0), len(ref.throttle) - 2)
-    frac = min(max(pos - i, 0.0), 1.0)
-    return (
-        ref.throttle[i] + (ref.throttle[i + 1] - ref.throttle[i]) * frac,
-        ref.brake[i] + (ref.brake[i + 1] - ref.brake[i]) * frac,
-        ref.steering[i] + (ref.steering[i + 1] - ref.steering[i]) * frac,
-    )
+    return i, min(max(pos - i, 0.0), 1.0)
+
+def _lerp(ch: List[float], i: int, frac: float) -> float:
+    return ch[i] + (ch[i + 1] - ch[i]) * frac
+
+def _resample_by_time(time_ms: List[float], channels: Sequence[List[float]], lap_time_ms: float,
+                      period_ms: float) -> List[List[float]]:
+    """Each channel at t = k * period_ms for k in [0, ceil(lap_time_ms / period_ms)), by one forward walk over the
+    increasing (not evenly spaced) `time_ms`. The lap's end blends into its start, so the strip wraps at the line."""
+    times = list(time_ms)
+    chans = [list(ch) for ch in channels]
+    if lap_time_ms > times[-1]:
+        times.append(lap_time_ms)
+        for ch in chans:
+            ch.append(ch[0])
+    out: List[List[float]] = [[] for _ in chans]
+    if len(times) < 2:
+        return out
+    last = len(times) - 2
+    j = 0
+    for k in range(max(1, math.ceil(lap_time_ms / period_ms))):
+        t = k * period_ms
+        while j < last and times[j + 1] <= t:
+            j += 1
+        span = times[j + 1] - times[j]
+        frac = min(max((t - times[j]) / span, 0.0), 1.0) if span > 0 else 0.0
+        for o, ch in zip(out, chans):
+            o.append(_lerp(ch, j, frac))
+    return out

@@ -32,8 +32,8 @@ from lib.logger import PngLogger
 from ...hf_types import InputTelemetryData
 from ..base.base_overlay import BaseOverlay
 from ..base.overlay_settings import OverlaySetting, Slider
-from .reference import (ReferenceLap, build_reference, failure_tag, ghost_at,
-                        mode_tag)
+from .reference import (ReferenceLap, ahead_index, build_reference,
+                        failure_tag, ghost_at, mode_tag)
 
 # -------------------------------------- HELPERS -----------------------------------------------------------------------
 
@@ -104,8 +104,9 @@ class InputTelemetryOverlay(BaseOverlay):
         self._last_frame_id = data.frame_id
 
         ghost_t, ghost_b, ghost_s = ghost_at(self._reference, data.lap_distance, data.in_pit_lane)
+        ahead_idx = ahead_index(self._reference, data.lap_distance, data.in_pit_lane)
         self.invoke_qml_method("updateTelemetry", data.throttle, data.brake, data.steering, data.rev_pct,
-                               ghost_t, ghost_b, ghost_s)
+                               ghost_t, ghost_b, ghost_s, ahead_idx)
 
     def _register_reference_handlers(self):
         """Reference lap and session events from OverlaysMgr. Each carries the seq it belongs to."""
@@ -138,8 +139,11 @@ class InputTelemetryOverlay(BaseOverlay):
                 return
             rsp = data["rsp"]
             if rsp.get("ok") is True:
-                self._reference = build_reference(rsp["data"])
-                self._show_tag(self._reference.tag)
+                # Look-ahead samples at the overlay's sample period, so both sides of "now" share one spacing
+                ref = build_reference(rsp["data"], 1000.0 / self._fps)
+                self._reference = ref
+                self.invoke_qml_method("setLookAhead", ref.ahead_throttle, ref.ahead_brake, ref.ahead_steering)
+                self._show_tag(ref.tag)
             else:
                 self.logger.info("%s | Reference lap unavailable: %s", self.OVERLAY_ID, rsp)
                 self._show_tag(failure_tag(self._ref_mode, rsp))

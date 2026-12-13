@@ -8,7 +8,10 @@ OverlayWindow {
     visible: false
 
     property real scaleFactor: 1.0
-    readonly property int baseWidth: 450
+    readonly property int pastWidth: 450        // window width with no reference
+    readonly property real lookAheadFrac: 1/3   // strip width as a fraction of pastWidth; tune in the sim
+    readonly property int stripWidth: Math.round(pastWidth * lookAheadFrac)
+    readonly property int baseWidth: pastWidth + (referenceEnabled ? stripWidth : 0)
     readonly property int tagHeaderHeight: 24   // strip above the chart for the reference tag
     readonly property int baseHeight: 120 + tagHeaderHeight
 
@@ -41,6 +44,13 @@ OverlayWindow {
     property real ghostThrottleSmoothed: NaN
     property real ghostBrakeSmoothed:    NaN
     property real ghostSteeringSmoothed: NaN
+
+    // Look-ahead: the reference's inputs on a uniform time grid, one sample per overlay frame.
+    // aheadIdx is the fractional index of "now" in them (NaN = nothing to draw)
+    property var aheadThrottle: null
+    property var aheadBrake:    null
+    property var aheadSteering: null
+    property real aheadIdx: NaN
 
 
     // ----------------------------------------------------------
@@ -78,7 +88,42 @@ OverlayWindow {
         ghostThrottleSmoothed = NaN
         ghostBrakeSmoothed    = NaN
         ghostSteeringSmoothed = NaN
+        _clearLookAhead()
         canvas.requestPaint()
+    }
+
+    function setLookAhead(throttle, brake, steering) {
+        aheadThrottle = new Float32Array(throttle)
+        aheadBrake    = new Float32Array(brake)
+        aheadSteering = new Float32Array(steering)
+        stripCanvas.requestPaint()
+    }
+
+    function _clearLookAhead() {
+        aheadThrottle = null
+        aheadBrake    = null
+        aheadSteering = null
+        aheadIdx      = NaN
+        stripCanvas.requestPaint()
+    }
+
+    // Horizontal grid shared by the past graph and the look-ahead strip
+    function drawGrid(ctx, w, h) {
+        ctx.strokeStyle = "#1a1a1a"
+        ctx.lineWidth = 1
+        for (let i = 1; i < 4; i++) {
+            let y = h * i / 4
+            ctx.beginPath()
+            ctx.moveTo(0, y)
+            ctx.lineTo(w, y)
+            ctx.stroke()
+        }
+
+        ctx.strokeStyle = "#2a2a2a"
+        ctx.beginPath()
+        ctx.moveTo(0, h / 2)
+        ctx.lineTo(w, h / 2)
+        ctx.stroke()
     }
 
     // New session: empty trace, no ghost, no tag
@@ -91,6 +136,7 @@ OverlayWindow {
         ghostThrottleSmoothed = NaN
         ghostBrakeSmoothed    = NaN
         ghostSteeringSmoothed = NaN
+        _clearLookAhead()
         tagTimer.stop()
         tagFlashing = false
         canvas.requestPaint()
@@ -112,7 +158,7 @@ OverlayWindow {
     Component.onCompleted:     _resetHistory()
     onMaxHistoryLengthChanged: _resetHistory()
 
-    function updateTelemetry(throttle, brake, steering, revPct, ghostThrottle, ghostBrake, ghostSteering) {
+    function updateTelemetry(throttle, brake, steering, revPct, ghostThrottle, ghostBrake, ghostSteering, aheadIndex) {
         throttleSmoothed = throttleSmoothed * smoothingFactor + throttle * (1 - smoothingFactor)
         brakeSmoothed    = brakeSmoothed    * smoothingFactor + brake * (1 - smoothingFactor)
         steeringSmoothed = steeringSmoothed * smoothingFactor + steering * (1 - smoothingFactor)
@@ -129,8 +175,10 @@ OverlayWindow {
         ghostSteeringHistory[historyHead] = ghostSteeringSmoothed
         historyHead = (historyHead + 1) % maxHistoryLength
         if (historyCount < maxHistoryLength) historyCount++
+        aheadIdx = aheadIndex
 
         canvas.requestPaint()
+        if (referenceEnabled) stripCanvas.requestPaint()
     }
 
 
@@ -175,122 +223,168 @@ OverlayWindow {
                 spacing: 10   // tighter spacing between chart and bars
 
             //----------------------------------------------------------------
-            // GRAPH AREA
+            // TRACE: past graph | look-ahead strip, joined at "now"
             //----------------------------------------------------------------
-                Item {
-                    id: graphArea
-                    Layout.fillWidth: true
+                RowLayout {
+                    id: traceRow
                     Layout.fillHeight: true
+                    spacing: 0
 
-                    // top gradient strip (rev lights)
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        height: 3
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: "transparent" }
-                            GradientStop { position: 0.3; color: Qt.rgba(root.brakeColor.r, root.brakeColor.g, root.brakeColor.b, root.revLightsSmoothed / 100) }
-                            GradientStop { position: 0.7; color: Qt.rgba(root.throttleColor.r, root.throttleColor.g, root.throttleColor.b, root.revLightsSmoothed / 100) }
-                            GradientStop { position: 1.0; color: "transparent" }
+                    Item {
+                        id: graphArea
+                        // Fixed at the no-reference width, so the window's growth all goes to the strip
+                        Layout.preferredWidth: (root.pastWidth - 12 - 2 * mainLayout.anchors.margins
+                                                - mainLayout.spacing - bars.Layout.preferredWidth)
+                        Layout.fillHeight: true
+
+                        // top gradient strip (rev lights)
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            height: 3
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0.0; color: "transparent" }
+                                GradientStop { position: 0.3; color: Qt.rgba(root.brakeColor.r, root.brakeColor.g, root.brakeColor.b, root.revLightsSmoothed / 100) }
+                                GradientStop { position: 0.7; color: Qt.rgba(root.throttleColor.r, root.throttleColor.g, root.throttleColor.b, root.revLightsSmoothed / 100) }
+                                GradientStop { position: 1.0; color: "transparent" }
+                            }
+                        }
+
+                        Canvas {
+                            id: canvas
+                            anchors.fill: parent
+                            renderStrategy: Canvas.Threaded
+
+                            onPaint: {
+                                let ctx = getContext("2d")
+                                ctx.clearRect(0, 0, width, height)
+                                root.drawGrid(ctx, width, height)
+
+                                if (!root.throttleHistory || root.historyCount < 2)
+                                    return
+
+                                let len   = root.historyCount
+                                let start = (root.historyHead - len + root.maxHistoryLength) % root.maxHistoryLength
+                                let spacing = width / (root.maxHistoryLength - 1)
+
+                                // Throttle tint fill
+                                let gradT = ctx.createLinearGradient(0, height, 0, 0)
+                                gradT.addColorStop(0, Qt.rgba(root.throttleColor.r, root.throttleColor.g, root.throttleColor.b, 0.15))
+                                gradT.addColorStop(1, Qt.rgba(root.throttleColor.r, root.throttleColor.g, root.throttleColor.b, 0))
+                                ctx.fillStyle = gradT
+                                ctx.beginPath()
+                                ctx.moveTo(0, height)
+                                for (let t=0; t<len; t++) {
+                                    let yT = height - (root.throttleHistory[(start + t) % root.maxHistoryLength] / 100) * height
+                                    ctx.lineTo(t * spacing, yT)
+                                }
+                                ctx.lineTo((len-1)*spacing, height)
+                                ctx.closePath()
+                                ctx.fill()
+
+                                // Brake tint fill
+                                let gradB = ctx.createLinearGradient(0, height, 0, 0)
+                                gradB.addColorStop(0, Qt.rgba(root.brakeColor.r, root.brakeColor.g, root.brakeColor.b, 0.15))
+                                gradB.addColorStop(1, Qt.rgba(root.brakeColor.r, root.brakeColor.g, root.brakeColor.b, 0))
+                                ctx.fillStyle = gradB
+                                ctx.beginPath()
+                                ctx.moveTo(0, height)
+                                for (let b=0; b<len; b++) {
+                                    let yB = height - (root.brakeHistory[(start + b) % root.maxHistoryLength] / 100) * height
+                                    ctx.lineTo(b*spacing, yB)
+                                }
+                                ctx.lineTo((len-1)*spacing, height)
+                                ctx.closePath()
+                                ctx.fill()
+
+                                // y = base - v * k. A NaN sample lifts the pen; the next valid one starts a new path
+                                function strokeSeries(hist, color, alpha, lineWidth, base, k) {
+                                    ctx.strokeStyle = Qt.rgba(color.r, color.g, color.b, alpha)
+                                    ctx.lineWidth = lineWidth
+                                    ctx.beginPath()
+                                    let penDown = false
+                                    for (let i = 0; i < len; i++) {
+                                        let v = hist[(start + i) % root.maxHistoryLength]
+                                        if (isNaN(v)) {
+                                            penDown = false
+                                            continue
+                                        }
+                                        let y = base - v * k
+                                        if (penDown) ctx.lineTo(i * spacing, y)
+                                        else ctx.moveTo(i * spacing, y)
+                                        penDown = true
+                                    }
+                                    ctx.stroke()
+                                }
+                                let pedalK = height / 100        // 0..100 from the bottom edge
+                                let steerK = height / 200        // -100..100 around the centre line
+
+                                // --- GHOST LINES (reference lap, behind the live ones) ---
+                                strokeSeries(root.ghostBrakeHistory,    root.brakeColor,    root.ghostAlpha, root.ghostLineWidth, height, pedalK)
+                                strokeSeries(root.ghostThrottleHistory, root.throttleColor, root.ghostAlpha, root.ghostLineWidth, height, pedalK)
+                                strokeSeries(root.ghostSteeringHistory, root.steeringColor, root.ghostAlpha, root.ghostLineWidth, height / 2, steerK)
+
+                                // --- LIVE LINES ---
+                                strokeSeries(root.throttleHistory, root.throttleColor, 1, 2, height, pedalK)
+                                strokeSeries(root.brakeHistory,    root.brakeColor,    1, 2, height, pedalK)
+                                strokeSeries(root.steeringHistory, root.steeringColor, 1, 2, height / 2, steerK)
+                            }
                         }
                     }
 
-                    Canvas {
-                        id: canvas
-                        anchors.fill: parent
-                        renderStrategy: Canvas.Threaded
+                    // Upcoming reference inputs, at the past graph's pixels per sample
+                    Rectangle {
+                        id: lookAheadStrip
+                        visible: root.referenceEnabled
+                        Layout.preferredWidth: root.stripWidth
+                        Layout.fillHeight: true
+                        color: "#0d0d0d"
 
-                        onPaint: {
-                            let ctx = getContext("2d")
-                            ctx.clearRect(0, 0, width, height)
+                        Canvas {
+                            id: stripCanvas
+                            anchors.fill: parent
+                            renderStrategy: Canvas.Threaded
 
-                            // Grid
-                            ctx.strokeStyle = "#1a1a1a"
-                            ctx.lineWidth = 1
-                            for (let i = 1; i < 4; i++) {
-                                let y = height * i / 4
-                                ctx.beginPath()
-                                ctx.moveTo(0, y)
-                                ctx.lineTo(width, y)
-                                ctx.stroke()
-                            }
+                            onPaint: {
+                                let ctx = getContext("2d")
+                                ctx.clearRect(0, 0, width, height)
+                                root.drawGrid(ctx, width, height)
 
-                            ctx.strokeStyle = "#2a2a2a"
-                            ctx.beginPath()
-                            ctx.moveTo(0, height / 2)
-                            ctx.lineTo(width, height / 2)
-                            ctx.stroke()
+                                let n = root.aheadThrottle ? root.aheadThrottle.length : 0
+                                if (n < 2 || isNaN(root.aheadIdx) || root.maxHistoryLength < 2)
+                                    return
 
-                            if (!root.throttleHistory || root.historyCount < 2)
-                                return
+                                let spacing = canvas.width / (root.maxHistoryLength - 1)
+                                let i0 = Math.floor(root.aheadIdx)
+                                let frac = root.aheadIdx - i0
+                                let count = Math.ceil(width / spacing) + 2   // past both edges; the canvas clips
 
-                            let len   = root.historyCount
-                            let start = (root.historyHead - len + root.maxHistoryLength) % root.maxHistoryLength
-                            let spacing = width / (root.maxHistoryLength - 1)
-
-                            // Throttle tint fill
-                            let gradT = ctx.createLinearGradient(0, height, 0, 0)
-                            gradT.addColorStop(0, Qt.rgba(root.throttleColor.r, root.throttleColor.g, root.throttleColor.b, 0.15))
-                            gradT.addColorStop(1, Qt.rgba(root.throttleColor.r, root.throttleColor.g, root.throttleColor.b, 0))
-                            ctx.fillStyle = gradT
-                            ctx.beginPath()
-                            ctx.moveTo(0, height)
-                            for (let t=0; t<len; t++) {
-                                let yT = height - (root.throttleHistory[(start + t) % root.maxHistoryLength] / 100) * height
-                                ctx.lineTo(t * spacing, yT)
-                            }
-                            ctx.lineTo((len-1)*spacing, height)
-                            ctx.closePath()
-                            ctx.fill()
-
-                            // Brake tint fill
-                            let gradB = ctx.createLinearGradient(0, height, 0, 0)
-                            gradB.addColorStop(0, Qt.rgba(root.brakeColor.r, root.brakeColor.g, root.brakeColor.b, 0.15))
-                            gradB.addColorStop(1, Qt.rgba(root.brakeColor.r, root.brakeColor.g, root.brakeColor.b, 0))
-                            ctx.fillStyle = gradB
-                            ctx.beginPath()
-                            ctx.moveTo(0, height)
-                            for (let b=0; b<len; b++) {
-                                let yB = height - (root.brakeHistory[(start + b) % root.maxHistoryLength] / 100) * height
-                                ctx.lineTo(b*spacing, yB)
-                            }
-                            ctx.lineTo((len-1)*spacing, height)
-                            ctx.closePath()
-                            ctx.fill()
-
-                            // y = base - v * k. A NaN sample lifts the pen; the next valid one starts a new path
-                            function strokeSeries(hist, color, alpha, lineWidth, base, k) {
-                                ctx.strokeStyle = Qt.rgba(color.r, color.g, color.b, alpha)
-                                ctx.lineWidth = lineWidth
-                                ctx.beginPath()
-                                let penDown = false
-                                for (let i = 0; i < len; i++) {
-                                    let v = hist[(start + i) % root.maxHistoryLength]
-                                    if (isNaN(v)) {
-                                        penDown = false
-                                        continue
+                                // No smoothing here: the past ghost's EMA lags about one sample, so the join at "now" holds
+                                function strokeAhead(arr, color, base, k) {
+                                    ctx.strokeStyle = Qt.rgba(color.r, color.g, color.b, root.ghostAlpha)
+                                    ctx.lineWidth = root.ghostLineWidth
+                                    ctx.beginPath()
+                                    for (let j = 0; j < count; j++) {
+                                        let x = (j - frac) * spacing
+                                        let y = base - arr[(i0 + j) % n] * k
+                                        if (j === 0) ctx.moveTo(x, y)
+                                        else ctx.lineTo(x, y)
                                     }
-                                    let y = base - v * k
-                                    if (penDown) ctx.lineTo(i * spacing, y)
-                                    else ctx.moveTo(i * spacing, y)
-                                    penDown = true
+                                    ctx.stroke()
                                 }
-                                ctx.stroke()
+                                strokeAhead(root.aheadBrake,    root.brakeColor,    height,     height / 100)
+                                strokeAhead(root.aheadThrottle, root.throttleColor, height,     height / 100)
+                                strokeAhead(root.aheadSteering, root.steeringColor, height / 2, height / 200)
                             }
-                            let pedalK = height / 100        // 0..100 from the bottom edge
-                            let steerK = height / 200        // -100..100 around the centre line
+                        }
 
-                            // --- GHOST LINES (reference lap, behind the live ones) ---
-                            strokeSeries(root.ghostBrakeHistory,    root.brakeColor,    root.ghostAlpha, root.ghostLineWidth, height, pedalK)
-                            strokeSeries(root.ghostThrottleHistory, root.throttleColor, root.ghostAlpha, root.ghostLineWidth, height, pedalK)
-                            strokeSeries(root.ghostSteeringHistory, root.steeringColor, root.ghostAlpha, root.ghostLineWidth, height / 2, steerK)
-
-                            // --- LIVE LINES ---
-                            strokeSeries(root.throttleHistory, root.throttleColor, 1, 2, height, pedalK)
-                            strokeSeries(root.brakeHistory,    root.brakeColor,    1, 2, height, pedalK)
-                            strokeSeries(root.steeringHistory, root.steeringColor, 1, 2, height / 2, steerK)
+                        // "Now"
+                        Rectangle {
+                            width: 1
+                            height: parent.height
+                            color: "#808080"
                         }
                     }
                 }
@@ -380,8 +474,8 @@ OverlayWindow {
             // centred over the chart. Hidden after the flash when the reference is off.
             Text {
                 id: refTagText
-                readonly property real centreX: mainLayout.x + graphArea.x + graphArea.width / 2
-                readonly property real flashCentreY: mainLayout.y + graphArea.y + graphArea.height / 2
+                readonly property real centreX: mainLayout.x + traceRow.x + graphArea.x + graphArea.width / 2
+                readonly property real flashCentreY: mainLayout.y + traceRow.y + graphArea.y + graphArea.height / 2
                 readonly property real headerCentreY: (mainLayout.y - 2) / 2
                 text: root.refTag
                 font.pixelSize: 20

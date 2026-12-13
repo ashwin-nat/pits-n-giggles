@@ -21,7 +21,7 @@
 # SOFTWARE.
 
 """Input telemetry overlay: freshness gate, the extra fields it reads from the data stream, and the reference lap
-ghost helpers."""
+ghost and look-ahead helpers."""
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
@@ -34,8 +34,8 @@ import pytest
 from apps.common.constants import ReferenceMode
 from apps.hud.ui.hf_types import InputTelemetryData
 from apps.hud.ui.overlays.input_telemetry.input_telemetry import _is_new_sample
-from apps.hud.ui.overlays.input_telemetry.reference import (build_reference, failure_tag, ghost_at,
-                                                            mode_tag)
+from apps.hud.ui.overlays.input_telemetry.reference import (ahead_index, build_reference, failure_tag,
+                                                            ghost_at, mode_tag)
 
 pytestmark = allure.feature("Input telemetry overlay")
 
@@ -72,12 +72,15 @@ def test_from_json_reads_new_fields():
 
 # -------------------------------------- REFERENCE LAP -----------------------------------------------------------------
 
-def _reply(mode: str = "pb", is_ref: bool = True, name: str = "VERSTAPPEN", n: int = 5) -> dict:
-    """A reference-lap-request success `data` with n samples, 2 m apart."""
+_PERIOD_MS = 1000.0 / 60
+
+def _reply(mode: str = "pb", is_ref: bool = True, name: str = "VERSTAPPEN", n: int = 5,
+           lap_time_ms: float = 89123, step_time_ms: float = 10.0) -> dict:
+    """A reference-lap-request success `data` with n samples, 2 m and `step_time_ms` apart."""
     return {
         "mode": mode, "driver-index": 0 if is_ref else 3, "driver-name": name, "is-ref-driver": is_ref,
-        "lap-number": 4, "lap-time-ms": 89123, "track-length-m": 2.0 * n, "step-m": 2.0,
-        "time-ms": [i * 10.0 for i in range(n)],
+        "lap-number": 4, "lap-time-ms": lap_time_ms, "track-length-m": 2.0 * n, "step-m": 2.0,
+        "time-ms": [i * step_time_ms for i in range(n)],
         "throttle": [i * 10.0 for i in range(n)],
         "brake": [100.0 - i * 10.0 for i in range(n)],
         "steering": [-20.0 + i * 10.0 for i in range(n)],
@@ -95,7 +98,7 @@ def _reply(mode: str = "pb", is_ref: bool = True, name: str = "VERSTAPPEN", n: i
 def test_build_reference_tag(mode: str, is_ref: bool, name: str, expected: str):
     """The tag names the mode, the lap time and the lap number; an SB lap from another car adds the first three letters of the
     driver's name, upper case, and an SB lap of your own reads `(you)`."""
-    assert build_reference(_reply(mode, is_ref, name)).tag == expected
+    assert build_reference(_reply(mode, is_ref, name), _PERIOD_MS).tag == expected
 
 
 @allure.story("Reference lap")
@@ -103,7 +106,7 @@ def test_build_reference_tag(mode: str, is_ref: bool, name: str, expected: str):
 def test_build_reference_channels():
     """The grid step and the four channels are taken over from the reply as they are."""
     data = _reply(n=7)
-    ref = build_reference(data)
+    ref = build_reference(data, _PERIOD_MS)
     assert ref.step_m == 2.0
     assert len(ref.time_ms) == len(ref.throttle) == len(ref.brake) == len(ref.steering) == 7
     assert ref.throttle == data["throttle"]
@@ -122,7 +125,7 @@ def test_build_reference_channels():
 def test_ghost_at(d: float, throttle: float, brake: float, steering: float):
     """The ghost is the reference's inputs at the car's lap distance, linearly interpolated between grid points
     and clamped to the ends of the lap."""
-    assert ghost_at(build_reference(_reply(n=5)), d, False) == pytest.approx((throttle, brake, steering))
+    assert ghost_at(build_reference(_reply(n=5), _PERIOD_MS), d, False) == pytest.approx((throttle, brake, steering))
 
 
 @allure.story("Reference lap")
@@ -130,7 +133,7 @@ def test_ghost_at(d: float, throttle: float, brake: float, steering: float):
 @pytest.mark.parametrize("case", ["no reference", "no lap distance", "in pit lane"])
 def test_ghost_at_nan(case: str):
     """Without a reference, a lap distance, or with the car in the pit lane, all three ghost values are NaN."""
-    ref = None if case == "no reference" else build_reference(_reply())
+    ref = None if case == "no reference" else build_reference(_reply(), _PERIOD_MS)
     d = None if case == "no lap distance" else 4.0
     assert all(math.isnan(v) for v in ghost_at(ref, d, case == "in pit lane"))
 
@@ -162,3 +165,69 @@ def test_failure_tag(mode: str, error_code: Optional[str], expected: str):
     """Each backend error code maps to its own tag; a timeout or any other code reads `no reply`."""
     rsp = {"status": "error"} if error_code is None else {"ok": False, "error_code": error_code, "data": None}
     assert failure_tag(ReferenceMode(mode), rsp) == expected
+
+
+# -------------------------------------- LOOK-AHEAD --------------------------------------------------------------------
+
+# 5 points 2 m / 100 ms apart, closing at 500 ms; throttle 0, 10 .. 40 rises 1 per 10 ms
+_AHEAD_PERIOD_MS = 50.0
+
+def _ahead_ref(lap_time_ms: float = 500.0):
+    return build_reference(_reply(n=5, lap_time_ms=lap_time_ms, step_time_ms=100.0), _AHEAD_PERIOD_MS)
+
+def _ahead_value(arr: list, idx: float) -> float:
+    """What the strip draws at "now": the look-ahead array interpolated at a fractional index, wrapping."""
+    i = math.floor(idx)
+    frac = idx - i
+    return arr[i % len(arr)] + (arr[(i + 1) % len(arr)] - arr[i % len(arr)]) * frac
+
+
+@allure.story("Look-ahead")
+@allure.title("Look-ahead grid holds one sample per period, closing back to the lap's start")
+def test_build_reference_look_ahead():
+    """The inputs are resampled every `period_ms` over the lap time. Past the last distance sample they blend
+    towards the first one, so the strip wraps smoothly at the line."""
+    ref = _ahead_ref()
+    assert ref.period_ms == _AHEAD_PERIOD_MS
+    assert len(ref.ahead_throttle) == len(ref.ahead_brake) == len(ref.ahead_steering) == 10
+    # t = 0, 50 .. 400 ms on the lap; 450 ms is halfway from the last sample (40) back to the first (0)
+    assert ref.ahead_throttle == pytest.approx([0, 5, 10, 15, 20, 25, 30, 35, 40, 20])
+    assert ref.ahead_brake[8] == pytest.approx(60.0)
+    assert ref.ahead_steering[2] == pytest.approx(-10.0)
+
+
+@allure.story("Look-ahead")
+@allure.title("Strip at d={d} m starts where the ghost is")
+@pytest.mark.parametrize("d", [0.0, 3.0, 5.0, 7.9, 8.0])
+def test_ahead_index_continuous_at_now(d: float):
+    """At "now" (zero look-ahead), the look-ahead strip draws the same inputs as the past ghost, so the two lines
+    join at the "now" line."""
+    ref = _ahead_ref()
+    idx = ahead_index(ref, d, False)
+    ghost = ghost_at(ref, d, False)
+    assert _ahead_value(ref.ahead_throttle, idx) == pytest.approx(ghost[0])
+    assert _ahead_value(ref.ahead_brake, idx) == pytest.approx(ghost[1])
+    assert _ahead_value(ref.ahead_steering, idx) == pytest.approx(ghost[2])
+
+
+@allure.story("Look-ahead")
+@allure.title("Look-ahead index at the line: d={d} m -> {expected}")
+@pytest.mark.parametrize("lap_time_ms, d, expected", [
+    (500.0, 0.0, 0.0),     # crossing the line: the strip starts at the top of the lap
+    (500.0, 9.5, 8.0),     # last metres: held at the last sample, 2 samples before the wrap
+    (400.0, 9.5, 0.0),     # last sample's time equals the lap time: wraps to the start
+])
+def test_ahead_index_wrap(lap_time_ms: float, d: float, expected: float):
+    """The index is the reference's lap time at `d`, in look-ahead samples, wrapped to the array length, so the strip
+    reads on into the next lap at the line."""
+    assert ahead_index(_ahead_ref(lap_time_ms), d, False) == pytest.approx(expected)
+
+
+@allure.story("Look-ahead")
+@allure.title("No look-ahead when {case}")
+@pytest.mark.parametrize("case", ["no reference", "no lap distance", "in pit lane"])
+def test_ahead_index_nan(case: str):
+    """The strip goes blank in the same cases as the ghost."""
+    ref = None if case == "no reference" else _ahead_ref()
+    d = None if case == "no lap distance" else 4.0
+    assert math.isnan(ahead_index(ref, d, case == "in pit lane"))
