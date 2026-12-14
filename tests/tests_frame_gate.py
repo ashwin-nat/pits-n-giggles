@@ -21,9 +21,11 @@
 # SOFTWARE.
 # pylint: skip-file
 
+import logging
 import os
 from unittest.mock import patch
 import sys
+from types import SimpleNamespace
 
 import allure
 import pytest
@@ -31,7 +33,7 @@ import pytest
 # Add the parent directory to the Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from lib.telemetry_manager.frame_gate import SessionFrameGate
+from lib.telemetry_manager.frame_gate import LapDataFrameHoles, SessionFrameGate
 from lib.f1_types import PacketHeader, F1PacketBase, F1PacketType
 from tests_base import F1TelemetryUnitTestsBase
 
@@ -290,3 +292,100 @@ def test_other_types_still_unique_per_frame_alongside_events():
     assert gate.should_accept(DummyPacket(1, 800, F1PacketType.EVENT))
     assert not gate.should_accept(DummyPacket(1, 800, F1PacketType.LAP_DATA))
     assert gate.last_drop_reason == SessionFrameGate._DUP_REASON
+
+# ----------------------------------------------------------------------------------------------------------------------
+
+class _LapPacket(DummyPacket):
+    """A LAP_DATA packet whose player (car 0) is on lap."""
+    ABSTRACT = True
+    __slots__ = ("m_lapData",)
+
+    def __init__(self, session_uid: int, frame_id: int, lap: int = 1):
+        super().__init__(session_uid, frame_id, F1PacketType.LAP_DATA)
+        self.m_lapData = [SimpleNamespace(m_currentLapNum=lap)]
+
+
+def _feed(holes: LapDataFrameHoles, frames, session_uid: int = 1) -> None:
+    for frame in frames:
+        holes.track(_LapPacket(session_uid, frame))
+
+
+@allure.story("LAP_DATA frame holes")
+@allure.title("A step of {step} frames is not a hole")
+@pytest.mark.parametrize("step", [1, 2, 3, 4])
+def test_normal_frame_steps_are_not_holes(step):
+    """LAP_DATA on frame 100, then on frame 100 + step. Clean recordings step 1 to 3 frames.
+
+    Expected: no hole."""
+    holes = LapDataFrameHoles(None)
+    _feed(holes, [100, 100 + step])
+
+    assert holes.get_stats() == {"holes": 0, "missing_frames": 0, "largest_step": 0}
+
+
+@allure.story("LAP_DATA frame holes")
+@allure.title("A step of {step} frames is a hole, logged: {logged}")
+@pytest.mark.parametrize("step, logged", [(5, False), (29, False), (30, True), (120, True)])
+def test_large_frame_steps_are_holes(step, logged, caplog):
+    """LAP_DATA on frame 100, then on frame 100 + step, the player on lap 7.
+
+    Expected: one hole of step - 1 missing frames. A warning naming the missing frames and lap 7 only from
+    a step of 30."""
+    logger = logging.getLogger("tests_frame_holes")
+    holes = LapDataFrameHoles(logger)
+    with caplog.at_level(logging.WARNING, logger=logger.name):
+        holes.track(_LapPacket(1, 100, lap=7))
+        holes.track(_LapPacket(1, 100 + step, lap=7))
+
+    assert holes.get_stats() == {"holes": 1, "missing_frames": step - 1, "largest_step": step}
+    messages = [record.getMessage() for record in caplog.records]
+    if logged:
+        assert len(messages) == 1
+        assert f"{step - 1} frames missing" in messages[0] and "player lap 7" in messages[0]
+    else:
+        assert not messages
+
+
+@allure.story("LAP_DATA frame holes")
+@allure.title("Holes add up, and the largest step is kept")
+def test_holes_accumulate():
+    """LAP_DATA on frames 10, 20, 21 and 61.
+
+    Expected: two holes (steps of 10 and 40), 9 + 39 missing frames, largest step 40."""
+    holes = LapDataFrameHoles(None)
+    _feed(holes, [10, 20, 21, 61])
+
+    assert holes.get_stats() == {"holes": 2, "missing_frames": 48, "largest_step": 40}
+
+
+@allure.story("LAP_DATA frame holes")
+@allure.title("A restart is not a hole: {case}")
+@pytest.mark.parametrize("case", ["new session", "frame goes back", "frame 0"])
+def test_restarts_are_not_holes(case):
+    """LAP_DATA on frame 500, then the restart, then a frame 2 after it.
+
+    Expected: no hole, since each restart starts the sequence over."""
+    holes = LapDataFrameHoles(None)
+    holes.track(_LapPacket(1, 500))
+    if case == "new session":
+        _feed(holes, [900, 902], session_uid=2)
+    elif case == "frame goes back":
+        _feed(holes, [40, 42])
+    else:
+        _feed(holes, [0, 2])
+
+    assert holes.get_stats()["holes"] == 0
+
+
+@allure.story("LAP_DATA frame holes")
+@allure.title("Other packet types neither count nor break the LAP_DATA sequence")
+def test_other_packet_types_are_ignored():
+    """LAP_DATA on frame 10, MOTION on frame 400, then LAP_DATA on frame 11.
+
+    Expected: no hole."""
+    holes = LapDataFrameHoles(None)
+    holes.track(_LapPacket(1, 10))
+    holes.track(DummyPacket(1, 400, F1PacketType.MOTION))
+    holes.track(_LapPacket(1, 11))
+
+    assert holes.get_stats()["holes"] == 0

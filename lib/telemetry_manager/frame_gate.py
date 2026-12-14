@@ -22,7 +22,8 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
-from typing import Optional, Set
+from logging import Logger
+from typing import Dict, Optional, Set
 
 from lib.f1_types import F1PacketBase, F1PacketType
 
@@ -158,3 +159,78 @@ class SessionFrameGate:
     def last_drop_reason(self) -> Optional[str]:
         """Can be none if packet was not dropped. It is the caller's responsibility to check."""
         return self._last_drop_reason
+
+class LapDataFrameHoles:
+    """Counts holes in the LAP_DATA overall-frame sequence: packets lost before they could be parsed.
+
+    Usage:
+        holes = LapDataFrameHoles(logger)
+        holes.track(packet)     # every accepted packet; anything but LAP_DATA is ignored
+        holes.get_stats()
+    """
+
+    __slots__ = ("_logger", "_session_uid", "_last_frame", "_holes", "_missing_frames", "_largest_step")
+
+    # Clean recordings step 1 to 3 frames between LAP_DATA packets
+    HOLE_MIN_STEP = 5
+    # Half a second at 60 Hz
+    WARN_MIN_STEP = 30
+
+    def __init__(self, logger: Optional[Logger]) -> None:
+        """
+        Args:
+            logger (Optional[Logger]): Gets a warning for every step of WARN_MIN_STEP frames or more
+        """
+        self._logger = logger
+        self._session_uid: Optional[int] = None
+        self._last_frame: Optional[int] = None
+        self._holes = 0
+        self._missing_frames = 0
+        self._largest_step = 0
+
+    def track(self, packet: F1PacketBase) -> None:
+        """Check one packet's overall frame against the last LAP_DATA's. A new session, frame 0 or a step back
+        restarts the sequence without counting a hole.
+
+        Args:
+            packet (F1PacketBase): Parsed telemetry packet
+        """
+        header = packet.m_header
+        if header.m_packetId != F1PacketType.LAP_DATA:
+            return
+        frame = header.m_overallFrameIdentifier
+        prev_frame = self._last_frame
+        self._last_frame = frame
+        if header.m_sessionUID != self._session_uid:
+            self._session_uid = header.m_sessionUID
+            return
+        if prev_frame is None or frame <= prev_frame:
+            return
+
+        step = frame - prev_frame
+        if step < self.HOLE_MIN_STEP:
+            return
+        self._holes += 1
+        self._missing_frames += step - 1
+        self._largest_step = max(self._largest_step, step)
+        if step >= self.WARN_MIN_STEP and self._logger:
+            self._logger.warning("LAP_DATA frame hole: %d frames missing before overall frame %d "
+                                 "(session time %.2f s, player lap %s)",
+                                 step - 1, frame, header.m_sessionTime, self._player_lap(packet))
+
+    def get_stats(self) -> Dict[str, int]:
+        """
+        Returns:
+            Dict[str, int]: holes, missing_frames and largest_step since start
+        """
+        return {
+            "holes": self._holes,
+            "missing_frames": self._missing_frames,
+            "largest_step": self._largest_step,
+        }
+
+    @staticmethod
+    def _player_lap(packet: F1PacketBase) -> Optional[int]:
+        idx = packet.m_header.m_playerCarIndex
+        lap_data = packet.m_lapData
+        return lap_data[idx].m_currentLapNum if idx < len(lap_data) else None
