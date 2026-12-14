@@ -25,6 +25,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 import bisect
+from array import array
 from typing import Dict, List, Optional, Tuple
 
 from .data import DeltaResult, LapPoint
@@ -46,8 +47,9 @@ class LapDeltaManager:
     """
 
     def __init__(self) -> None:
-        self._laps: Dict[int, List[LapPoint]] = {}
-        self._lap_distances: Dict[int, List[float]] = {}
+        # Raw arrays, not a LapPoint per sample: millions of objects made every gen-2 GC pause the backend
+        self._lap_distances: Dict[int, array] = {}  # 'd', metres
+        self._lap_times: Dict[int, array] = {}      # 'q', ms
 
         self._best_lap_num: Optional[int] = None
         self._last_recorded_point: Optional[LapPoint] = None
@@ -61,45 +63,17 @@ class LapDeltaManager:
         - If curr_distance > last_distance: append normally.
         - Else: drop all points with distance >= curr_distance and insert this point.
         """
+        dists, times = self._lap_arrays(lap_num)
 
-        # Setup lap if it doesn't exist
-        if lap_num not in self._laps:
-            self._laps[lap_num] = []
-            self._lap_distances[lap_num] = []
+        # Timeline rewrite: incoming data violates the HOLY PRINCIPLE, so drop points with dist >= curr_distance
+        if dists and not curr_distance > dists[-1]:
+            drop_idx = bisect.bisect_left(dists, curr_distance)
+            del dists[drop_idx:]
+            del times[drop_idx:]
 
-        pts = self._laps[lap_num]
-        dists = self._lap_distances[lap_num]
-
-        if not pts:
-            # New lap, simple case
-            p = LapPoint(lap_num, curr_distance, curr_time_ms)
-            pts.append(p)
-            dists.append(curr_distance)
-            self._last_recorded_point = p
-            return
-
-        last_dist = dists[-1]
-        if curr_distance > last_dist:
-            # Normal case - incoming data point is after last recorded point
-            p = LapPoint(lap_num, curr_distance, curr_time_ms)
-            pts.append(p)
-            dists.append(curr_distance)
-            self._last_recorded_point = p
-            return
-
-        # -----------------------------------------------------------------
-        # Timeline rewrite block - incoming data is violating the HOLY PRINCIPLE
-        # Drop all points with dist >= curr_distance and insert replacement.
-        # -----------------------------------------------------------------
-        drop_idx = bisect.bisect_left(dists, curr_distance)
-
-        del pts[drop_idx:]
-        del dists[drop_idx:]
-
-        p = LapPoint(lap_num, curr_distance, curr_time_ms)
-        pts.append(p)
         dists.append(curr_distance)
-        self._last_recorded_point = p
+        times.append(curr_time_ms)
+        self._last_recorded_point = LapPoint(lap_num, curr_distance, curr_time_ms)
 
     def set_best_lap(self, lap_num: int) -> None:
         """
@@ -124,7 +98,7 @@ class LapDeltaManager:
             return None
 
         best = self._best_lap_num
-        if best not in self._laps or not self._laps[best]:
+        if not self._lap_distances.get(best):
             return None
 
         curr = self._last_recorded_point
@@ -161,32 +135,32 @@ class LapDeltaManager:
         semantics intended only for forward telemetry flow.
         """
         # remove future laps
-        for ln in list(self._laps.keys()):
+        for ln in list(self._lap_distances.keys()):
             if ln > lap_num:
-                del self._laps[ln]
                 del self._lap_distances[ln]
-
-        # ensure lap exists
-        if lap_num not in self._laps:
-            self._laps[lap_num] = []
-            self._lap_distances[lap_num] = []
+                del self._lap_times[ln]
 
         # trim current lap
-        pts = self._laps[lap_num]
-        dists = self._lap_distances[lap_num]
+        dists, times = self._lap_arrays(lap_num)
         idx = bisect.bisect_left(dists, curr_distance)
-        del pts[idx:]
         del dists[idx:]
+        del times[idx:]
 
         # insert flashback point directly
-        p = LapPoint(lap_num, curr_distance, 0)
-        pts.append(p)
         dists.append(curr_distance)
-        self._last_recorded_point = p
+        times.append(0)
+        self._last_recorded_point = LapPoint(lap_num, curr_distance, 0)
 
     # ---------------------------------------------------------------------
     # Internal helpers
     # ---------------------------------------------------------------------
+    def _lap_arrays(self, lap_num: int) -> Tuple[array, array]:
+        """The lap's (distances, times) arrays, created empty the first time."""
+        if lap_num not in self._lap_distances:
+            self._lap_distances[lap_num] = array('d')
+            self._lap_times[lap_num] = array('q')
+        return self._lap_distances[lap_num], self._lap_times[lap_num]
+
     def _interpolated_time_for_distance(self, lap_num: int, distance: float) -> Optional[int]:
         """
         Return interpolated time at a given distance on lap_num, in integer ms.
@@ -196,7 +170,7 @@ class LapDeltaManager:
         Returns None if the lap has no data or does not cover the requested distance.
         """
         dists = self._lap_distances.get(lap_num)
-        pts = self._laps.get(lap_num)
+        times = self._lap_times.get(lap_num)
 
         if not dists:
             return None
@@ -208,15 +182,15 @@ class LapDeltaManager:
 
         # exact match
         if idx < len(dists) and dists[idx] == distance:
-            return pts[idx].time_ms  # already int
+            return times[idx]
 
         lo = idx - 1
         hi = idx
 
         d_lo = dists[lo]
         d_hi = dists[hi]
-        t_lo = pts[lo].time_ms
-        t_hi = pts[hi].time_ms
+        t_lo = times[lo]
+        t_hi = times[hi]
 
         # degenerate case: identical distances
         if d_hi == d_lo:
@@ -231,6 +205,6 @@ class LapDeltaManager:
     def _dump_state(self) -> Dict[int, List[Tuple[float, int]]]:
         """Return a serializable snapshot for debugging: lap_num -> list of (distance, time_ms)."""
         return {
-            lap_num: [(p.distance_m, p.time_ms) for p in pts]
-            for lap_num, pts in self._laps.items()
+            lap_num: list(zip(dists, self._lap_times[lap_num]))
+            for lap_num, dists in self._lap_distances.items()
         }

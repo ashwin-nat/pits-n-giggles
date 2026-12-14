@@ -20,13 +20,3 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 # pylint: skip-file
-
-# -------------------------------------- IMPORTS -----------------------------------------------------------------------
-
-from .tests_delta import TestF1Delta
-
-# -------------------------------------- EXPORTS -----------------------------------------------------------------------
-
-__all__ = [
-    "TestF1Delta",
-]
