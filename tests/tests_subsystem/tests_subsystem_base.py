@@ -7,6 +7,7 @@ Nothing here binds a real IPC port, so these stay parallel-safe.
 import argparse
 import asyncio
 import concurrent.futures
+import gc
 import logging
 import sys
 import threading
@@ -14,6 +15,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import FrozenInstanceError, dataclass, field
 from typing import Generic, Optional
 
+import allure
 import pytest
 
 from lib.error_status import PNG_LOST_CONN_TO_PARENT, PngError
@@ -21,6 +23,8 @@ from lib.subsystem import (AsyncSubsystem, PngSubsysId, PubSubRole, SubsystemArg
                            SyncSubsystem, arg, run_subsystem)
 from lib.subsystem.args import add_dataclass_args
 from lib.subsystem.base import ArgsT
+
+pytestmark = [allure.epic("Subsystem"), allure.feature("Subsystem base")]
 
 # -------------------------------------- HELPERS -----------------------------------------------------------------------
 
@@ -510,17 +514,72 @@ def test_profiler_is_off_and_costs_nothing(monkeypatch):
 
 # -------------------------------------- STATS ENVELOPE ----------------------------------------------------------------
 
+@allure.story("Stats envelope")
+@allure.title("The envelope carries collect_stats() and the base's GC stats")
 def test_stats_envelope_wraps_collect_stats():
-    """collect_stats() -> {"a": 1} yields exactly {"status": "success", "stats": {"a": 1}}."""
+    """A subsystem whose collect_stats() returns {"a": 1}.
 
-    app = _StubSync(stats={"a": 1})
+    Expected: "status" is "success", and "stats" holds "a": 1 plus the GC monitor's stats under "__gc__"."""
 
-    assert app.build_stats_response({}) == {"status": "success", "stats": {"a": 1}}
+    response = _StubSync(stats={"a": 1}).build_stats_response({})
 
+    assert response["status"] == "success"
+    assert set(response["stats"]) == {"a", "__gc__"}
+    assert response["stats"]["a"] == 1
+    assert "__TRACKED_OBJECTS__" in response["stats"]["__gc__"]
+
+@allure.story("Stats envelope")
+@allure.title("A subsystem with nothing to report still gets the GC stats")
 def test_stats_envelope_preserves_empty_body():
-    """A subsystem with nothing to report still gets a well-formed envelope."""
+    """A subsystem whose collect_stats() returns {}.
 
-    assert _StubSync(stats={}).build_stats_response({}) == {"status": "success", "stats": {}}
+    Expected: a well-formed envelope whose stats hold only "__gc__"."""
+
+    response = _StubSync(stats={}).build_stats_response({})
+
+    assert response["status"] == "success"
+    assert set(response["stats"]) == {"__gc__"}
+
+@allure.story("GC monitor")
+@allure.title("Constructing a subsystem doesn't start the GC monitor")
+def test_construction_does_not_start_the_gc_monitor():
+    """Constructs a subsystem without running it.
+
+    Expected: its GC monitor's callback is not in gc.callbacks."""
+
+    app = _StubSync()
+
+    assert app.gc_monitor._on_gc not in gc.callbacks
+
+@allure.story("GC monitor")
+@allure.title("main() times collections while the subsystem runs, and stops on exit (raises={raises})")
+@pytest.mark.parametrize("raises", [False, True])
+def test_main_runs_the_gc_monitor_for_the_run(raises):
+    """Runs a subsystem whose run_forever() forces a full collection, then returns or raises.
+
+    Expected: the monitor's callback is registered during the run and gone afterwards, and the stats count
+    the collection."""
+
+    seen = []
+
+    class _Collecting(_StubSync):
+
+        def run_forever(self):
+            seen.append(self.gc_monitor._on_gc in gc.callbacks)
+            gc.collect()
+            if raises:
+                raise ValueError("unexpected")
+
+    app = _Collecting()
+    if raises:
+        with pytest.raises(SystemExit):
+            app.main()
+    else:
+        app.main()
+
+    assert seen == [True]
+    assert app.gc_monitor._on_gc not in gc.callbacks
+    assert app.build_stats_response()["stats"]["__gc__"]["__PAUSE__"]["gen2"]["count"] >= 1
 
 # -------------------------------------- HEARTBEAT ---------------------------------------------------------------------
 
