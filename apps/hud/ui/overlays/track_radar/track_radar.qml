@@ -38,7 +38,7 @@ OverlayWindow {
     property var edgePolys: []
     property bool hasTrack: false
     property bool showTrack: true
-    readonly property int maxCars: 22
+    readonly property int maxCars: 24
 
     onCarDataChanged: {
         const cars = carData;
