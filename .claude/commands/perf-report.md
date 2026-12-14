@@ -113,6 +113,29 @@ Resolve the data source in this order:
    **Broker traffic**:
    - Total packets and bytes from `stats["Pit Wall"]["__OVERALL__"]["traffic"]`
 
+   **LAP_DATA frame holes** (from `stats["Core"]["ingress"]["manager"]["lap_data_frame_holes"]`):
+   - `holes`, `missing_frames`, `largest_step`. A hole is a jump of 5 or more frames in the LAP_DATA overall frame
+     (clean recordings step 1 to 3). It means packets were lost before parsing, anywhere upstream: the game, SimHub,
+     or the socket buffer. Kernel buffer drops show up nowhere else.
+   - Missing-frame % = `missing_frames / LAP_DATA processed * 100`, with LAP_DATA processed from
+     `stats["Core"]["ingress"]["manager"]["packets"]["__PROCESSED__"]["LAP_DATA"]["count"]`.
+   - For a replay, the holes may already be in the source recording. If `__RAW__/__TOTAL__` equals the recording's
+     packet count, nothing was lost on the way in, and the holes are the recording's own.
+   - Absent in sessions before the counter existed.
+
+   **Garbage collection** (every subsystem, from `stats[<subsystem>]["__gc__"]`):
+   - `["__PAUSE__"][gen]` for `gen0`, `gen1`, `gen2` (LatencyStat schema): each collection's pause. Report count,
+     avg and max in ms (divide `_ns` by 1e6), and total = count * avg. gen2 is the full collection, and the one
+     that matters. Its pause grows with the number of long-lived objects.
+   - `["__SLOW__"][gen]["count"]`: collections of 100 ms or more. Absent when there were none.
+   - `["__TRACKED_OBJECTS__"]["__TOTAL__"]["count"]`: objects the collector tracked at shutdown.
+   - gen2 counts are usually under 50, so the small-sample rule applies: give count, avg and max, not percentiles.
+   - The launcher log has a `Slow garbage collection` warning for each slow one, with a timestamp. Check whether it
+     fell mid-session or at a save (session end), which is expected.
+   - A replay faster than real time inflates pauses, because every process competes for the CPU.
+   - Absent in sessions before the monitor existed. A few dev sessions from 2026-12-14 have a flat interim schema
+     (`collections`, `max_pause_ms` lists indexed by generation): read those as is.
+
 3. **Apply health thresholds**:
    - ✓ loss < 1%, latency p99 < 2ms, tail ratio < 2.0, handler success > 99%, FPS within ±5%
    - ⚠ loss > 2%, p99 > 5ms, tail > 3.0, FPS < 95%
@@ -121,6 +144,11 @@ Resolve the data source in this order:
      display periods (~33 ms at 60 Hz); ⚠ hitches > 5/active-min or p95 > 4
      periods; 🚩 hitches > 30/active-min. Low `presents` or high `boundaries`
      are NOT unhealthy — they mean content rarely changed (GPU savings).
+   - LAP_DATA frame holes: ✓ none; ⚠ any hole (for a replay, check the source recording first); 🚩 missing frames
+     > 0.1% of LAP_DATA processed.
+   - Garbage collection (gen2 max pause): ✓ < 100 ms; ⚠ 100 ms to 500 ms, or any `__SLOW__` mid-session; 🚩 > 500 ms,
+     or tracked objects in the millions. The Shanghai lap skips came from gen2 pauses of about 1 s over 3.9M
+     objects.
    - **Small-sample rule**: for any latency/percentile stat with count < 50,
      report "insufficient samples (n=X)" instead of percentiles — a handful of
      events (e.g. rare control commands caught inside a one-off stall) makes
@@ -128,13 +156,14 @@ Resolve the data source in this order:
 
 4. **Output a complete markdown report** with these sections:
    1. **Executive Summary** — 1-2 sentences on overall health
-   2. **Ingress (Core → Broker)** — UDP packet counts, types processed, dropped (frame gate + parser)
+   2. **Ingress (Core → Broker)** — UDP packet counts, types processed, dropped (frame gate + parser), LAP_DATA frame holes
    3. **Egress (Core → Broker)** — IPC publish totals, per-topic breakdown, reconnections
    4. **Ingress (Broker → HUD)** — subscriber totals, loss rate, missed messages, stale drops, per-topic
    5. **Latency Analysis** — p50/p95/p99/tail ratio per topic, with ✓/⚠/🚩
    6. **HUD Processing Pipeline** — producer tick timing (FPS accuracy, missed frame %), render smoothness (hitch rate, change→present latency), command latency per overlay
    7. **Broker Statistics** — overall traffic, per-topic packets/bytes, subscription events
-   8. **System Health Summary** — table of all major metrics with status indicators
-   9. **Observations & Recommendations** — what's healthy, what needs watching
+   8. **Garbage Collection** — per subsystem: gen0/gen1/gen2 count, avg and max pause, slow collections, tracked objects
+   9. **System Health Summary** — table of all major metrics with status indicators
+   10. **Observations & Recommendations** — what's healthy, what needs watching
 
 Output the report directly to the terminal in markdown. Do not write it to a file unless the user asks.

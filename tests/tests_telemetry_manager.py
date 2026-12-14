@@ -26,6 +26,8 @@ import asyncio
 import json
 import logging
 import os
+import socket
+import sys
 from types import SimpleNamespace
 from typing import List
 
@@ -33,6 +35,8 @@ import allure
 import pytest
 
 from lib.f1_types import F1PacketBase, F1PacketType, PacketEventData, PacketHeader
+from lib.socket_receiver import UdpTransport
+from lib.socket_receiver.udp_receiver import SOCKET_RECV_BUFFER_BYTES
 from lib.telemetry_manager import AsyncF1TelemetryManager, F1TelemetryManagerBase
 from lib.telemetry_manager import factory as factory_module
 from lib.telemetry_manager.exceptions import UnsupportedPacketType
@@ -196,8 +200,8 @@ async def test_stats_use_the_same_keys_as_before_the_split():
 def test_base_stats_have_no_transport_entry():
     """A base manager, which has no transport.
 
-    Expected: its stats hold only "packets"."""
-    assert set(_manager().getStats()) == {"packets"}
+    Expected: its stats hold only "packets" and "lap_data_frame_holes"."""
+    assert set(_manager().getStats()) == {"packets", "lap_data_frame_holes"}
 
 @allure.feature("Stats")
 @allure.story("Transport entry")
@@ -205,12 +209,31 @@ def test_base_stats_have_no_transport_entry():
 def test_async_manager_stats_add_the_transport_entry():
     """An async manager over a transport that reports {"rx": 0}.
 
-    Expected: it's an F1TelemetryManagerBase, and its stats hold "packets" and "transport"."""
+    Expected: it's an F1TelemetryManagerBase, and its stats hold "packets", "lap_data_frame_holes" and
+    "transport"."""
     transport = SimpleNamespace(get_stats=lambda: {"rx": 0})
     manager = AsyncF1TelemetryManager(transport, logging.getLogger("tests_telemetry_manager"))
 
     assert isinstance(manager, F1TelemetryManagerBase)
-    assert set(manager.getStats()) == {"packets", "transport"}
+    assert set(manager.getStats()) == {"packets", "lap_data_frame_holes", "transport"}
+
+@allure.feature("Stats")
+@allure.story("LAP_DATA frame holes")
+@allure.title("Dispatched LAP_DATA feeds the frame-hole counter, gated packets don't")
+async def test_dispatch_counts_lap_data_frame_holes():
+    """Frame gate on. LAP_DATA on frames 10 and 20, then a duplicate on frame 20, then frame 21.
+
+    Expected: one hole (step 10, 9 missing frames); the gated duplicate doesn't reach the counter."""
+    manager = _manager(frame_gate_enabled=True)
+
+    @manager.on_packet(F1PacketType.LAP_DATA)
+    async def _typed(_packet):
+        pass
+
+    for frame in (10, 20, 20, 21):
+        await manager._dispatch(_packet(F1PacketType.LAP_DATA, frame))
+
+    assert manager.getStats()["lap_data_frame_holes"] == {"holes": 1, "missing_frames": 9, "largest_step": 10}
 
 @allure.feature("Dispatch")
 @allure.story("Registration")
@@ -425,3 +448,17 @@ def test_transport_factory_picks_tcp_for_replay_and_udp_for_live(monkeypatch, re
     monkeypatch.setattr(factory_module, "UdpTransport", lambda port, ip, **_kw: ("udp", port, ip))
 
     assert telemetry_transport_factory(20777, replay_server, logging.getLogger("tests_telemetry_manager")) == expected
+
+@allure.feature("Transport")
+@allure.story("UDP receive buffer")
+@allure.title("The UDP transport's socket receive buffer is 8 MB")
+@pytest.mark.skipif(sys.platform not in ("win32", "darwin"), reason="Windows and macOS only")
+async def test_udp_transport_enlarges_the_socket_receive_buffer():
+    """Binds a real UdpTransport on a free localhost port and reads SO_RCVBUF back.
+
+    Expected: SOCKET_RECV_BUFFER_BYTES (8 MB) in full."""
+    transport = UdpTransport(0, "127.0.0.1")
+    try:
+        assert transport.m_socket.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF) == SOCKET_RECV_BUFFER_BYTES
+    finally:
+        await transport.close()

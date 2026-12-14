@@ -21,6 +21,7 @@
 # SOFTWARE.
 # pylint: skip-file
 
+import gc
 import os
 import random
 import struct
@@ -28,6 +29,7 @@ import sys
 import time
 import tempfile
 
+import allure
 import pytest
 
 # Add the parent directory to the Python path
@@ -36,6 +38,8 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from lib.packet_cap import (CompressionMode, F1PacketCapture, F1PktCapFileHeader, F1PktCapMessage,
                             NoCompressionHelper, ZlibCompressionHelper)
 from tests_base import F1TelemetryUnitTestsBase
+
+pytestmark = [allure.epic("Packet capture"), allure.feature("f1pcap container")]
 
 # ----------------------------------------------------------------------------------------------------------------------
 
@@ -64,18 +68,6 @@ class FullPCapTests(TestF1PacketCapture):
 
         return file_name, packets_count, bytes_count
 
-    def test_add_data(self):
-        """Test adding data to F1PacketCapture."""
-        for compressed in [True, False]:
-            with self.subTest(compressed=compressed):
-                self.capture = F1PacketCapture(compressed=compressed)
-                entry_data = b'\x01\x02\x03\x04'
-                self.capture.add(entry_data)
-
-                # Ensure that the entry has been added to the packet history
-                self.assertEqual(len(self.capture.m_packet_history), 1)
-                self.assertEqual(self.capture.m_packet_history[0].m_data, entry_data)
-
     def test_dump_to_file(self):
         """Test dumping F1PacketCapture to a file."""
         for compressed in [True, False]:
@@ -99,26 +91,6 @@ class FullPCapTests(TestF1PacketCapture):
                 # Ensure that the number of loaded entries matches the expected count
                 self.assertEqual(len(loaded_capture.m_packet_history), 2)
                 self.assertEqual(len(loaded_capture.m_packet_history), loaded_capture.m_header.num_packets)
-
-    def test_read_from_file(self):
-        """Test reading from a file into F1PacketCapture."""
-        for compressed in [True, False]:
-            with self.subTest(compressed=compressed):
-                self.capture = F1PacketCapture(compressed=compressed)
-                entry_data = b'\x01\x02\x03\x04'
-                self.capture.add(entry_data)
-
-                # Dump to file
-                file_name, _, _ = self.dumpToFileHelper(compressed=compressed)
-
-                # Clear existing entries and read from the file
-                self.capture.m_packet_history = []  # Clear existing entries
-                self.capture.readFromFile(file_name)
-
-                # Ensure that the entry has been read from the file
-                self.assertEqual(len(self.capture.m_packet_history), 1)
-                self.assertEqual(len(self.capture.m_packet_history), self.capture.m_header.num_packets)
-                self.assertEqual(self.capture.m_packet_history[0].m_data, entry_data)
 
     def test_add_random_packets(self):
         """Test adding random packets to F1PacketCapture."""
@@ -718,3 +690,51 @@ def test_convert_file_rejects_same_src_and_dst(tmp_path):
     with pytest.raises(AssertionError):
         convert_file(str(path), str(path))
     assert path.read_bytes() == original
+
+
+@allure.story("In-memory packets")
+@allure.title("An added packet is kept as its timestamp and raw bytes (compressed={compressed})")
+@pytest.mark.parametrize("compressed", [True, False])
+def test_add_data(compressed):
+    """Adds one packet with a fixed timestamp.
+
+    Expected: the capture holds exactly that (timestamp, bytes) pair."""
+    capture = F1PacketCapture(compressed=compressed)
+    capture.add(b'\x01\x02\x03\x04', timestamp=12.5)
+
+    assert capture.m_packet_history == [(12.5, b'\x01\x02\x03\x04')]
+    assert capture.getNumPackets() == 1
+
+
+@allure.story("File round trip")
+@allure.title("A dumped packet reads back into an existing capture and a new one (compressed={compressed})")
+@pytest.mark.parametrize("compressed", [True, False])
+def test_read_from_file(tmp_path, compressed):
+    """Dumps one packet, then reads the file into the emptied source capture and into a fresh one.
+
+    Expected: both hold that one packet's bytes, and the header count agrees."""
+    capture = F1PacketCapture(compressed=compressed)
+    capture.add(b'\x01\x02\x03\x04')
+    file_name, _, _ = capture.dumpToFile(str(tmp_path / f"one.{F1PacketCapture.file_extension}"))
+
+    capture.m_packet_history = []
+    capture.readFromFile(file_name)
+    loaded = F1PacketCapture(file_name=file_name)
+
+    for cap in (capture, loaded):
+        assert [data for _, data in cap.getPackets()] == [b'\x01\x02\x03\x04']
+        assert cap.m_header.num_packets == 1
+
+
+@allure.story("In-memory packets")
+@allure.title("Recorded packets are not tracked by the garbage collector")
+def test_recorded_packets_are_not_gc_tracked():
+    """Adds 20,000 packets, then runs a collection.
+
+    Expected: none of the stored packets is tracked by the garbage collector."""
+    capture = F1PacketCapture(compressed=False)
+    for i in range(20000):
+        capture.add(b'\x00' * 1200, timestamp=float(i))
+    gc.collect()
+
+    assert not any(gc.is_tracked(entry) for entry in capture.m_packet_history)

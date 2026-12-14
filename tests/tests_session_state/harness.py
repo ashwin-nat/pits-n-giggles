@@ -23,13 +23,15 @@
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
 
 import asyncio
+import gc
 import inspect
 import json
 import pickle
 from dataclasses import dataclass
 from logging import Logger
 from pathlib import Path
-from types import ModuleType
+from types import (BuiltinFunctionType, CodeType, FunctionType, MethodType,
+                   ModuleType)
 from typing import (Any, Awaitable, Callable, Coroutine, Dict, List, Optional,
                     Sequence, Tuple)
 
@@ -495,3 +497,23 @@ class PlayerCar:
 
 def _distances(distances: List[float]) -> List[float]:
     return [round(distance, 1) for distance in distances]
+
+
+_UNOWNED_TYPES = (type, ModuleType, FunctionType, BuiltinFunctionType, MethodType, CodeType)
+
+
+def reachable_tracked(root: object) -> int:
+    """How many GC-tracked objects are reachable from root, which is what every full collection walks on its behalf.
+    Stops at classes, modules, functions and code, which belong to the program rather than to root."""
+    seen = set()
+    stack = [root]
+    count = 0
+    while stack:
+        obj = stack.pop()
+        if id(obj) in seen or isinstance(obj, _UNOWNED_TYPES):
+            continue
+        seen.add(id(obj))
+        if gc.is_tracked(obj):
+            count += 1
+            stack.extend(gc.get_referents(obj))
+    return count

@@ -31,6 +31,7 @@ This directory contains shared code used across multiple apps in the Pits N Gigg
 | `overtake_analyzer.py` | Overtake detection |
 | `track_geometry.py` | Reads the per-layout track edges in `assets/track-data/c<n>.npz` and smooths them into plain-Python point loops |
 | `rolling_history.py` | Rolling window data history |
+| `gc_monitor.py` | Times every garbage collection and warns on slow ones; every subsystem reports it under `__gc__` |
 | `rate_limiter.py` | Rate limiting for event emissions |
 | `table_differ.py` | Row-granularity diffing of table data for UI patching |
 | `button_debouncer.py` | Per-key time debounce (the launcher's HUD lock button) |

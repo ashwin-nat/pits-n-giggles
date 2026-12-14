@@ -38,7 +38,7 @@ OverlayWindow {
     property var edgePolys: []
     property bool hasTrack: false
     property bool showTrack: true
-    readonly property int maxCars: 22
+    readonly property int maxCars: 24
 
     onCarDataChanged: {
         const cars = carData;
@@ -156,7 +156,7 @@ OverlayWindow {
             opacity: root.carOnRight ? 1.0 : 0.0
         }
 
-        // --- Other cars — fixed 22-slot Rectangle pool (scene graph) ---
+        // --- Other cars — fixed 24-slot Rectangle pool (scene graph); one slot per maxCars ---
         // carData is a flat array [cx, cy, heading, inRange, ...] stride 4.
         // cx/cy are radar centre-relative; QML Rectangle origin is top-left,
         // so x = cx - width/2, y = cy - height/2. rotation is around item centre (default transformOrigin).
@@ -207,6 +207,10 @@ OverlayWindow {
             // Slot 20
             Rectangle { width: root.carWidthPx; height: root.carLengthPx; color: "#ffffff"; border.color: "#888888"; border.width: 1; radius: 2; visible: false }
             // Slot 21
+            Rectangle { width: root.carWidthPx; height: root.carLengthPx; color: "#ffffff"; border.color: "#888888"; border.width: 1; radius: 2; visible: false }
+            // Slot 22
+            Rectangle { width: root.carWidthPx; height: root.carLengthPx; color: "#ffffff"; border.color: "#888888"; border.width: 1; radius: 2; visible: false }
+            // Slot 23
             Rectangle { width: root.carWidthPx; height: root.carLengthPx; color: "#ffffff"; border.color: "#888888"; border.width: 1; radius: 2; visible: false }
         }
 

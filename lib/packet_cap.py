@@ -358,7 +358,7 @@ class F1PktCapMessage:
         return F1PktCapMessage(payload, timestamp)
 
 class F1PacketCapture:
-    """Represents a collection of F1PktCapMessage objects."""
+    """A recording of F1 packets, held in memory as (timestamp, raw bytes) pairs."""
 
     major_ver = 2
     minor_ver = 0
@@ -379,7 +379,8 @@ class F1PacketCapture:
         if compressed is None and file_name is None:
             raise ValueError("Must specify either compressed or file_name")
 
-        self.m_packet_history: List[F1PktCapMessage] = []
+        # Tuples, not objects: GC untracks (float, bytes) tuples, so a long recording adds nothing to full collections
+        self.m_packet_history: List[Tuple[float, bytes]] = []
         self.compression_mode = CompressionMode.NONE
         self.is_compressed = False
         self.m_compression_helper: Optional[CompressionHelper] = NoCompressionHelper()
@@ -419,8 +420,7 @@ class F1PacketCapture:
         - data (bytes): Raw data for the entry.
         - timestamp (float): The timestamp to be written, will be initialised with current time if not provided
         """
-        entry = F1PktCapMessage(data, timestamp=timestamp, is_little_endian=self.is_little_endian)
-        self.m_packet_history.append(entry)
+        self.m_packet_history.append((timestamp if timestamp is not None else time.time(), data))
         self.m_header.num_packets = len(self.m_packet_history)
 
     def getNumPackets(self) -> int:
@@ -478,9 +478,9 @@ class F1PacketCapture:
                 # Stream into the compressor so the body is never held in memory a second time
                 frame_fmt = f'{header.getEndiannessStr()}{header.timestamp_format}I'
                 compressor = lzma.LZMACompressor(format=lzma.FORMAT_XZ, preset=self.lzma_preset)
-                for curr_packet_count, entry in enumerate(packets_snapshot):
-                    chunk = (compressor.compress(struct.pack(frame_fmt, entry.m_timestamp, len(entry.m_data)))
-                             + compressor.compress(entry.m_data))
+                for curr_packet_count, (timestamp, data) in enumerate(packets_snapshot):
+                    chunk = (compressor.compress(struct.pack(frame_fmt, timestamp, len(data)))
+                             + compressor.compress(data))
                     file.write(chunk)
                     byte_count += len(chunk)
                     self._notify_progress(progress_update_callback, progress_update_callback_arg,
@@ -489,7 +489,8 @@ class F1PacketCapture:
                 file.write(tail)
                 byte_count += len(tail)
             else:
-                for curr_packet_count, entry in enumerate(packets_snapshot):
+                for curr_packet_count, (timestamp, data) in enumerate(packets_snapshot):
+                    entry = F1PktCapMessage(data, timestamp, self.is_little_endian)
                     data_to_write = entry.to_bytes(self.m_compression_helper, header.timestamp_format)
                     file.write(data_to_write)
                     byte_count += len(data_to_write)
@@ -553,7 +554,7 @@ class F1PacketCapture:
                 self.m_compression_helper,
                 ts_fmt
             )
-            self.m_packet_history.append(entry)
+            self.m_packet_history.append((entry.m_timestamp, entry.m_data))
 
     def _read_global_lzma_body(self, file) -> None:
         """Read a body that is one LZMA stream of framed raw packets.
@@ -581,8 +582,7 @@ class F1PacketCapture:
                     end = pos + frame_len + length
                     if end > len(buf):
                         break
-                    self.m_packet_history.append(
-                        F1PktCapMessage(bytes(view[pos + frame_len:end]), timestamp, self.m_header.is_little_endian))
+                    self.m_packet_history.append((timestamp, bytes(view[pos + frame_len:end])))
                     pos = end
             del buf[:pos]
 
@@ -596,7 +596,7 @@ class F1PacketCapture:
         Yields:
         - Tuple[float, bytes]: A tuple containing timestamp (float) and data (bytes) for each packet.
         """
-        yield from ((entry.m_timestamp, entry.m_data) for entry in self.m_packet_history)
+        yield from self.m_packet_history
 
     def getFirstTimestamp(self) -> float:
         """Returns the timestamp of the first packet in the capture
@@ -604,7 +604,7 @@ class F1PacketCapture:
         Returns:
             float: Timestamp
         """
-        return self.m_packet_history[0].m_timestamp if len(self.m_packet_history) > 0 else None
+        return self.m_packet_history[0][0] if len(self.m_packet_history) > 0 else None
 
     def clear(self) -> None:
         """

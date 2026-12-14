@@ -28,6 +28,12 @@ from typing import Awaitable, Callable, Optional
 
 from .base_receiver import TelemetryTransport
 
+# -------------------------------------- CONSTANTS ---------------------------------------------------------------------
+
+# About 20 s of F1 packets at 60 Hz (~400 KB/s); the Windows default (64 KB) overflows in ~150 ms.
+# Windows takes it as is; 8 MB is also the macOS cap (kern.ipc.maxsockbuf), which silently clamps anything larger.
+SOCKET_RECV_BUFFER_BYTES = 8 * 1024 * 1024
+
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
 class UdpTransport(TelemetryTransport):
@@ -47,7 +53,7 @@ class UdpTransport(TelemetryTransport):
         Args:
             port (int): Port number to bind to.
             bind_ip (str): IP address to bind to (e.g., '127.0.0.1').
-            buffer_size (int, optional): Size of the receive buffer. Defaults to 16384 bytes.
+            buffer_size (int, optional): Largest datagram one read returns. Defaults to 16384 bytes.
         """
         self.m_buffer_size = buffer_size
         self.m_port = port
@@ -55,6 +61,7 @@ class UdpTransport(TelemetryTransport):
         self.m_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.m_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.m_socket.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        self.m_socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, SOCKET_RECV_BUFFER_BYTES)
         self.m_socket.setblocking(False)
         self.m_socket.bind((self.m_bind_ip, self.m_port))
         self._loop: Optional[asyncio.AbstractEventLoop] = None

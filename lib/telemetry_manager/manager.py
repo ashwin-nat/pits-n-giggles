@@ -34,7 +34,7 @@ from lib.socket_receiver import TelemetryTransport
 
 from .exceptions import UnsupportedPacketFormat, UnsupportedPacketType
 from .factory import PacketParserFactory
-from .frame_gate import SessionFrameGate
+from .frame_gate import LapDataFrameHoles, SessionFrameGate
 
 # -------------------------------------- TYPES -------------------------------------------------------------------------
 
@@ -62,6 +62,7 @@ class F1TelemetryManagerBase:
         self.m_logger = logger
         self.m_callbacks: Dict[F1PacketType, F1TelemetryCallback] = {}
         self.m_frame_gate: SessionFrameGate = SessionFrameGate(frame_gate_enabled)
+        self.m_frame_holes = LapDataFrameHoles(logger)
         self.m_any_packet_callback: Optional[F1TelemetryCallback] = None
 
     def on_packet(self, packet_type: F1PacketType):
@@ -111,6 +112,7 @@ class F1TelemetryManagerBase:
         """
         return {
             "packets": self.m_stats.get_stats(),
+            "lap_data_frame_holes": self.m_frame_holes.get_stats(),
         }
 
     async def _dispatch(self, parsed_obj: F1PacketBase, size: int = 0) -> None:
@@ -133,6 +135,7 @@ class F1TelemetryManagerBase:
                 size
             )
             return
+        self.m_frame_holes.track(parsed_obj)
 
         # Runs for every packet that reaches this point, ahead of its typed callback, so a
         # consumer can act on the packet (e.g. detect a session change) before anything

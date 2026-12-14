@@ -36,6 +36,7 @@ from lib.child_proc_mgmt import (notify_parent_init_complete,
                                  report_pid_from_child)
 from lib.config import PngSettings, load_config_from_json
 from lib.error_status import PNG_LOST_CONN_TO_PARENT, PngError
+from lib.gc_monitor import GcMonitor
 from lib.logger import PngLogger, get_logger
 from lib.version import get_version
 
@@ -108,6 +109,7 @@ class PngSubsystem(ABC, Generic[ArgsT]):
     # task/thread, and closes it once on_shutdown() has returned - so per-subsystem teardown
     # ordering is preserved. It never registers a route and never merges these objects' stats
     # into the payload: topic names, handler bodies and collect_stats() stay subsystem-owned.
+    # (The payload's one base-owned key is "__gc__", process stats rather than data plane.)
 
     # Which end of the pub/sub fabric this subsystem sits on. PUBLISHER populates
     # self.publisher, SUBSCRIBER populates self.subscriber; only ever one of the two.
@@ -177,6 +179,8 @@ class PngSubsystem(ABC, Generic[ArgsT]):
 
         self.pre_boot()
         self.logger: PngLogger = self.make_logger()
+        # Built here so the stats envelope can always read it, started only by main()
+        self.gc_monitor = GcMonitor(self.logger)
         if self._mgmt_ipc_enabled:
             report_pid_from_child()
 
@@ -292,16 +296,17 @@ class PngSubsystem(ABC, Generic[ArgsT]):
         notify_parent_init_complete()
 
     def build_stats_response(self, _args: Optional[dict] = None) -> Dict[str, Any]:
-        """Wrap collect_stats() in the envelope the launcher expects.
+        """Wrap collect_stats() in the envelope the launcher expects, adding the process's garbage collection
+        stats under "__gc__".
 
         Takes and ignores the command args, so it can be registered as the get-stats handler
         directly.
 
         Returns:
-            Dict[str, Any]: {"status": "success", "stats": <collect_stats()>}
+            Dict[str, Any]: {"status": "success", "stats": {**<collect_stats()>, "__gc__": {...}}}
         """
 
-        return {"status": "success", "stats": self.collect_stats()}
+        return {"status": "success", "stats": {**self.collect_stats(), "__gc__": self.gc_monitor.get_stats()}}
 
     def handle_heartbeat_missed(self, count: int) -> None:
         """Terminate immediately - this process has outlived its parent.
@@ -370,6 +375,7 @@ class PngSubsystem(ABC, Generic[ArgsT]):
         to report at all: it is the step that produced the logger.
         """
 
+        self.gc_monitor.start()
         try:
             if self.args.smoke_test:
                 self._exit_smoke_ok()   # NoReturn
@@ -383,6 +389,7 @@ class PngSubsystem(ABC, Generic[ArgsT]):
             self.logger.exception("Error in main: %s", e)
             sys.exit(1)
         finally:
+            self.gc_monitor.stop()
             self.on_exit()
             stop_profiler(self._profiler, str(self.SUBSYS_ID), self.logger)
 
