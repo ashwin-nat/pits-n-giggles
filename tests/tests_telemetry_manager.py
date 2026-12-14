@@ -26,6 +26,8 @@ import asyncio
 import json
 import logging
 import os
+import socket
+import sys
 from types import SimpleNamespace
 from typing import List
 
@@ -33,6 +35,8 @@ import allure
 import pytest
 
 from lib.f1_types import F1PacketBase, F1PacketType, PacketEventData, PacketHeader
+from lib.socket_receiver import UdpTransport
+from lib.socket_receiver.udp_receiver import SOCKET_RECV_BUFFER_BYTES
 from lib.telemetry_manager import AsyncF1TelemetryManager, F1TelemetryManagerBase
 from lib.telemetry_manager import factory as factory_module
 from lib.telemetry_manager.exceptions import UnsupportedPacketType
@@ -425,3 +429,17 @@ def test_transport_factory_picks_tcp_for_replay_and_udp_for_live(monkeypatch, re
     monkeypatch.setattr(factory_module, "UdpTransport", lambda port, ip, **_kw: ("udp", port, ip))
 
     assert telemetry_transport_factory(20777, replay_server, logging.getLogger("tests_telemetry_manager")) == expected
+
+@allure.feature("Transport")
+@allure.story("UDP receive buffer")
+@allure.title("The UDP transport's socket receive buffer is 8 MB")
+@pytest.mark.skipif(sys.platform not in ("win32", "darwin"), reason="Windows and macOS only")
+async def test_udp_transport_enlarges_the_socket_receive_buffer():
+    """Binds a real UdpTransport on a free localhost port and reads SO_RCVBUF back.
+
+    Expected: SOCKET_RECV_BUFFER_BYTES (8 MB) in full."""
+    transport = UdpTransport(0, "127.0.0.1")
+    try:
+        assert transport.m_socket.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF) == SOCKET_RECV_BUFFER_BYTES
+    finally:
+        await transport.close()
