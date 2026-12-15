@@ -23,6 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 import argparse
+import gc
 import os
 import sys
 from abc import ABC, abstractmethod
@@ -36,11 +37,11 @@ from lib.child_proc_mgmt import (notify_parent_init_complete,
                                  report_pid_from_child)
 from lib.config import PngSettings, load_config_from_json
 from lib.error_status import PNG_LOST_CONN_TO_PARENT, PngError
-from lib.gc_monitor import GcMonitor
 from lib.logger import PngLogger, get_logger
 from lib.version import get_version
 
 from .args import SubsystemArgs, add_dataclass_args
+from .gc_monitor import GcMonitor
 from .identity import PngSubsysId
 from .profiling import start_profiler, stop_profiler
 
@@ -103,6 +104,9 @@ class PngSubsystem(ABC, Generic[ArgsT]):
     # turning a profile on is a one-word edit in the file you are already reading; set it here
     # instead to cover all five at once.
     PROFILE: bool = False
+    # Freeze the boot heap (imports and constructor, ~45-150k objects) so full collections skip
+    # it. On for all; a subsystem that wants an unfrozen heap overrides it to False.
+    FREEZE_GC: bool = True
 
     # -------------------------------------- DATA PLANE ----------------------------------------------------------------
     # Opt-in. The base constructs whatever is declared here from settings, registers its
@@ -375,6 +379,10 @@ class PngSubsystem(ABC, Generic[ArgsT]):
         to report at all: it is the step that produced the logger.
         """
 
+        if self.FREEZE_GC:
+            gc.collect()
+            gc.freeze()
+            self.logger.silent("Froze %d GC-tracked objects before the run", gc.get_freeze_count())
         self.gc_monitor.start()
         try:
             if self.args.smoke_test:

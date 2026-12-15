@@ -41,6 +41,14 @@ def _boot_env(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["prog"])
     monkeypatch.setattr("lib.subsystem.base.load_config_from_json", lambda *a, **k: None)
 
+@pytest.fixture(autouse=True)
+def gc_freezes(monkeypatch) -> list:
+    """Record gc.freeze() calls instead of freezing, so main() never freezes this test worker's heap."""
+
+    calls = []
+    monkeypatch.setattr(gc, "freeze", lambda: calls.append(True))
+    return calls
+
 def _test_logger(owner) -> logging.Logger:
     """Per-instance logger.
 
@@ -511,6 +519,31 @@ def test_profiler_is_off_and_costs_nothing(monkeypatch):
     assert app.PROFILE is False
     assert app._profiler is None
     assert "yappi" not in sys.modules
+
+# -------------------------------------- GC FREEZE ---------------------------------------------------------------------
+
+@allure.story("GC freeze")
+@allure.title("FREEZE_GC {toggle}: heap frozen before the run is {frozen}")
+@pytest.mark.parametrize(("toggle", "frozen"), [("default", True), ("off", False)])
+def test_gc_freeze_before_run(toggle, frozen, gc_freezes):
+    """A stub subsystem that keeps the default FREEZE_GC or sets it False; run_forever() records whether gc.freeze() has been called.
+
+    Expected: by default main() freezes once, before the run starts; with FREEZE_GC = False it never does."""
+
+    seen = []
+
+    class _Freezing(_StubSync):
+
+        if toggle == "off":
+            FREEZE_GC = False
+
+        def run_forever(self):
+            seen.append(len(gc_freezes))
+
+    _Freezing().main()
+
+    assert seen == [1 if frozen else 0]
+    assert len(gc_freezes) == seen[0]
 
 # -------------------------------------- STATS ENVELOPE ----------------------------------------------------------------
 

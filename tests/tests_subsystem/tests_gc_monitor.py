@@ -28,7 +28,7 @@ from typing import Iterator
 import allure
 import pytest
 
-from lib.gc_monitor import GcMonitor
+from lib.subsystem.gc_monitor import GcMonitor
 
 pytestmark = [allure.epic("Utilities"), allure.feature("GC monitor")]
 
