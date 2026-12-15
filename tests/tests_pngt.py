@@ -1502,6 +1502,22 @@ def test_write_persists_standing_start(tmp_path):
     assert late.reason == "last 4220 m only"
 
 
+@allure.story("Standing start")
+@allure.title("A standing start first recorded {start_m} m past the line is judged {expected}")
+@pytest.mark.parametrize(("start_m", "expected"), [
+    (160.0, "complete"),
+    (500.0, "complete"),
+    (3000.0, "last 2810 m only"),
+])
+def test_standing_start_exemption_stops_at_the_grid(start_m, expected):
+    """Judges a 5809 m lap marked as a standing start, its first sample start_m past the line, recorded to the end.
+
+    Expected: complete up to 500 m, the furthest a grid sits past the line. Beyond that the lap is missing its
+    opening (recording began mid-lap, the start lights already seen) and is judged late like any other lap."""
+    verdict = judge_lap_coverage(101300, LapCoverage(start_m, 5809.97, 3.08), 5809, standing_start=True)
+    assert (verdict.reason or "complete") == expected
+
+
 @allure.story("Manifest and lap metadata")
 def test_track_length_round_trips_and_defaults_to_none(tmp_path):
     path = tmp_path / "s.pngt"

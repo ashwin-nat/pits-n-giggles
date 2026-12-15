@@ -302,7 +302,9 @@ the coverage fields, or measure `lap_distance`, for that.
 
 A grid can sit past the line, so a standing start's first sample can be well past it with nothing missing.
 Its first metres are driven on the next lap instead. The writer marks a lap as a standing start when the
-game's start lights or lights out event came while the car was on it.
+game's start lights or lights out event came while the car was on it. A grid is at most a few hundred
+metres past the line, so a standing start whose first sample is further on is still missing its opening:
+Pits n' Giggles' judges allow it 500 m.
 
 ## Lap telemetry: drivers/NN/lap_NNN.npz
 
