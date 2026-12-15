@@ -20,6 +20,9 @@ Everything the writer changed in this version bump. The format is described in [
   happened, so readers report them as unknown there.
 - `laps.json`: `valid` is always a boolean. Version 1 files may hold `0`/`1`.
 - A file with session data only is written as version 2 too, though its content is the same as in version 1.
+- `laps.json`: added `standing_start` (the lap started from rest on the grid: the start lights came on
+  it). Optional, absent in older files and read as `None`. A standing start's coverage may begin anywhere
+  past the line.
 
 ## Version 1
 

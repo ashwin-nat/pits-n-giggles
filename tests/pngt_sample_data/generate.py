@@ -220,7 +220,7 @@ def _laps_view(entries: Entries, driver_index: int, version: int) -> list[dict]:
     if name not in entries:
         return []
     optional = ("lap_time_ms", "ers_harvest_limit_j", "sector_ends_ms", "start_distance_m", "end_distance_m",
-                "max_gap_m")
+                "max_gap_m", "standing_start")
     return [{
         **{key: lap[key] for key in ("lap_number", "tyre_compound", "tyre_laps", "num_points", "is_good")},
         **{key: lap.get(key) for key in optional},
@@ -359,7 +359,8 @@ def _older_optional_fields_absent():
 
     def strip_laps(laps):
         for lap in laps["laps"]:
-            for key in ("ers_harvest_limit_j", "sector_ends_ms", "start_distance_m", "end_distance_m", "max_gap_m"):
+            for key in ("ers_harvest_limit_j", "sector_ends_ms", "start_distance_m", "end_distance_m", "max_gap_m",
+                        "standing_start"):
                 lap.pop(key)
 
     _patch_json(entries, "session.json", strip_session)

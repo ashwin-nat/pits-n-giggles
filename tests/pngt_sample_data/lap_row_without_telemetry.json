@@ -96,6 +96,7 @@
         "start_distance_m": 18.75,
         "end_distance_m": 206.25,
         "max_gap_m": 31.25,
+        "standing_start": false,
         "valid": true,
         "pit_in_lap": true,
         "pit_out_lap": false
@@ -114,6 +115,7 @@
         "start_distance_m": 0.5,
         "end_distance_m": 280.5,
         "max_gap_m": 40.0,
+        "standing_start": false,
         "valid": false,
         "pit_in_lap": false,
         "pit_out_lap": false

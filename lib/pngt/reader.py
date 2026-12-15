@@ -637,6 +637,7 @@ def _dict_to_lap_row(raw: dict, path, pit_flags_known: bool) -> LapRow:
             start_distance_m=raw.get("start_distance_m"),
             end_distance_m=raw.get("end_distance_m"),
             max_gap_m=raw.get("max_gap_m"),
+            standing_start=raw.get("standing_start"),
         )
     except KeyError as exc:
         raise MalformedSessionError(path, f"laps.json entry missing required field {exc}") from exc

@@ -236,7 +236,11 @@ def test_recorder_on_lap_change_empty_buffer_guard():
 
 
 @allure.story("Normal path")
+@allure.title("A lap change stores the lap with its metadata and starts the next")
 def test_recorder_multi_lap():
+    """Two samples on lap 1, a lap change, then a sample on lap 2.
+
+    Expected: lap 1 is stored with the metadata given and its two samples; lap 2 is in progress with one."""
     recorder = _recorder()
 
     recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=100.0, gear=3), lap_number=1)
@@ -249,7 +253,7 @@ def test_recorder_multi_lap():
     export = recorder.export()
 
     assert len(export.completed_laps) == 1
-    assert export.completed_laps[0].metadata is lap_1_metadata
+    assert export.completed_laps[0].metadata == lap_1_metadata
     assert _lists(export.completed_laps[0].telemetry) == {
         "lap_distance": [0.0, 10.0],
         "lap_time_ms": [0, 0],
@@ -337,6 +341,7 @@ def test_recorder_repeated_rewinds_to_just_after_the_line():
 
 
 @allure.story("Flashback rollback")
+@allure.title("A flashback into the last completed lap restores it, and it can be finalised again")
 def test_recorder_flashback_case_b_restores_completed_lap_then_reallows_finalising_it():
     """Landed in lap 1 from the current (second) lap -- pop the last completed lap,
     truncate it to the landing distance, restore it as the new current buffer, then
@@ -375,7 +380,7 @@ def test_recorder_flashback_case_b_restores_completed_lap_then_reallows_finalisi
 
     assert redone_lap_1 is not original_lap_1
     assert len(final_export.completed_laps) == 1
-    assert final_export.completed_laps[0].metadata is redone_lap_1
+    assert final_export.completed_laps[0].metadata == redone_lap_1
     assert final_export.in_progress_lap is None  # nothing buffered yet for lap 2
 
 
@@ -513,6 +518,104 @@ def test_recorder_lap_change_with_empty_buffers_still_advances_lap_number():
     export = recorder.export()
     assert len(export.completed_laps) == 1
     assert export.in_progress_lap.metadata.lap_number == 3
+
+# ----------------------------------------------------------------------------------------------------------------------
+# DriverTelemetryRecorder -- start lights
+# ----------------------------------------------------------------------------------------------------------------------
+
+def _standing_starts(recorder: DriverTelemetryRecorder) -> dict:
+    """standing_start per lap number, the in-progress lap included."""
+    export = recorder.export()
+    laps = [*export.completed_laps, *([export.in_progress_lap] if export.in_progress_lap else [])]
+    return {lap.metadata.lap_number: lap.metadata.standing_start for lap in laps}
+
+
+@allure.story("Start lights")
+@allure.title("Start lights mark the current lap a standing start, and only that lap")
+def test_recorder_start_lights_mark_the_current_lap():
+    """Samples on lap 1, start lights, more samples, then laps 2 and 3. on_lap_change() is given metadata with
+    standing_start left False.
+
+    Expected: lap 1 is a standing start while in progress and once stored. Laps 2 and 3 are not."""
+    recorder = _recorder()
+    _drive(recorder, [160.0], lap=1)
+    recorder.on_start_lights()
+    _drive(recorder, [160.5, 3000.0], lap=1, t0=100)
+    assert _standing_starts(recorder) == {1: True}
+
+    recorder.on_lap_change(sample_lap_metadata(lap_number=1))
+    _drive(recorder, [0.5, 3000.0], lap=2)
+    recorder.on_lap_change(sample_lap_metadata(lap_number=2))
+    _drive(recorder, [0.5], lap=3)
+    assert _standing_starts(recorder) == {1: True, 2: False, 3: False}
+
+
+@allure.story("Start lights")
+@allure.title("Start lights before the lap's first sample still mark it")
+def test_recorder_start_lights_before_any_sample():
+    """Start lights before any update, as for a car whose samples only start after the lights.
+
+    Expected: the lap recorded next is a standing start."""
+    recorder = _recorder()
+    recorder.on_start_lights()
+    _drive(recorder, [-0.6, 0.1, 3000.0], lap=1)
+    recorder.on_lap_change(sample_lap_metadata(lap_number=1))
+
+    assert _standing_starts(recorder) == {1: True}
+
+
+@allure.story("Start lights")
+@allure.title("Discarding the in-progress lap clears its standing start")
+def test_recorder_discard_clears_the_standing_start():
+    """Start lights on lap 1, then the in-progress lap is discarded and recording resumes on the same lap.
+
+    Expected: the resumed lap is not a standing start: its start was dropped with the discard."""
+    recorder = _recorder()
+    _drive(recorder, [160.0], lap=1)
+    recorder.on_start_lights()
+    recorder.discard_in_progress_lap()
+    _drive(recorder, [2000.0, 3000.0], lap=1)
+
+    assert _standing_starts(recorder) == {1: False}
+
+
+@allure.story("Start lights")
+@allure.title("A flashback into a stored standing start keeps the flag")
+def test_recorder_flashback_into_a_standing_start_keeps_it():
+    """Start lights on lap 1, lap 1 stored, then a flashback from lap 2 back into lap 1 and lap 1 finished again.
+
+    Expected: the restored lap 1 is still a standing start while in progress and once stored again. Lap 2, driven
+    again after it, is not."""
+    recorder = _recorder()
+    recorder.on_start_lights()
+    _drive(recorder, [160.0, 3000.0, 5800.0], lap=1)
+    recorder.on_lap_change(sample_lap_metadata(lap_number=1))
+    _drive(recorder, [0.5, 100.0], lap=2)
+
+    _land(recorder, 4000.0, lap=1, t=50000)
+    assert _standing_starts(recorder) == {1: True}
+
+    _drive(recorder, [5800.0], lap=1, t0=90000)
+    recorder.on_lap_change(sample_lap_metadata(lap_number=1))
+    _drive(recorder, [0.5], lap=2)
+    assert _standing_starts(recorder) == {1: True, 2: False}
+
+
+@allure.story("Start lights")
+@allure.title("A flashback into an unstored lap is no standing start")
+def test_recorder_flashback_into_an_unstored_lap_clears_the_flag():
+    """Start lights on lap 2, then a flashback into lap 1, which was never stored.
+
+    Expected: lap 1, recorded from the landing point, is not a standing start."""
+    recorder = _recorder()
+    _drive(recorder, [3000.0], lap=1)
+    recorder.discard_in_progress_lap()
+    recorder.on_lap_change(sample_lap_metadata(lap_number=1))
+    recorder.on_start_lights()
+    _drive(recorder, [160.0], lap=2)
+
+    _land(recorder, 5750.0, lap=1, t=94000)
+    assert _standing_starts(recorder) == {1: False}
 
 # ----------------------------------------------------------------------------------------------------------------------
 # DriverTelemetryRecorder -- lap buffer

@@ -442,6 +442,7 @@ class F1TelemetryHandler:
                 PacketEventData.EventPacketType.COLLISION: processCollisionsEvent,
                 PacketEventData.EventPacketType.FLASHBACK: handleFlashBackEvent,
                 PacketEventData.EventPacketType.START_LIGHTS: handleStartLightsEvent,
+                PacketEventData.EventPacketType.LIGHTS_OUT: handleStartLightsEvent,
                 PacketEventData.EventPacketType.CHEQUERED_FLAG: handleChequeredFlagEvent,
             }.get(packet.m_eventCode)
 
@@ -700,15 +701,14 @@ class F1TelemetryHandler:
 
         async def handleStartLightsEvent(packet: PacketEventData) -> None:
             """
-            Handle and process the start lights event
-
-            Diagnostic only - clearing is owned solely by the UID-change gate now.
+            Handle the start lights and lights out events: every car's lap starts from the grid.
+            Clearing session state is owned solely by the UID-change gate.
 
             Args:
-                packet (PacketEventData): The parsed object containing the start lights packet's contents.
+                packet (PacketEventData): The start lights or lights out event packet
             """
-            start_lights_info: PacketEventData.StartLights = packet.mEventDetails
-            self.m_logger.debug("Start lights event received. Lights = %s", start_lights_info.numLights)
+            self.m_logger.debug("%s event received. Details = %s", packet.m_eventCode.name, packet.mEventDetails)
+            self.m_session_state_ref.processStartLightsEvent()
 
         async def processFastestLapUpdate(packet: PacketEventData) -> None:
             """Update the data structures with the fastest lap

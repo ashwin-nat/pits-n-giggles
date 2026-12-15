@@ -216,6 +216,8 @@ class LapMetadata:
     ers_harvest_limit_j: Optional[float]  # None in recordings made before this field existed
     # Official elapsed time (ms) at the end of sectors 1 and 2; None when the lap has no trustworthy splits.
     sector_ends_ms: Optional[tuple[int, int]] = field(default=None, kw_only=True)
+    # The lap started from rest on the grid. The recorder fills it; see DriverTelemetryRecorder.on_start_lights()
+    standing_start: bool = field(default=False, kw_only=True)
 
 @dataclass(frozen=True)
 class CompletedLap:
@@ -299,6 +301,7 @@ class LapRow(LapMetadata):
         start_distance_m (Optional[float]): The first lap_distance sample at or past the line.
         end_distance_m (Optional[float]): The furthest lap_distance sample.
         max_gap_m (Optional[float]): The largest step forward past the furthest distance so far.
+        standing_start (Optional[bool]): The lap started from rest on the grid: the start lights came on it.
     """
     # None in v1 files: most v1 writers left both False whatever happened
     pit_in_lap: Optional[bool]
@@ -310,3 +313,5 @@ class LapRow(LapMetadata):
     start_distance_m: Optional[float] = None
     end_distance_m: Optional[float] = None
     max_gap_m: Optional[float] = None
+    # None in files written before it existed
+    standing_start: Optional[bool] = field(default=None, kw_only=True)

@@ -1012,6 +1012,13 @@ class SessionState:
             if driver_obj:
                 driver_obj.m_car_info.resetPowerEstimators()
 
+    def processStartLightsEvent(self) -> None:
+        """Start lights or lights out: every car's current lap starts from the grid"""
+
+        for driver_obj in self.m_driver_data:
+            if driver_obj:
+                driver_obj.m_tel_rec.on_start_lights()
+
     def handleEvent(self, packet: PacketEventData):
         """Handle an event packet."""
 

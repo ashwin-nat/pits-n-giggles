@@ -344,6 +344,38 @@ async def test_race_cool_down_lap_wrap_is_left_alone(player_car: PlayerCar, sess
     await player_car.drive(GARAGE, 5, 228.7)
     assert player_car.in_progress_lap() == (5, [3000.0, 5809.9]), "the garage doesn't discard a race lap"
 
+# ------------------------- STANDING STARTS ----------------------------------------------------------------------------
+
+@allure.story("Standing starts")
+@pytest.mark.parametrize("session", [RACE])
+@pytest.mark.parametrize("grid_lap", [1, 10], ids=["race start", "red flag restart"])
+@pytest.mark.parametrize("event", ["start lights", "lights out"])
+@title("A lap the {event} event came on is a standing start, lap {grid_lap}")
+async def test_start_lights_mark_a_standing_start(player_car: PlayerCar, session: SessionType24, grid_lap: int,
+                                                  event: str) -> None:
+    """Race. The car drives a lap before grid_lap (none before lap 1), then stands on the grid 160 m past the line on
+    grid_lap. Start lights 1 to 5 or lights out arrive, as on the race start and on a restart after a red flag. The car
+    then drives grid_lap and the lap after it.
+
+    Expected: only grid_lap is a standing start, already while in progress. Either event alone marks it."""
+    await player_car.session(session)
+    if grid_lap > 1:
+        await player_car.drive(ON_TRACK, grid_lap - 1, 0.6, 2900.0, 5800.0)
+    await player_car.drive(ON_TRACK, grid_lap, 160.0)
+    with allure.step(event):
+        if event == "start lights":
+            for num_lights in range(1, 6):
+                await player_car.start_lights(num_lights)
+        else:
+            await player_car.lights_out()
+    await player_car.drive(ON_TRACK, grid_lap, 160.5, 2900.0, 5800.0)
+    before = {grid_lap - 1: False} if grid_lap > 1 else {}
+    assert player_car.standing_starts() == {**before, grid_lap: True}
+
+    await player_car.drive(ON_TRACK, grid_lap + 1, 0.6, 2900.0, 5800.0)
+    await player_car.drive(ON_TRACK, grid_lap + 2, 0.6)
+    assert player_car.standing_starts() == {**before, grid_lap: True, grid_lap + 1: False, grid_lap + 2: False}
+
 # ------------------------- LAP ANALYZER SETTINGS ----------------------------------------------------------------------
 
 @allure.story("Lap analyzer settings")

@@ -22,7 +22,7 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from operator import attrgetter
 from typing import Generic, Optional, Sequence, TypeVar
 
@@ -122,7 +122,7 @@ class DriverTelemetryRecorder(Generic[S]):
 
     `_current_lap_number` is seeded from the sim's lap number by the first update(), and
     advanced by on_lap_change() (lap_number + 1). The recorder detects no lap events itself --
-    the caller reports lap changes, laps that end without one, and flashbacks. It only buckets
+    the caller reports lap changes, laps that end without one, flashbacks and start lights. It only buckets
     samples by lap: whether a lap's trace is complete is for the consumer to judge.
     """
 
@@ -142,6 +142,7 @@ class DriverTelemetryRecorder(Generic[S]):
         self._last_distance: float = 0.0
         self._last_lap_time_ms: float = 0.0
         self._completed_laps: list[CompletedLap] = []
+        self._standing_start = False
 
     def update(self, snapshot: S, lap_number: int) -> None:
         """Called on every lap data packet, with the sim's current lap number."""
@@ -162,22 +163,27 @@ class DriverTelemetryRecorder(Generic[S]):
             self._overwrite_last_sample(snapshot)
         # else: lap_distance went back -- drop, a sim reporting edge case.
 
+    def on_start_lights(self) -> None:
+        """Called on the sim's start lights and lights out: the current lap starts from the grid, a race start or a
+        restart after a red flag. Sets standing_start in that lap's metadata."""
+        self._standing_start = True
+
     def on_lap_change(self, metadata: LapMetadata) -> None:
         """Called when the sim's lap number increments by 1."""
-        if not self._buffer.n:
-            # Nothing to keep: no samples since the last lap change. Keep the lap number current.
-            self._current_lap_number = metadata.lap_number + 1
-            return
-
-        self._completed_laps.append(CompletedLap(metadata=metadata, telemetry=self._buffer.columns()))
-        self._buffer.truncate(0)
+        if self._buffer.n:
+            self._completed_laps.append(CompletedLap(metadata=replace(metadata, standing_start=self._standing_start),
+                                                     telemetry=self._buffer.columns()))
+            self._buffer.truncate(0)
+        # else nothing to keep: no samples since the last lap change. Keep the lap number current.
         self._current_lap_number = metadata.lap_number + 1
+        self._standing_start = False
 
     def discard_in_progress_lap(self, next_lap_number: Optional[int] = None) -> None:
         """Drop the current lap's samples, for a lap that ends without being driven to the line (garage,
         out lap -> flying lap, a pause in updates, the sim skipping the session to its end). Completed
         laps are kept. Recording carries on under next_lap_number if given, else the same lap number."""
         self._buffer.truncate(0)
+        self._standing_start = False
         if next_lap_number is not None:
             self._current_lap_number = next_lap_number
 
@@ -211,6 +217,7 @@ class DriverTelemetryRecorder(Generic[S]):
                     pit_in_lap=False,
                     pit_out_lap=False,
                     ers_harvest_limit_j=None,
+                    standing_start=self._standing_start,
                 ),
                 telemetry=self._buffer.columns(),
             )
@@ -253,6 +260,7 @@ class DriverTelemetryRecorder(Generic[S]):
             # The lap being returned to was never stored -- carry on from the landing point
             self._buffer.truncate(0)
             self._current_lap_number = lap_number
+            self._standing_start = False
             return
 
         restored = self._completed_laps.pop()
@@ -261,3 +269,4 @@ class DriverTelemetryRecorder(Generic[S]):
         self._buffer.load(telemetry, keep)
         self._resync_last_sample()
         self._current_lap_number = restored.metadata.lap_number
+        self._standing_start = restored.metadata.standing_start
