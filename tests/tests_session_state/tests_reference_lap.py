@@ -283,6 +283,29 @@ async def test_invalid_mode(state: SessionState, mode_arg: Any, packet_format: i
     assert _error(handleReferenceLapRequest(state, mode_arg)) is RequestError.INVALID_PARAM
 
 
+@allure.story("Standing start")
+@pytest.mark.parametrize("session", [RACE])
+@title("A best lap from a standing start is served")
+async def test_best_lap_from_a_standing_start(
+        player_car: PlayerCar, state: SessionState, session: SessionType24) -> None:
+    """Built sequence. The car stands on the grid 160 m past the line on lap 1, lights out arrives, and the car
+    drives on to the line. Session History names lap 1 as the best lap.
+
+    Expected: the reply is lap 1 on the full grid; the grid past the line excuses the 160 m never driven."""
+    await player_car.session(session)
+    track_len = LAP_TRACK_LENGTHS[player_car.track]
+    await _drive(player_car, session, 1, [160.0], {0: 0})
+    await player_car.lights_out()
+    await _drive(player_car, session, 1, _distances(track_len, start=161.0), {0: PLAYER_LAP_MS})
+    await _finish_lap(player_car, session, {0: PLAYER_LAP_MS})
+
+    result = handleReferenceLapRequest(state, "pb")
+
+    assert result.ok, result.detail
+    assert result.data["lap-number"] == 1
+    assert len(result.data["throttle"]) == _grid_len(track_len)
+
+
 # ------------------------- FLASHBACK ----------------------------------------------------------------------------------
 
 @allure.story("Flashback")

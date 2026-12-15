@@ -159,7 +159,8 @@ def handleReferenceLapRequest(session_state: SessionState, mode_arg: Any) -> Req
 
     track_len = float(session_state.m_session_info.m_track_len or 0)
     coverage = measure_lap_coverage(best.lap.telemetry["lap_distance"])
-    verdict = judge_lap_coverage(best.lap.metadata.lap_time_ms, coverage, track_len)
+    verdict = judge_lap_coverage(best.lap.metadata.lap_time_ms, coverage, track_len,
+                                 standing_start=best.lap.metadata.standing_start)
     if not verdict.complete:
         return RequestResult.failure(RequestError.LAP_INCOMPLETE, verdict.reason or "Lap is incomplete")
 
