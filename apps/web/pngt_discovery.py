@@ -199,6 +199,7 @@ def _lap_to_dict(lap: LapRow) -> Dict[str, Any]:
         'start_distance_m': lap.start_distance_m,
         'end_distance_m': lap.end_distance_m,
         'max_gap_m': lap.max_gap_m,
+        'standing_start': lap.standing_start,
     }
 
 
@@ -218,6 +219,7 @@ def _dict_to_lap(raw: Dict[str, Any]) -> LapRow:
         start_distance_m=raw.get('start_distance_m'),
         end_distance_m=raw.get('end_distance_m'),
         max_gap_m=raw.get('max_gap_m'),
+        standing_start=raw.get('standing_start'),
     )
 
 

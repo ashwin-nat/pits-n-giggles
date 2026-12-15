@@ -22,7 +22,7 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from operator import attrgetter
 from typing import Generic, Optional, Sequence, TypeVar
 
@@ -56,13 +56,6 @@ class RecordedSensor(Generic[S]):
     apps/backend's F1_SENSORS). A derived value belongs in its own snapshot field."""
     config: Sensor
     field: str
-
-@dataclass
-class _InternalCompletedLap:
-    """A completed lap plus each sample's frame_id, kept for debugging. Internal only --
-    export() copies out just the CompletedLap, dropping frame_ids."""
-    lap: CompletedLap
-    frame_ids: list[int]
 
 class _LapBuffer:
     """One lap's samples: a float32 row per sample, a column per key. Grows by doubling."""
@@ -129,7 +122,7 @@ class DriverTelemetryRecorder(Generic[S]):
 
     `_current_lap_number` is seeded from the sim's lap number by the first update(), and
     advanced by on_lap_change() (lap_number + 1). The recorder detects no lap events itself --
-    the caller reports lap changes, laps that end without one, and flashbacks. It only buckets
+    the caller reports lap changes, laps that end without one, flashbacks and start lights. It only buckets
     samples by lap: whether a lap's trace is complete is for the consumer to judge.
     """
 
@@ -148,13 +141,13 @@ class DriverTelemetryRecorder(Generic[S]):
         # The last sample's values as the sim sent them, so update() compares them unrounded
         self._last_distance: float = 0.0
         self._last_lap_time_ms: float = 0.0
-        self._frame_id_buffer: list[int] = []
-        self._completed_laps: list[_InternalCompletedLap] = []
+        self._completed_laps: list[CompletedLap] = []
+        self._standing_start = False
 
-    def update(self, snapshot: S, frame_id: int, lap_number: int) -> None:
+    def update(self, snapshot: S, lap_number: int) -> None:
         """Called on every lap data packet, with the sim's current lap number."""
         if not self._buffer.n:
-            self._append_sample(snapshot, frame_id)
+            self._append_sample(snapshot)
             if self._current_lap_number is None:
                 self._current_lap_number = lap_number
             return
@@ -165,32 +158,32 @@ class DriverTelemetryRecorder(Generic[S]):
             return
 
         if snapshot.lap_distance > self._last_distance:
-            self._append_sample(snapshot, frame_id)
+            self._append_sample(snapshot)
         elif snapshot.lap_distance == self._last_distance:
-            self._overwrite_last_sample(snapshot, frame_id)
+            self._overwrite_last_sample(snapshot)
         # else: lap_distance went back -- drop, a sim reporting edge case.
+
+    def on_start_lights(self) -> None:
+        """Called on the sim's start lights and lights out: the current lap starts from the grid, a race start or a
+        restart after a red flag. Sets standing_start in that lap's metadata."""
+        self._standing_start = True
 
     def on_lap_change(self, metadata: LapMetadata) -> None:
         """Called when the sim's lap number increments by 1."""
-        if not self._buffer.n:
-            # Nothing to keep: no samples since the last lap change. Keep the lap number current.
-            self._current_lap_number = metadata.lap_number + 1
-            return
-
-        lap = CompletedLap(metadata=metadata, telemetry=self._buffer.columns())
-        self._completed_laps.append(
-            _InternalCompletedLap(lap=lap, frame_ids=self._frame_id_buffer)
-        )
-        self._buffer.truncate(0)
-        self._frame_id_buffer = []
+        if self._buffer.n:
+            self._completed_laps.append(CompletedLap(metadata=replace(metadata, standing_start=self._standing_start),
+                                                     telemetry=self._buffer.columns()))
+            self._buffer.truncate(0)
+        # else nothing to keep: no samples since the last lap change. Keep the lap number current.
         self._current_lap_number = metadata.lap_number + 1
+        self._standing_start = False
 
     def discard_in_progress_lap(self, next_lap_number: Optional[int] = None) -> None:
         """Drop the current lap's samples, for a lap that ends without being driven to the line (garage,
         out lap -> flying lap, a pause in updates, the sim skipping the session to its end). Completed
         laps are kept. Recording carries on under next_lap_number if given, else the same lap number."""
         self._buffer.truncate(0)
-        self._frame_id_buffer = []
+        self._standing_start = False
         if next_lap_number is not None:
             self._current_lap_number = next_lap_number
 
@@ -208,8 +201,8 @@ class DriverTelemetryRecorder(Generic[S]):
         """May be called multiple times safely -- never mutates internal state. Each telemetry value is
         a read-only float32 array."""
         completed_laps = [
-            CompletedLap(metadata=internal.lap.metadata, telemetry=dict(internal.lap.telemetry))
-            for internal in self._completed_laps
+            CompletedLap(metadata=lap.metadata, telemetry=dict(lap.telemetry))
+            for lap in self._completed_laps
         ]
 
         in_progress_lap = None
@@ -224,6 +217,7 @@ class DriverTelemetryRecorder(Generic[S]):
                     pit_in_lap=False,
                     pit_out_lap=False,
                     ers_harvest_limit_j=None,
+                    standing_start=self._standing_start,
                 ),
                 telemetry=self._buffer.columns(),
             )
@@ -234,15 +228,13 @@ class DriverTelemetryRecorder(Generic[S]):
             in_progress_lap=in_progress_lap,
         )
 
-    def _append_sample(self, snapshot: S, frame_id: int) -> None:
+    def _append_sample(self, snapshot: S) -> None:
         self._buffer.append(self._read_row(snapshot))
-        self._frame_id_buffer.append(frame_id)
         self._last_distance = snapshot.lap_distance
         self._last_lap_time_ms = snapshot.lap_time_ms
 
-    def _overwrite_last_sample(self, snapshot: S, frame_id: int) -> None:
+    def _overwrite_last_sample(self, snapshot: S) -> None:
         self._buffer.overwrite_last(self._read_row(snapshot))
-        self._frame_id_buffer[-1] = frame_id
         self._last_lap_time_ms = snapshot.lap_time_ms
 
     def _resync_last_sample(self) -> None:
@@ -256,7 +248,6 @@ class DriverTelemetryRecorder(Generic[S]):
         samples before landing_distance. Frame IDs can't be used: the sim resumes later
         than its own target frame."""
         keep = self._buffer.bisect_left(_DISTANCE_COL, landing_distance)
-        self._frame_id_buffer = self._frame_id_buffer[:keep]
         self._buffer.truncate(keep)
         self._resync_last_sample()
 
@@ -265,17 +256,17 @@ class DriverTelemetryRecorder(Generic[S]):
         lap back into _current_buffers, truncated to landing_distance within that
         lap. The restored lap's metadata is discarded; it's re-finalised as a new
         object when on_lap_change() fires again."""
-        if not self._completed_laps or self._completed_laps[-1].lap.metadata.lap_number != lap_number:
+        if not self._completed_laps or self._completed_laps[-1].metadata.lap_number != lap_number:
             # The lap being returned to was never stored -- carry on from the landing point
             self._buffer.truncate(0)
-            self._frame_id_buffer = []
             self._current_lap_number = lap_number
+            self._standing_start = False
             return
 
         restored = self._completed_laps.pop()
-        telemetry = restored.lap.telemetry
+        telemetry = restored.telemetry
         keep = int(np.searchsorted(telemetry["lap_distance"], np.float32(landing_distance), side="left"))
-        self._frame_id_buffer = restored.frame_ids[:keep]
         self._buffer.load(telemetry, keep)
         self._resync_last_sample()
-        self._current_lap_number = restored.lap.metadata.lap_number
+        self._current_lap_number = restored.metadata.lap_number
+        self._standing_start = restored.metadata.standing_start

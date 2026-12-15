@@ -99,6 +99,8 @@ export interface LapRow {
   readonly start_distance_m: number | null;
   readonly end_distance_m: number | null;
   readonly max_gap_m: number | null;
+  /** The lap started from rest on the grid; its coverage may begin anywhere past the line. */
+  readonly standing_start: boolean | null;
 }
 
 const textDecoder = new TextDecoder("utf-8");
@@ -261,6 +263,7 @@ export function toLapRow(raw: unknown, path: string, pitFlagsKnown: boolean): La
     start_distance_m: optional(lap, "start_distance_m") as number | null,
     end_distance_m: optional(lap, "end_distance_m") as number | null,
     max_gap_m: optional(lap, "max_gap_m") as number | null,
+    standing_start: optional(lap, "standing_start") as boolean | null,
   });
 }
 

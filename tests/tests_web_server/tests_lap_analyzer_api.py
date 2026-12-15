@@ -142,15 +142,15 @@ def test_driver_to_api_restricted_telemetry():
 def test_lap_to_api_completed_lap():
     """Map a timed, valid lap whose row has no coverage fields with lap_to_api().
 
-    Expected: every field under its API name, the coverage fields None, and the lap incomplete as "not recorded
-    past the line"."""
+    Expected: every field under its API name, the coverage fields and standingStart None, and the lap incomplete
+    as "not recorded past the line"."""
     lap = LapRow(lap_number=12, lap_time_ms=75340, valid=True, tyre_compound="Soft",
                  tyre_laps=5, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=4_000_000.0,
                  num_points=100, is_good=True)
     assert lap_to_api(lap, 5000.0) == {
         'lapNumber': 12, 'lapTime': 75340, 'valid': True, 'tyreCompound': "Soft",
         'tyreLaps': 5, 'pitInLap': False, 'pitOutLap': False, 'ersHarvestLimitJ': 4_000_000.0, 'isGood': True,
-        'sampleCount': 100, 'startDistanceM': None, 'endDistanceM': None, 'maxGapM': None,
+        'sampleCount': 100, 'startDistanceM': None, 'endDistanceM': None, 'maxGapM': None, 'standingStart': None,
         'complete': False, 'incompleteReason': "not recorded past the line",
         'sectorEndsMs': None,
     }
@@ -170,6 +170,23 @@ def test_lap_to_api_reports_coverage_and_verdict():
     assert (whole['complete'], whole['incompleteReason']) == (True, None)
     assert (whole['startDistanceM'], whole['endDistanceM'], whole['maxGapM']) == (2.0, 4379.0, 9.0)
     assert lap_to_api(lap, 6000.0)['incompleteReason'] == "first 4380 m only"
+
+
+@allure.story("Lap mapping")
+@allure.title("lap_to_api() judges a standing start complete though it starts past the line")
+def test_lap_to_api_standing_start():
+    """Map a lap recorded from 160 m to the end of a 5809 m track with lap_to_api(), once flagged as a standing
+    start and once not.
+
+    Expected: standingStart passed through; complete when flagged, "last 5650 m only" when not."""
+    lap = LapRow(lap_number=1, lap_time_ms=101300, valid=True, tyre_compound="Medium",
+                 tyre_laps=0, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None,
+                 num_points=6000, is_good=False,
+                 start_distance_m=160.15, end_distance_m=5809.97, max_gap_m=3.08, standing_start=True)
+    grid = lap_to_api(lap, 5809.0)
+    assert (grid['standingStart'], grid['complete'], grid['incompleteReason']) == (True, True, None)
+    late = lap_to_api(dataclasses.replace(lap, standing_start=False), 5809.0)
+    assert (late['complete'], late['incompleteReason']) == (False, "last 5650 m only")
 
 
 @allure.story("Session mapping")

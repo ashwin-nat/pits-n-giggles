@@ -1678,7 +1678,7 @@ class DataPerDriver:
             motion_pos_z=(motion_pkt.m_worldPositionZ if motion_pkt else None),
             motion_yaw=(motion_pkt.m_yaw if motion_pkt else None),
         )
-        self.m_tel_rec.update(snapshot, frame_id, self.m_lap_info.m_current_lap)
+        self.m_tel_rec.update(snapshot, self.m_lap_info.m_current_lap)
 
     @staticmethod
     def _sectorEndsMs(hist_lap) -> Optional[Tuple[int, int]]:

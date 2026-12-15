@@ -268,7 +268,8 @@ One driver's laps, completed and in progress.
       "pit_in_lap": false, "pit_out_lap": false,
       "ers_harvest_limit_j": 2000000.0, "sector_ends_ms": [27104, 55218],
       "num_points": 4487, "is_good": true,
-      "start_distance_m": 0.4, "end_distance_m": 5275.8, "max_gap_m": 6.1
+      "start_distance_m": 0.4, "end_distance_m": 5275.8, "max_gap_m": 6.1,
+      "standing_start": false
     }
   ]
 }
@@ -290,6 +291,7 @@ One driver's laps, completed and in progress.
 | `start_distance_m` | The first `lap_distance` sample at or past the line, in metres. Optional, `null` when no sample is past it |
 | `end_distance_m` | The furthest `lap_distance` sample. Optional, `null` as above |
 | `max_gap_m` | The largest step forward past the furthest distance reached so far, so going backwards adds no gap. Optional, `null` as above |
+| `standing_start` | The lap started from rest on the grid: a race's lap 1, or a restart after a red flag. Optional, `null` in older files. See below |
 
 Invalid laps are included. An in-progress lap (the one the driver was on when the file was written) has
 `lap_time_ms: null` and `valid: false`. An entry whose `lap_NNN.npz` is missing has no telemetry, and
@@ -297,6 +299,12 @@ readers leave it out of the driver's laps.
 
 `is_good` means "fastest valid lap" or "marked by the user". It does not mean the trace is complete: use
 the coverage fields, or measure `lap_distance`, for that.
+
+A grid can sit past the line, so a standing start's first sample can be well past it with nothing missing.
+Its first metres are driven on the next lap instead. The writer marks a lap as a standing start when the
+game's start lights or lights out event came while the car was on it. A grid is at most a few hundred
+metres past the line, so a standing start whose first sample is further on is still missing its opening:
+Pits n' Giggles' judges allow it 500 m.
 
 ## Lap telemetry: drivers/NN/lap_NNN.npz
 

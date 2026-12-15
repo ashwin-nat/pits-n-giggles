@@ -126,8 +126,10 @@ def send_telemetry_data(
         raise ValueError("--no-nagle and --udp-mode are mutually exclusive")
 
     # Read and parse the file
+    load_start = time.perf_counter()
     captured_packets = F1PacketCapture(file_name=file_name)
-    printer(f'Loaded {file_name} with {captured_packets.getNumPackets()} packets.')
+    printer(f'Loaded {file_name} with {captured_packets.getNumPackets()} packets '
+            f'in {time.perf_counter() - load_start:.1f} s.')
     printer(f'File format ver: {captured_packets.m_header._major_version}.{captured_packets.m_header._minor_version}')
     printer(f'Compressed: {captured_packets.m_header.is_compressed}')
 
@@ -184,7 +186,8 @@ def _send_udp_mode(
     """Send packets in UDP mode with timing."""
     total_bytes = 0
     dropped_packets = 0
-    prev_timestamp = None
+    first_timestamp = None
+    start_time = 0.0
 
     progress_bar = tqdm(
         total=total_packets,
@@ -197,15 +200,16 @@ def _send_udp_mode(
     for timestamp, packet in captured_packets.getPackets():
         progress_bar.update(1)
 
-        if prev_timestamp is not None:
-            sleep_duration = timestamp - prev_timestamp
-            if sleep_duration <= 0:
-                sleep_duration = 0.01667  # 16.67ms is time interval on 60 Hz telemetry rate.
-            time.sleep(sleep_duration / speed_multiplier)
+        # Pace against the clock: a frame's packets share a timestamp and go out back to back
+        if first_timestamp is None:
+            first_timestamp, start_time = timestamp, time.perf_counter()
+        else:
+            delay = start_time + (timestamp - first_timestamp) / speed_multiplier - time.perf_counter()
+            if delay > 0:
+                time.sleep(delay)
 
         if packet_loss and should_drop(packet_loss):
             dropped_packets += 1
-            prev_timestamp = timestamp
             continue
 
         try:
@@ -213,8 +217,6 @@ def _send_udp_mode(
         except (OSError, ConnectionError) as e:
             progress_bar.close()
             raise ConnectionError(f"Failed to send to {ip_addr}:{port} — {e}")
-
-        prev_timestamp = timestamp
 
     progress_bar.close()
     return total_bytes, dropped_packets

@@ -919,6 +919,19 @@ class PacketEventData(F1PacketBase):
 
             return self.numLights == other.numLights
 
+        @classmethod
+        def from_values(cls, num_lights: int) -> "PacketEventData.StartLights":
+            """Create a StartLights object from values, through the parser.
+
+            Args:
+                num_lights (int): The number of lights lit
+
+            Returns:
+                PacketEventData.StartLights: The created object
+            """
+            # The layout is the same in every format, so any format will do
+            return cls(cls.COMPILED_PACKET_STRUCT.pack(num_lights), 0)
+
     class DriveThroughPenaltyServed(EventType):
         """
         The class representing the DRIVE THROUGH PENALTY SERVED event.

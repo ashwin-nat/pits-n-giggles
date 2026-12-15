@@ -157,6 +157,7 @@ class Lap {
   declare readonly start_distance_m: number | null;
   declare readonly end_distance_m: number | null;
   declare readonly max_gap_m: number | null;
+  declare readonly standing_start: boolean | null;
   readonly #source: LapSource;
   readonly #arrays = new Map<string, Float32Array>();
   #npz: LapNpz | null = null;

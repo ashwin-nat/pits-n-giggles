@@ -203,7 +203,7 @@ def driver_to_api(driver: Driver) -> Dict[str, Any]:
 def _lap_verdict(lap: LapRow, track_length_m: float) -> LapVerdict:
     return judge_lap_coverage(
         lap.lap_time_ms, LapCoverage(lap.start_distance_m, lap.end_distance_m, lap.max_gap_m),
-        track_length_m)
+        track_length_m, standing_start=lap.standing_start)
 
 
 def lap_to_api(lap: LapRow, track_length_m: float) -> Dict[str, Any]:
@@ -222,6 +222,7 @@ def lap_to_api(lap: LapRow, track_length_m: float) -> Dict[str, Any]:
         'startDistanceM': lap.start_distance_m,
         'endDistanceM': lap.end_distance_m,
         'maxGapM': lap.max_gap_m,
+        'standingStart': lap.standing_start,
         'complete': verdict.complete,
         'incompleteReason': verdict.reason,
         'sectorEndsMs': None if lap.sector_ends_ms is None else list(lap.sector_ends_ms),

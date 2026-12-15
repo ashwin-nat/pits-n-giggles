@@ -33,7 +33,7 @@ import pytest
 from apps.backend.state_mgmt_layer import SessionState
 from lib.f1_types import TrackID
 
-from .harness import LAP_TRACK_LENGTHS, InjectingTelemetryManager, reachable_tracked
+from .harness import LAP_TRACK_LENGTHS, InjectingTelemetryManager, gc_visits
 from .packet_helpers import (ALL_FORMATS, Packets, ai, car, damage, fuel_and_ers, player, speed,
                              world_position)
 
@@ -96,13 +96,13 @@ class Race:
 
 
 async def growth_per_lap(race: Race, state: SessionState, frames: int) -> float:
-    """Drive MEASURED_LAPS laps of frames frames each. Returns the tracked objects the state gained per lap."""
+    """Drive MEASURED_LAPS laps of frames frames each. Returns the GC visits the state gained per lap."""
     gc.collect()
-    before = reachable_tracked(state)
+    before = gc_visits(state)
     for _ in range(MEASURED_LAPS):
         await race.drive_lap(frames)
     gc.collect()
-    return (reachable_tracked(state) - before) / MEASURED_LAPS
+    return (gc_visits(state) - before) / MEASURED_LAPS
 
 # ------------------------- TESTS --------------------------------------------------------------------------------------
 
@@ -111,12 +111,14 @@ async def growth_per_lap(race: Race, state: SessionState, frames: int) -> float:
 async def test_state_growth_does_not_scale_with_samples(manager: InjectingTelemetryManager, packets: Packets,
                                                         state: SessionState, track: TrackID) -> None:
     """Drives 20 cars through a race, sending LAP_DATA, CAR_TELEMETRY, CAR_STATUS, MOTION, CAR_DAMAGE (and
-    CAR_TELEMETRY_2 in 2026) every frame. After 4 warm-up laps at 400 frames a lap, which fill the bounded histories, it counts the tracked objects reachable from the
-    session state over 2 laps at 100 frames a lap, then over 2 laps at 400 frames a lap.
+    CAR_TELEMETRY_2 in 2026) every frame. After 4 warm-up laps at 400 frames a lap, which fill the bounded
+    histories, it measures what a full collection walks through the session state (gc_visits) over 2 laps at 100
+    frames a lap, then over 2 laps at 400 frames a lap.
 
-    Expected: the dense laps add no more than one object per 10 extra samples. A per-sample object store (such as
-    the old LapPoint delta manager) adds at least one per extra sample. When an analytic starts consuming another
-    packet type, add it to the frame here."""
+    Expected: the dense laps add no more than one visit per 10 extra samples. A per-sample store of Python objects
+    adds at least one per extra sample, whether it keeps an object per sample (the old LapPoint delta manager) or a
+    list item per sample (the old pngt recorder frame IDs). When an analytic starts consuming another packet type,
+    add it to the frame here."""
     race = Race(manager, packets, track)
     await race.start()
     for _ in range(WARMUP_LAPS):
@@ -125,6 +127,6 @@ async def test_state_growth_does_not_scale_with_samples(manager: InjectingTeleme
     sparse = await growth_per_lap(race, state, SPARSE_FRAMES_PER_LAP)
     dense = await growth_per_lap(race, state, DENSE_FRAMES_PER_LAP)
 
-    allure.attach(f"sparse: {sparse:.0f} objects a lap\ndense: {dense:.0f} objects a lap",
+    allure.attach(f"sparse: {sparse:.0f} visits a lap\ndense: {dense:.0f} visits a lap",
                   name="growth per lap", attachment_type=allure.attachment_type.TEXT)
     assert dense - sparse < (DENSE_FRAMES_PER_LAP - SPARSE_FRAMES_PER_LAP) / 10

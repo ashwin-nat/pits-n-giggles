@@ -1433,16 +1433,26 @@ def test_measure_lap_coverage_nothing_past_the_line():
 _COMPLETENESS_CASES = Path(__file__).parent.parent / "apps/external/f1-save-viewer/tests/fixtures/lap-completeness-cases.json"
 
 @allure.story("Lap coverage")
+@allure.title("The completeness verdict matches the save viewer's shared cases")
 @pytest.mark.skipif(not _COMPLETENESS_CASES.exists(), reason="f1-save-viewer submodule not checked out")
 def test_judge_lap_coverage_matches_the_viewer_cases():
+    """Judges every case in the fixture the save viewer's judgeLapCoverage is tested against.
+
+    Expected: the same verdict and reason string for each, standing starts included."""
     for case in json.loads(_COMPLETENESS_CASES.read_text(encoding="utf-8"))["cases"]:
         cov = LapCoverage(case["start"], case["end"], case["gap"])
-        verdict = judge_lap_coverage(case["lapTimeMs"], cov, case["trackLengthM"])
+        verdict = judge_lap_coverage(case["lapTimeMs"], cov, case["trackLengthM"],
+                                     standing_start=case.get("standingStart"))
         assert (verdict.complete, verdict.reason) == (case["complete"], case["reason"]), case
 
 
 @allure.story("Lap coverage")
+@allure.title("Coverage is persisted, and files without it read as None")
 def test_write_persists_coverage_and_old_files_read_as_none(tmp_path):
+    """Writes the sample session, then strips the coverage keys from a copy's laps.json.
+
+    Expected: the written file reads back each lap's start, end and largest gap; the stripped copy reads None
+    for all of them, standing_start included."""
     path = tmp_path / "s.pngt"
     write_session(path, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
     laps = {lap.lap_number: lap for lap in read_driver_laps(path, 1)}
@@ -1455,13 +1465,57 @@ def test_write_persists_coverage_and_old_files_read_as_none(tmp_path):
             return data
         doc = json.loads(data)
         for lap in doc["laps"]:
-            for key in ("start_distance_m", "end_distance_m", "max_gap_m"):
+            for key in ("start_distance_m", "end_distance_m", "max_gap_m", "standing_start"):
                 lap.pop(key)
         return json.dumps(doc).encode()
 
     _rebuild_zip(path, stripped, _drop)
     old = read_driver_laps(stripped, 1)[0]
-    assert (old.start_distance_m, old.end_distance_m, old.max_gap_m) == (None, None, None)
+    assert (old.start_distance_m, old.end_distance_m, old.max_gap_m, old.standing_start) == (None, None, None, None)
+
+
+@allure.story("Standing start")
+@allure.title("The writer persists standing_start, which makes a lap past the line complete")
+def test_write_persists_standing_start(tmp_path):
+    """Writes a lap marked as a standing start, its first sample 160 m past the line, and an unmarked flying lap.
+
+    Expected: standing_start reads back True and False, and both laps are judged complete. Without the flag the
+    grid lap would be "last 4220 m only"."""
+    def lap(number, distances, times, standing_start):
+        return CompletedLap(
+            metadata=LapMetadata(lap_number=number, lap_time_ms=95000, valid=True, tyre_compound="Soft",
+                                 tyre_laps=0, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None,
+                                 standing_start=standing_start),
+            telemetry={"lap_distance": distances, "lap_time_ms": times})
+
+    grid = lap(1, [160.0, 160.5, 2000.0, 4000.0, 4381.0], [0.0, 300.0, 30000.0, 60000.0, 94990.0], True)
+    flying = lap(2, [0.5, 2000.0, 4000.0, 4381.0], [10.0, 30000.0, 60000.0, 94990.0], False)
+    path = tmp_path / "s.pngt"
+    write_session(path, sample_session(), [], sample_drivers()[:1],
+                  {1: DriverExportData(driver_index=1, completed_laps=[grid, flying])})
+    laps = read_driver_laps(path, 1)
+    assert [row.standing_start for row in laps] == [True, False]
+    verdicts = [judge_lap_coverage(row.lap_time_ms, LapCoverage(row.start_distance_m, row.end_distance_m, 0.0),
+                                   4381, standing_start=row.standing_start) for row in laps]
+    assert [v.complete for v in verdicts] == [True, True]
+    late = judge_lap_coverage(95000, LapCoverage(160.0, 4381.0, 0.0), 4381)
+    assert late.reason == "last 4220 m only"
+
+
+@allure.story("Standing start")
+@allure.title("A standing start first recorded {start_m} m past the line is judged {expected}")
+@pytest.mark.parametrize(("start_m", "expected"), [
+    (160.0, "complete"),
+    (500.0, "complete"),
+    (3000.0, "last 2810 m only"),
+])
+def test_standing_start_exemption_stops_at_the_grid(start_m, expected):
+    """Judges a 5809 m lap marked as a standing start, its first sample start_m past the line, recorded to the end.
+
+    Expected: complete up to 500 m, the furthest a grid sits past the line. Beyond that the lap is missing its
+    opening (recording began mid-lap, the start lights already seen) and is judged late like any other lap."""
+    verdict = judge_lap_coverage(101300, LapCoverage(start_m, 5809.97, 3.08), 5809, standing_start=True)
+    assert (verdict.reason or "complete") == expected
 
 
 @allure.story("Manifest and lap metadata")

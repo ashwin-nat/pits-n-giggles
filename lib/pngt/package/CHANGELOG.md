@@ -3,6 +3,11 @@
 Releases of the `pngt` package on PyPI. Changes to the file format itself are in the
 [format changelog](../CHANGELOG.md).
 
+## 0.3.2
+
+`Lap` gains `standing_start`: the lap started from rest on the grid, so its coverage may begin anywhere past
+the line. `None` in files written before it existed.
+
 ## 0.3.1
 
 Documentation only: the docstrings of the public functions and methods describe every parameter, return

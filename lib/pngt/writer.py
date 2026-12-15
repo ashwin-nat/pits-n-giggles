@@ -352,6 +352,7 @@ def _lap_dict(lap: CompletedLap, is_good: bool) -> dict:
         "start_distance_m": coverage.start_distance_m,
         "end_distance_m": coverage.end_distance_m,
         "max_gap_m": coverage.max_gap_m,
+        "standing_start": metadata.standing_start,
     }
 
 

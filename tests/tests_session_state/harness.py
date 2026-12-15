@@ -431,6 +431,17 @@ class PlayerCar:
         """CAR_TELEMETRY at kmph."""
         await self.manager.inject(self.packets.car_telemetry(speed(0, kmph), session_uid=self.session_uid))
 
+    async def start_lights(self, num_lights: int) -> None:
+        """A START_LIGHTS event with num_lights lit."""
+        await self.manager.inject(self.packets.event(PacketEventData.EventPacketType.START_LIGHTS,
+                                                     PacketEventData.StartLights.from_values(num_lights),
+                                                     session_uid=self.session_uid))
+
+    async def lights_out(self) -> None:
+        """A LIGHTS_OUT event."""
+        await self.manager.inject(self.packets.event(PacketEventData.EventPacketType.LIGHTS_OUT, None,
+                                                     session_uid=self.session_uid))
+
     async def position(self, x: float, y: float, z: float, yaw: float) -> None:
         """MOTION with the car at world position (x, y, z), facing yaw radians."""
         await self.manager.inject(self.packets.motion(world_position(0, x=x, y=y, z=z, yaw=yaw),
@@ -477,6 +488,12 @@ class PlayerCar:
         laps = [*export.completed_laps, *([export.in_progress_lap] if export.in_progress_lap else [])]
         return {lap.metadata.lap_number: (lap.metadata.pit_in_lap, lap.metadata.pit_out_lap) for lap in laps}
 
+    def standing_starts(self) -> Dict[int, bool]:
+        """standing_start as a save would write it, per lap number, the in-progress lap included."""
+        export = self.driver.exportTelemetry()
+        laps = [*export.completed_laps, *([export.in_progress_lap] if export.in_progress_lap else [])]
+        return {lap.metadata.lap_number: lap.metadata.standing_start for lap in laps}
+
     def fuel(self, lap: int) -> float:
         """Fuel in the per-lap snapshot of lap, in kg to 0.001."""
         return round(self.driver.m_per_lap_snapshots[lap].m_car_status_packet.m_fuelInTank, 3)
@@ -502,18 +519,20 @@ def _distances(distances: List[float]) -> List[float]:
 _UNOWNED_TYPES = (type, ModuleType, FunctionType, BuiltinFunctionType, MethodType, CodeType)
 
 
-def reachable_tracked(root: object) -> int:
-    """How many GC-tracked objects are reachable from root, which is what every full collection walks on its behalf.
-    Stops at classes, modules, functions and code, which belong to the program rather than to root."""
+def gc_visits(root: object) -> int:
+    """How many references every full collection follows through the GC-tracked objects reachable from root: each
+    item of a list counts, tracked or not. Stops at classes, modules, functions and code, which belong to the program
+    rather than to root."""
     seen = set()
     stack = [root]
-    count = 0
+    visits = 0
     while stack:
         obj = stack.pop()
         if id(obj) in seen or isinstance(obj, _UNOWNED_TYPES):
             continue
         seen.add(id(obj))
         if gc.is_tracked(obj):
-            count += 1
-            stack.extend(gc.get_referents(obj))
-    return count
+            referents = gc.get_referents(obj)
+            visits += len(referents)
+            stack.extend(referents)
+    return visits

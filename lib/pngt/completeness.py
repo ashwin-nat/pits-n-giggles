@@ -29,6 +29,8 @@ import numpy as np
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
 COMPLETE_LAP_TOLERANCE_M = 30.0
+# The deepest grid in the game files puts pole 308 m past the line (Monza); a grid is 168 m deep, 184 m with 24 cars
+STANDING_START_MAX_M = 500.0
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -66,15 +68,18 @@ def judge_lap_coverage(
     coverage: LapCoverage,
     track_length_m: float,
     tolerance_m: float = COMPLETE_LAP_TOLERANCE_M,
+    standing_start: Optional[bool] = None,
 ) -> LapVerdict:
-    """Whether a lap was captured start to finish. The exporter's `is_good` flag is
-    deliberately not consulted: most beta laps it flagged started mid-lap."""
+    """Whether a lap was captured start to finish. A standing start, its grid past the line,
+    may begin up to STANDING_START_MAX_M past it. The exporter's `is_good` flag is deliberately not
+    consulted: most beta laps it flagged started mid-lap."""
     if not lap_time_ms or lap_time_ms <= 0:
         return LapVerdict(False, "no lap time")
     start, end, gap = coverage.start_distance_m, coverage.end_distance_m, coverage.max_gap_m
     if start is None or end is None or gap is None:
         return LapVerdict(False, "not recorded past the line")
-    late = start > tolerance_m
+    on_grid = standing_start is True and start <= STANDING_START_MAX_M
+    late = start > tolerance_m and not on_grid
     early = end < track_length_m - tolerance_m
     if late and not early:
         return LapVerdict(False, f"last {_rounded_metres(track_length_m - start)} m only")

@@ -3,6 +3,11 @@
 Releases of the `@pits_n_giggles/pngt` package on npm. Changes to the file format itself are in the
 [format changelog](../../lib/pngt/CHANGELOG.md).
 
+## 0.2.3
+
+`Lap` and `LapRow` gain `standing_start`: the lap started from rest on the grid, so its coverage may begin
+anywhere past the line. `null` in files written before it existed.
+
 ## 0.2.2
 
 Documentation only: the doc comments of the public functions and methods describe every parameter, return
