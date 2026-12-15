@@ -130,7 +130,7 @@ SENSORS = (
 )
 
 recorder = DriverTelemetryRecorder(driver_index=0, sensors=SENSORS)
-recorder.update(TelemetrySnapshot(lap_distance=12.3, lap_time_ms=450, speed=201.4, gear=6), frame_id=1, lap_number=1)
+recorder.update(TelemetrySnapshot(lap_distance=12.3, lap_time_ms=450, speed=201.4, gear=6), lap_number=1)
 recorder.on_lap_change(LapMetadata(lap_number=1, lap_time_ms=None, valid=False,
                                     tyre_compound="Soft", tyre_laps=1, pit_in_lap=False, pit_out_lap=False,
                                     ers_harvest_limit_j=None))

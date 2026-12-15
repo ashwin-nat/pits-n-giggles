@@ -20,7 +20,6 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-import itertools
 import os
 import sys
 from dataclasses import dataclass
@@ -86,20 +85,19 @@ def _recorder() -> DriverTelemetryRecorder:
     return DriverTelemetryRecorder(driver_index=0, sensors=_sensors())
 
 
-_FRAME_IDS = itertools.count()  # frame IDs only go back on a flashback
 
 
 def _drive(recorder: DriverTelemetryRecorder, distances, *, lap: int, t0: int = 0, step_ms: int = 100) -> None:
     """Feed one sample per distance, the lap timer counting up from t0."""
     for i, distance in enumerate(distances):
         recorder.update(_FakeSnapshot(lap_distance=distance, lap_time_ms=t0 + i * step_ms, speed=1.0, gear=1),
-                        frame_id=next(_FRAME_IDS), lap_number=lap)
+                        lap_number=lap)
 
 
 def _land(recorder: DriverTelemetryRecorder, distance: float, *, lap: int, t: int = 0) -> None:
     """A flashback, then the packet the car landed in."""
     recorder.on_flashback(lap, distance)
-    recorder.update(_FakeSnapshot(lap_distance=distance, lap_time_ms=t, speed=1.0, gear=1), frame_id=0, lap_number=lap)
+    recorder.update(_FakeSnapshot(lap_distance=distance, lap_time_ms=t, speed=1.0, gear=1), lap_number=lap)
 
 
 def _lists(telemetry) -> dict:
@@ -146,9 +144,9 @@ def test_recorder_export_before_any_update():
 def test_recorder_normal_accumulation():
     recorder = _recorder()
 
-    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=100.0, gear=3), frame_id=1, lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=150.0, gear=4), frame_id=2, lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=20.0, lap_time_ms=0, speed=200.0, gear=5), frame_id=3, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=100.0, gear=3), lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=150.0, gear=4), lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=20.0, lap_time_ms=0, speed=200.0, gear=5), lap_number=1)
 
     export = recorder.export()
 
@@ -165,7 +163,7 @@ def test_recorder_normal_accumulation():
 def test_recorder_first_update_seeds_lap_number():
     recorder = _recorder()
 
-    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=1.0, gear=1), frame_id=1, lap_number=4)
+    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=1.0, gear=1), lap_number=4)
 
     assert recorder.export().in_progress_lap.metadata.lap_number == 4
 
@@ -174,8 +172,8 @@ def test_recorder_first_update_seeds_lap_number():
 def test_recorder_stationary_update_in_place():
     recorder = _recorder()
 
-    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=100.0, gear=3), frame_id=1, lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=105.0, gear=3), frame_id=2, lap_number=1)  # car stationary
+    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=100.0, gear=3), lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=105.0, gear=3), lap_number=1)  # car stationary
 
     export = recorder.export()
 
@@ -188,8 +186,8 @@ def test_recorder_stationary_update_in_place():
 def test_recorder_lap_distance_decrease_dropped():
     recorder = _recorder()
 
-    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=100.0, gear=3), frame_id=1, lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=5.0, lap_time_ms=0, speed=999.0, gear=9), frame_id=2, lap_number=1)  # dropped
+    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=100.0, gear=3), lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=5.0, lap_time_ms=0, speed=999.0, gear=9), lap_number=1)  # dropped
 
     export = recorder.export()
 
@@ -205,7 +203,7 @@ def test_recorder_lap_time_decrease_dropped(distance):
     recorder = _recorder()
     _drive(recorder, [0.0, 20.0, 40.0], lap=5, t0=1000)
     recorder.update(_FakeSnapshot(lap_distance=distance, lap_time_ms=16, speed=999.0, gear=9),
-                    frame_id=next(_FRAME_IDS), lap_number=5)
+                    lap_number=5)
 
     telemetry = _lists(recorder.export().in_progress_lap.telemetry)
 
@@ -219,7 +217,7 @@ def test_recorder_missing_sample_value_is_nan():
     # for continuous and discrete sensors alike.
     recorder = _recorder()
 
-    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=None, gear=None), frame_id=1, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=None, gear=None), lap_number=1)
 
     telemetry = recorder.export().in_progress_lap.telemetry
     assert telemetry["speed"][0] != telemetry["speed"][0]  # NaN
@@ -241,12 +239,12 @@ def test_recorder_on_lap_change_empty_buffer_guard():
 def test_recorder_multi_lap():
     recorder = _recorder()
 
-    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=100.0, gear=3), frame_id=1, lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=150.0, gear=4), frame_id=2, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=100.0, gear=3), lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=150.0, gear=4), lap_number=1)
     lap_1_metadata = sample_lap_metadata(lap_number=1)
     recorder.on_lap_change(lap_1_metadata)
 
-    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=200.0, gear=5), frame_id=3, lap_number=2)
+    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=200.0, gear=5), lap_number=2)
 
     export = recorder.export()
 
@@ -267,9 +265,9 @@ def test_recorder_multi_lap():
 @allure.story("Normal path")
 def test_recorder_export_is_non_mutating():
     recorder = _recorder()
-    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=100.0, gear=3), frame_id=1, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=100.0, gear=3), lap_number=1)
     recorder.on_lap_change(sample_lap_metadata(lap_number=1))
-    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=200.0, gear=5), frame_id=2, lap_number=2)
+    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=200.0, gear=5), lap_number=2)
 
     first = recorder.export()
     second = recorder.export()
@@ -294,15 +292,15 @@ def test_recorder_flashback_case_a_truncates_within_current_lap():
     """Landed at 25 within the current lap -- truncate to the samples before it, then
     process the landing packet itself as a normal append against the now-truncated last sample."""
     recorder = _recorder()
-    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=100.0, gear=1), frame_id=1, lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=110.0, gear=2), frame_id=2, lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=20.0, lap_time_ms=0, speed=120.0, gear=3), frame_id=3, lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=30.0, lap_time_ms=0, speed=130.0, gear=4), frame_id=4, lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=40.0, lap_time_ms=0, speed=140.0, gear=5), frame_id=5, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=100.0, gear=1), lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=110.0, gear=2), lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=20.0, lap_time_ms=0, speed=120.0, gear=3), lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=30.0, lap_time_ms=0, speed=130.0, gear=4), lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=40.0, lap_time_ms=0, speed=140.0, gear=5), lap_number=1)
 
     # Flashback landing at 25: buffers truncate to [0, 10, 20], then this packet appends.
     recorder.on_flashback(1, 25.0)
-    recorder.update(_FakeSnapshot(lap_distance=25.0, lap_time_ms=0, speed=999.0, gear=9), frame_id=3, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=25.0, lap_time_ms=0, speed=999.0, gear=9), lap_number=1)
 
     export = recorder.export()
 
@@ -346,18 +344,18 @@ def test_recorder_flashback_case_b_restores_completed_lap_then_reallows_finalisi
     second on_lap_change(), it becomes a genuinely new completed lap -- the original
     LapMetadata object is gone, discarded by the rollback."""
     recorder = _recorder()
-    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=100.0, gear=1), frame_id=1, lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=110.0, gear=2), frame_id=2, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=100.0, gear=1), lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=110.0, gear=2), lap_number=1)
     original_lap_1 = sample_lap_metadata(lap_number=1)
     recorder.on_lap_change(original_lap_1)  # current_lap_number becomes 2
 
-    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=200.0, gear=3), frame_id=3, lap_number=2)
-    recorder.update(_FakeSnapshot(lap_distance=5.0, lap_time_ms=0, speed=210.0, gear=4), frame_id=4, lap_number=2)
+    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=200.0, gear=3), lap_number=2)
+    recorder.update(_FakeSnapshot(lap_distance=5.0, lap_time_ms=0, speed=210.0, gear=4), lap_number=2)
 
     # Flashback landing at 5 in lap 1: lap 1 is popped and truncated to [0], restored as
     # the current buffer, then this packet appends.
     recorder.on_flashback(1, 5.0)
-    recorder.update(_FakeSnapshot(lap_distance=5.0, lap_time_ms=0, speed=999.0, gear=9), frame_id=1, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=5.0, lap_time_ms=0, speed=999.0, gear=9), lap_number=1)
 
     export = recorder.export()
     assert export.completed_laps == []  # lap 1 was popped, not restored to completed_laps
@@ -403,10 +401,10 @@ def test_recorder_flashback_before_first_sample_restarts_lap():
     """Landed before even the first sample recorded -- buffers are cleared, not crashed,
     and recording continues normally from the landing packet itself."""
     recorder = _recorder()
-    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=1.0, gear=1), frame_id=5, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=1.0, gear=1), lap_number=1)
 
     recorder.on_flashback(1, 3.0)
-    recorder.update(_FakeSnapshot(lap_distance=3.0, lap_time_ms=0, speed=2.0, gear=2), frame_id=2, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=3.0, lap_time_ms=0, speed=2.0, gear=2), lap_number=1)
 
     export = recorder.export()
 
@@ -456,16 +454,16 @@ def test_recorder_lap_first_seen_mid_way_is_stored_as_recorded():
 def test_recorder_discard_in_progress_lap_keeps_completed_laps_and_restarts_cleanly():
     """A pause in updates must not splice two recording periods into one lap."""
     recorder = _recorder()
-    recorder.update(_FakeSnapshot(lap_distance=1.0, lap_time_ms=10, speed=1.0, gear=1), frame_id=1, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=1.0, lap_time_ms=10, speed=1.0, gear=1), lap_number=1)
     recorder.on_lap_change(sample_lap_metadata(lap_number=1))
-    recorder.update(_FakeSnapshot(lap_distance=1.0, lap_time_ms=10, speed=2.0, gear=2), frame_id=2, lap_number=2)
-    recorder.update(_FakeSnapshot(lap_distance=2.0, lap_time_ms=20, speed=3.0, gear=3), frame_id=3, lap_number=2)
+    recorder.update(_FakeSnapshot(lap_distance=1.0, lap_time_ms=10, speed=2.0, gear=2), lap_number=2)
+    recorder.update(_FakeSnapshot(lap_distance=2.0, lap_time_ms=20, speed=3.0, gear=3), lap_number=2)
 
     recorder.discard_in_progress_lap()
     assert recorder.export().in_progress_lap is None
     assert len(recorder.export().completed_laps) == 1
 
-    recorder.update(_FakeSnapshot(lap_distance=50.0, lap_time_ms=500, speed=9.0, gear=4), frame_id=100, lap_number=2)
+    recorder.update(_FakeSnapshot(lap_distance=50.0, lap_time_ms=500, speed=9.0, gear=4), lap_number=2)
     export = recorder.export()
     assert _lists(export.in_progress_lap.telemetry) == {
         "lap_distance": [50.0], "lap_time_ms": [500], "speed": [9.0], "gear": [4],
@@ -493,12 +491,12 @@ def test_recorder_discard_with_next_lap_number_carries_on_under_it():
 def test_recorder_lap_resumed_after_discard_is_stored_from_the_resume_point():
     """Only the samples after a discard are stored for that lap -- never both recording periods."""
     recorder = _recorder()
-    recorder.update(_FakeSnapshot(lap_distance=1.0, lap_time_ms=10, speed=1.0, gear=1), frame_id=1, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=1.0, lap_time_ms=10, speed=1.0, gear=1), lap_number=1)
     recorder.discard_in_progress_lap()
-    recorder.update(_FakeSnapshot(lap_distance=50.0, lap_time_ms=500, speed=9.0, gear=4), frame_id=100, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=50.0, lap_time_ms=500, speed=9.0, gear=4), lap_number=1)
 
     recorder.on_lap_change(sample_lap_metadata(lap_number=1))
-    recorder.update(_FakeSnapshot(lap_distance=1.0, lap_time_ms=10, speed=2.0, gear=2), frame_id=200, lap_number=2)
+    recorder.update(_FakeSnapshot(lap_distance=1.0, lap_time_ms=10, speed=2.0, gear=2), lap_number=2)
     recorder.on_lap_change(sample_lap_metadata(lap_number=2))
     export = recorder.export()
     assert [_distances(lap) for lap in export.completed_laps] == [[50.0], [1.0]]
@@ -508,10 +506,10 @@ def test_recorder_lap_resumed_after_discard_is_stored_from_the_resume_point():
 def test_recorder_lap_change_with_empty_buffers_still_advances_lap_number():
     """Recording paused across a lap boundary: the resumed lap must carry the sim's lap number."""
     recorder = _recorder()
-    recorder.update(_FakeSnapshot(lap_distance=1.0, lap_time_ms=10, speed=1.0, gear=1), frame_id=1, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=1.0, lap_time_ms=10, speed=1.0, gear=1), lap_number=1)
     recorder.on_lap_change(sample_lap_metadata(lap_number=1))
     recorder.on_lap_change(sample_lap_metadata(lap_number=2))  # no samples recorded during lap 2
-    recorder.update(_FakeSnapshot(lap_distance=5.0, lap_time_ms=50, speed=2.0, gear=2), frame_id=9, lap_number=3)
+    recorder.update(_FakeSnapshot(lap_distance=5.0, lap_time_ms=50, speed=2.0, gear=2), lap_number=3)
     export = recorder.export()
     assert len(export.completed_laps) == 1
     assert export.in_progress_lap.metadata.lap_number == 3
@@ -608,8 +606,8 @@ def test_recorder_exports_compare_by_value():
 
     Expected: the exports are equal, the NaNs included. The same lap with one speed changed is not equal."""
     recorder = _recorder()
-    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=100.0, gear=3), frame_id=1, lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=100, speed=None, gear=3), frame_id=2, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=100.0, gear=3), lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=100, speed=None, gear=3), lap_number=1)
     recorder.on_lap_change(sample_lap_metadata(lap_number=1))
 
     first, second = recorder.export(), recorder.export()
@@ -675,8 +673,8 @@ def test_recorder_stationary_check_uses_the_distance_the_sim_sent():
     Expected: the second sample overwrites the first, as for any repeated distance. Compared against the stored
     float32 value, 0.1 would read as the car going back and be dropped."""
     recorder = _recorder()
-    recorder.update(_FakeSnapshot(lap_distance=0.1, lap_time_ms=0, speed=100.0, gear=3), frame_id=1, lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=0.1, lap_time_ms=16, speed=105.0, gear=3), frame_id=2, lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=0.1, lap_time_ms=0, speed=100.0, gear=3), lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=0.1, lap_time_ms=16, speed=105.0, gear=3), lap_number=1)
 
     assert _lists(recorder.export().in_progress_lap.telemetry) == {
         "lap_distance": [0.1], "lap_time_ms": [16], "speed": [105.0], "gear": [3],

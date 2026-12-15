@@ -502,18 +502,20 @@ def _distances(distances: List[float]) -> List[float]:
 _UNOWNED_TYPES = (type, ModuleType, FunctionType, BuiltinFunctionType, MethodType, CodeType)
 
 
-def reachable_tracked(root: object) -> int:
-    """How many GC-tracked objects are reachable from root, which is what every full collection walks on its behalf.
-    Stops at classes, modules, functions and code, which belong to the program rather than to root."""
+def gc_visits(root: object) -> int:
+    """How many references every full collection follows through the GC-tracked objects reachable from root: each
+    item of a list counts, tracked or not. Stops at classes, modules, functions and code, which belong to the program
+    rather than to root."""
     seen = set()
     stack = [root]
-    count = 0
+    visits = 0
     while stack:
         obj = stack.pop()
         if id(obj) in seen or isinstance(obj, _UNOWNED_TYPES):
             continue
         seen.add(id(obj))
         if gc.is_tracked(obj):
-            count += 1
-            stack.extend(gc.get_referents(obj))
-    return count
+            referents = gc.get_referents(obj)
+            visits += len(referents)
+            stack.extend(referents)
+    return visits
