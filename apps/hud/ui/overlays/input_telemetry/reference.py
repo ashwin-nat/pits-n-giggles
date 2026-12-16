@@ -20,8 +20,8 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Input overlay reference lap: the lap built from a reference-lap-request reply, its tags, the ghost lookup and the
-look-ahead index. Qt-free."""
+"""Input overlay reference lap: the lap built from a reference-lap-request reply, its tags, the ghost lookup, the
+look-ahead index and the live delta. Qt-free."""
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
@@ -51,6 +51,8 @@ class ReferenceLap:
     """A reference lap on a uniform distance grid (sample i is at i * step_m metres), plus its inputs on a uniform
     time grid for the look-ahead strip (sample k is at k * period_ms into the lap)."""
     step_m: float
+    track_len_m: float
+    lap_time_ms: float
     time_ms: List[float]
     throttle: List[float]
     brake: List[float]
@@ -88,6 +90,8 @@ def build_reference(data: Dict[str, Any], period_ms: float) -> ReferenceLap:
         data["time-ms"], (data["throttle"], data["brake"], data["steering"]), float(data["lap-time-ms"]), period_ms)
     return ReferenceLap(
         step_m=float(data["step-m"]),
+        track_len_m=float(data["track-length-m"]),
+        lap_time_ms=float(data["lap-time-ms"]),
         time_ms=data["time-ms"],
         throttle=data["throttle"],
         brake=data["brake"],
@@ -116,6 +120,29 @@ def ahead_index(ref: Optional[ReferenceLap], d: Optional[float], in_pit_lane: bo
         return math.nan
     i, frac = _grid_pos(ref, d)
     return (_lerp(ref.time_ms, i, frac) / ref.period_ms) % len(ref.ahead_throttle)
+
+def delta_ms(ref: Optional[ReferenceLap], d: Optional[float], in_pit_lane: bool,
+             lap_ms: Optional[int], lap_distance_raw: Optional[float]) -> float:
+    """Live lap time `lap_ms` minus the reference's lap time at lap distance `d`; positive means slower.
+
+    NaN in the same cases as `ghost_at`, and while the raw lap distance is negative (out-lap, grid): the lap timer
+    runs there but `d` has wrapped to the end of the lap.
+    """
+    if (not _has_lookup(ref, d, in_pit_lane) or lap_ms is None or lap_distance_raw is None
+            or lap_distance_raw < 0):
+        return math.nan
+    # Raw distance: `d` wraps to ~0 just past the line while the lap timer still holds the full lap
+    return lap_ms - _ref_time_at(ref, lap_distance_raw)
+
+def _ref_time_at(ref: ReferenceLap, d: float) -> float:
+    """The reference's lap time at `d`. Past the last grid point it runs on to the lap time at the track length, so
+    the delta does not jump at the line."""
+    last_d = (len(ref.time_ms) - 1) * ref.step_m
+    if last_d < d and last_d < ref.track_len_m:
+        frac = min((d - last_d) / (ref.track_len_m - last_d), 1.0)
+        return ref.time_ms[-1] + (ref.lap_time_ms - ref.time_ms[-1]) * frac
+    i, frac = _grid_pos(ref, d)
+    return _lerp(ref.time_ms, i, frac)
 
 def _has_lookup(ref: Optional[ReferenceLap], d: Optional[float], in_pit_lane: bool) -> bool:
     return ref is not None and d is not None and not in_pit_lane and len(ref.throttle) >= 2

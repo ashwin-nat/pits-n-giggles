@@ -22,10 +22,13 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
+import math
 from pathlib import Path
-from typing import Any, Dict, List, Optional, final
+from typing import Any, Dict, List, Optional, Tuple, final
 
 from apps.common.constants import ReferenceMode
+from apps.hud.common import (DELTA_DEFAULT_COLOR, DELTA_DEFAULT_TEXT,
+                             format_delta, get_ref_row, is_safety_car)
 from lib.config import OverlayId, PngSettings
 from lib.logger import PngLogger
 
@@ -33,7 +36,7 @@ from ...hf_types import InputTelemetryData
 from ..base.base_overlay import BaseOverlay
 from ..base.overlay_settings import OverlaySetting, Slider
 from .reference import (ReferenceLap, ahead_index, build_reference,
-                        failure_tag, ghost_at, mode_tag)
+                        delta_ms, failure_tag, ghost_at, mode_tag)
 
 # -------------------------------------- HELPERS -----------------------------------------------------------------------
 
@@ -43,6 +46,15 @@ def _is_new_sample(prev: Optional[int], curr: Optional[int]) -> bool:
     Uses `!=`, not `>`, because a flashback sends frame ids backwards.
     """
     return curr is None or curr != prev
+
+def _delta_display(ref_delta_ms: float, is_sc: bool, sc_delta_sec: Optional[float]) -> Tuple[str, str]:
+    """(text, colour) for the delta strip: the delta to the reference (NaN = none), or under SC/VSC the game's SC
+    delta, as the lap timer shows."""
+    if is_sc:
+        return format_delta(sc_delta_sec, True) if sc_delta_sec is not None else (DELTA_DEFAULT_TEXT, DELTA_DEFAULT_COLOR)
+    if math.isnan(ref_delta_ms):
+        return DELTA_DEFAULT_TEXT, DELTA_DEFAULT_COLOR
+    return format_delta(ref_delta_ms / 1000, False)
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -65,6 +77,8 @@ class InputTelemetryOverlay(BaseOverlay):
         self._ref_mode = ReferenceMode.OFF
         self._ref_seq = 0
         self._reference: Optional[ReferenceLap] = None
+        self._is_sc = False
+        self._sc_delta_sec: Optional[float] = None
         self._read_window_settings(settings)
         super().__init__(settings, logger)
         self.subscribe_hf(InputTelemetryData)
@@ -105,11 +119,21 @@ class InputTelemetryOverlay(BaseOverlay):
 
         ghost_t, ghost_b, ghost_s = ghost_at(self._reference, data.lap_distance, data.in_pit_lane)
         ahead_idx = ahead_index(self._reference, data.lap_distance, data.in_pit_lane)
+        ref_delta = math.nan if self._is_sc else delta_ms(
+            self._reference, data.lap_distance, data.in_pit_lane, data.curr_lap_ms, data.lap_distance_raw)
+        self._show_delta(*_delta_display(ref_delta, self._is_sc, self._sc_delta_sec))
         self.invoke_qml_method("updateTelemetry", data.throttle, data.brake, data.steering, data.rev_pct,
                                ghost_t, ghost_b, ghost_s, ahead_idx)
 
     def _register_reference_handlers(self):
         """Reference lap and session events from OverlaysMgr. Each carries the seq it belongs to."""
+
+        @self.on_event("race_table_update")
+        def _race_table_update(data: Dict[str, Any]):
+            self._is_sc = is_safety_car(data["safety-car-status"])
+            self._sc_delta_sec = None
+            if self._is_sc and (ref_row := get_ref_row(data)):
+                self._sc_delta_sec = ref_row["lap-info"]["curr-lap"]["delta-sc-sec"]
 
         @self.on_event("session_reset")
         def _session_reset(data: Dict[str, Any]):
@@ -117,6 +141,9 @@ class InputTelemetryOverlay(BaseOverlay):
             self._ref_seq = data["seq"]
             self._reference = None
             self._last_frame_id = None
+            self._is_sc = False
+            self._sc_delta_sec = None
+            self._show_delta(DELTA_DEFAULT_TEXT, DELTA_DEFAULT_COLOR)
             self.set_qml_property("referenceEnabled", False)
             self.set_qml_property("refTag", "")
             self.invoke_qml_method("resetAll")
@@ -126,6 +153,7 @@ class InputTelemetryOverlay(BaseOverlay):
             self._ref_mode = ReferenceMode(data["mode"])
             self._ref_seq = data["seq"]
             self._reference = None
+            self._show_delta(DELTA_DEFAULT_TEXT, DELTA_DEFAULT_COLOR)
             self.invoke_qml_method("clearGhost")
             self.set_qml_property("referenceEnabled", self._ref_mode != ReferenceMode.OFF)
             self._show_tag(mode_tag(self._ref_mode))
@@ -147,6 +175,10 @@ class InputTelemetryOverlay(BaseOverlay):
             else:
                 self.logger.info("%s | Reference lap unavailable: %s", self.OVERLAY_ID, rsp)
                 self._show_tag(failure_tag(self._ref_mode, rsp))
+
+    def _show_delta(self, text: str, color: str):
+        self.set_qml_property("deltaText", text)
+        self.set_qml_property("deltaColor", color)
 
     def _show_tag(self, tag: str):
         self.set_qml_property("refTag", tag)

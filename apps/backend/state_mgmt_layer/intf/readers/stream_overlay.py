@@ -322,6 +322,8 @@ class StreamOverlayData(BaseAPI):
             "ers-mode" : None,
             "tl-warns" : None,
             "circuit-position" : None,
+            "lap-distance-raw" : None,
+            "curr-lap-ms" : None,
             "sector" : None,
             "circuit-length" : self.m_circuit_len,
             "pit-limiter-enabled" : pit_limiter,
@@ -377,6 +379,8 @@ class StreamOverlayData(BaseAPI):
             "ers-remaining" : car_status.m_ersStoreEnergy,
             "ers-mode" : str(car_status.m_ersDeployMode),
             "circuit-position" : dist,
+            "lap-distance-raw" : self.m_ref_obj.m_lap_info.m_lap_dist_raw,
+            "curr-lap-ms" : self.m_ref_obj.m_lap_info.m_curr_lap_ms,
             "sector" : sector,
             "circuit-length" : self.m_circuit_len, # TODO: can we get rid of this? segments db has this info
             "pit-limiter-enabled" : pit_limiter,

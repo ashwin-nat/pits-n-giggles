@@ -13,7 +13,8 @@ OverlayWindow {
     readonly property int stripWidth: Math.round(pastWidth * lookAheadFrac)
     readonly property int baseWidth: pastWidth + (referenceEnabled ? stripWidth : 0)
     readonly property int tagHeaderHeight: 24   // strip above the chart for the reference tag
-    readonly property int baseHeight: 120 + tagHeaderHeight
+    readonly property int deltaFooterHeight: 22 // strip below the chart for the delta, only with a reference
+    readonly property int baseHeight: 120 + tagHeaderHeight + (referenceEnabled ? deltaFooterHeight : 0)
 
     width: baseWidth * scaleFactor
     height: baseHeight * scaleFactor
@@ -44,6 +45,8 @@ OverlayWindow {
     property real ghostThrottleSmoothed: NaN
     property real ghostBrakeSmoothed:    NaN
     property real ghostSteeringSmoothed: NaN
+    property string deltaText: "---"    // set from Python, formatted as the lap timer's
+    property color deltaColor: "#FFFFFF"
 
     // Look-ahead: the reference's inputs on a uniform time grid, one sample per overlay frame.
     // aheadIdx is the fractional index of "now" in them (NaN = nothing to draw)
@@ -220,6 +223,7 @@ OverlayWindow {
                 anchors.fill: parent
                 anchors.margins: 8
                 anchors.topMargin: 8 + root.tagHeaderHeight
+                anchors.bottomMargin: 8 + (root.referenceEnabled ? root.deltaFooterHeight : 0)
                 spacing: 10   // tighter spacing between chart and bars
 
             //----------------------------------------------------------------
@@ -494,6 +498,19 @@ OverlayWindow {
                 Behavior on scale   { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
                 Behavior on y       { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
                 Behavior on opacity { NumberAnimation { duration: 200 } }
+            }
+
+            // Delta to the reference, in the footer strip centred under the chart
+            Text {
+                id: deltaLabel
+                visible: root.referenceEnabled
+                text: root.deltaText
+                font.pixelSize: 16
+                font.bold: true
+                font.family: "Formula1"
+                color: root.deltaColor
+                x: refTagText.centreX - width / 2
+                y: mainLayout.y + mainLayout.height + (parent.height - mainLayout.y - mainLayout.height - height) / 2
             }
 
             Timer {

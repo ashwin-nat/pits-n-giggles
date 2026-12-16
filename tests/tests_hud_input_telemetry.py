@@ -32,10 +32,11 @@ import allure
 import pytest
 
 from apps.common.constants import ReferenceMode
+from apps.hud.common import format_delta, is_safety_car
 from apps.hud.ui.hf_types import InputTelemetryData
-from apps.hud.ui.overlays.input_telemetry.input_telemetry import _is_new_sample
-from apps.hud.ui.overlays.input_telemetry.reference import (ahead_index, build_reference, failure_tag,
-                                                            ghost_at, mode_tag)
+from apps.hud.ui.overlays.input_telemetry.input_telemetry import _delta_display, _is_new_sample
+from apps.hud.ui.overlays.input_telemetry.reference import (ahead_index, build_reference, delta_ms,
+                                                            failure_tag, ghost_at, mode_tag)
 
 pytestmark = allure.feature("Input telemetry overlay")
 
@@ -57,16 +58,18 @@ def test_is_new_sample(prev: Optional[int], curr: Optional[int], expected: bool)
 
 
 @allure.story("Stream parsing")
-@allure.title("from_json reads frame id, lap distance and pit lane flag")
+@allure.title("from_json reads frame id, lap distances, lap time and pit lane flag")
 def test_from_json_reads_new_fields():
-    """The three new stream keys land on the matching dataclass fields."""
+    """The stream keys the overlay adds land on the matching dataclass fields."""
     data = InputTelemetryData.from_json({
         "car-telemetry": {"throttle": 50, "brake": 0, "steering": -10, "rev-lights-percent": 1,
                           "frame-id": 42},
-        "hud": {"circuit-position": 123.5, "in-pit-lane": True},
+        "hud": {"circuit-position": 123.5, "lap-distance-raw": -20.5, "curr-lap-ms": 31234, "in-pit-lane": True},
     })
     assert data.frame_id == 42
     assert data.lap_distance == 123.5
+    assert data.lap_distance_raw == -20.5
+    assert data.curr_lap_ms == 31234
     assert data.in_pit_lane is True
 
 
@@ -231,3 +234,87 @@ def test_ahead_index_nan(case: str):
     ref = None if case == "no reference" else _ahead_ref()
     d = None if case == "no lap distance" else 4.0
     assert math.isnan(ahead_index(ref, d, case == "in pit lane"))
+
+
+# -------------------------------------- DELTA -------------------------------------------------------------------------
+
+@allure.story("Delta")
+@allure.title("Delta at d={d} m with lap time {lap_ms} ms -> {expected} ms")
+@pytest.mark.parametrize("d, lap_ms, expected", [
+    (0.0, 0, 0.0),        # on the line
+    (4.0, 150, -50.0),    # on a grid point, ahead
+    (5.0, 300, 50.0),     # between grid points (ref 250 ms), behind
+    (9.0, 450, 0.0),      # past the last grid point: ref runs on to the lap time at the track length
+    (10.0, 520, 20.0),    # at the track length the ref is the full lap time
+])
+def test_delta_ms(d: float, lap_ms: int, expected: float):
+    """The delta is the live lap time minus the reference's lap time at the car's lap distance, so positive is
+    slower. After the last grid point the reference time closes on the lap time at the line instead of holding."""
+    assert delta_ms(_ahead_ref(), d, False, lap_ms, d) == pytest.approx(expected)
+
+
+@allure.story("Delta")
+@allure.title("Past the line before the lap timer resets, the delta is against the full reference lap")
+def test_delta_ms_overshoot():
+    """The raw lap distance can overshoot the track length while the wrapped distance is already near 0 and the timer
+    still holds the full lap. The delta stays the lap time difference instead of jumping by a lap."""
+    assert delta_ms(_ahead_ref(), 0.4, False, 520, 10.4) == pytest.approx(20.0)
+
+
+@allure.story("Delta")
+@allure.title("No delta when {case}")
+@pytest.mark.parametrize("case", ["no reference", "no lap distance", "in pit lane", "no lap time",
+                                  "no raw lap distance", "before the line"])
+def test_delta_ms_nan(case: str):
+    """No delta without a reference, a lap distance or a lap time, in the pit lane, or before the car crosses the
+    line (negative raw lap distance), where the timer runs but the wrapped distance is at the end of the lap."""
+    ref = None if case == "no reference" else _ahead_ref()
+    d = None if case == "no lap distance" else 4.0
+    lap_ms = None if case == "no lap time" else 150
+    raw = {"no raw lap distance": None, "before the line": -6.0}.get(case, 4.0)
+    assert math.isnan(delta_ms(ref, d, case == "in pit lane", lap_ms, raw))
+
+
+@allure.story("Delta")
+@allure.title("format_delta({delta_sec}, is_sc={is_sc}) -> {text} in {color}")
+@pytest.mark.parametrize("delta_sec, is_sc, text, color", [
+    (-0.1234, False, "-0.123", "#00FF00"),   # ahead of the reference
+    (0.25, False, "+0.250", "#FF5555"),      # behind
+    (0.0, False, "+0.000", "#FF5555"),
+    (1.5, True, "+1.500", "#00FF00"),        # SC delta: positive is within the limit
+    (-0.4, True, "-0.400", "#FF5555"),
+])
+def test_format_delta(delta_sec: float, is_sc: bool, text: str, color: str):
+    """Shared with the lap timer: signed to 3 decimals, green when good. For a lap delta good is negative; for the
+    SC delta it is positive or zero."""
+    assert format_delta(delta_sec, is_sc) == (text, color)
+
+
+@allure.story("Delta")
+@allure.title("is_safety_car({status}) -> {expected}")
+@pytest.mark.parametrize("status, expected", [
+    ("FULL_SAFETY_CAR", True),
+    ("VIRTUAL_SAFETY_CAR", True),
+    ("NO_SAFETY_CAR", False),
+    ("FORMATION_LAP", False),
+    ("", False),
+])
+def test_is_safety_car(status: str, expected: bool):
+    """Only a full or virtual safety car counts."""
+    assert is_safety_car(status) is expected
+
+
+@allure.story("Delta")
+@allure.title("Delta strip for {case} -> {expected}")
+@pytest.mark.parametrize("case, ref_delta_ms, is_sc, sc_delta_sec, expected", [
+    ("reference delta", 234.0, False, None, ("+0.234", "#FF5555")),
+    ("no reference delta", math.nan, False, None, ("---", "#FFFFFF")),
+    ("SC with SC delta", math.nan, True, 2.5, ("+2.500", "#00FF00")),
+    ("SC without SC delta", math.nan, True, None, ("---", "#FFFFFF")),
+    ("SC ignores the reference delta", -100.0, True, -0.5, ("-0.500", "#FF5555")),
+])
+def test_delta_display(case: str, ref_delta_ms: float, is_sc: bool, sc_delta_sec: Optional[float],
+                       expected: tuple):
+    """As in the lap timer: the delta to the reference, or under SC/VSC the game's SC delta in its place; `---` in
+    white when the one in play is missing."""
+    assert _delta_display(ref_delta_ms, is_sc, sc_delta_sec) == expected

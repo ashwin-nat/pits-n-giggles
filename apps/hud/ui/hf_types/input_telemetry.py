@@ -37,6 +37,8 @@ class InputTelemetryData(HighFreqBase):
     rev_pct: float
     frame_id: Optional[int]
     lap_distance: Optional[float]
+    lap_distance_raw: Optional[float]
+    curr_lap_ms: Optional[int]
     in_pit_lane: bool
 
     @classmethod
@@ -50,5 +52,7 @@ class InputTelemetryData(HighFreqBase):
             rev_pct=car_telemetry["rev-lights-percent"],
             frame_id=car_telemetry["frame-id"],
             lap_distance=hud_data["circuit-position"],
+            lap_distance_raw=hud_data["lap-distance-raw"],
+            curr_lap_ms=hud_data["curr-lap-ms"],
             in_pit_lane=hud_data["in-pit-lane"],
         )

@@ -27,9 +27,10 @@ from typing import Any, Dict, List, Optional, final
 
 from PySide6.QtCore import QTimer
 
-from apps.hud.common import (get_ref_row, is_practice_session,
+from apps.hud.common import (DELTA_DEFAULT_COLOR, DELTA_DEFAULT_TEXT,
+                             format_delta, get_ref_row, is_practice_session,
                              is_qualifying_session, is_race_type_session,
-                             is_tt_session)
+                             is_safety_car, is_tt_session)
 from apps.hud.ui.overlays.base.base_overlay import BaseOverlay
 from apps.hud.ui.overlays.base.overlay_settings import (OverlaySetting,
                                                     Toggle)
@@ -47,7 +48,6 @@ class LapTimerOverlay(BaseOverlay):
 
     # Display constants
     DEFAULT_TIME = "--:--.---"
-    DEFAULT_DELTA = "---"
     DEFAULT_SECTOR_STATUS = [F1Utils.SECTOR_STATUS_NA] * 3
 
     def __init__(self, settings: PngSettings, logger: PngLogger):
@@ -152,7 +152,7 @@ class LapTimerOverlay(BaseOverlay):
         elif not self.show_last_lap_sector_bar:
             self._handle_current_lap_display(curr_lap, session_type, sc_status)
 
-        self._calculate_and_update_delta(curr_lap, self._is_safety_car(sc_status))
+        self._calculate_and_update_delta(curr_lap, is_safety_car(sc_status))
         self._update_safety_car_status(sc_status)
 
     def _handle_full_update(
@@ -186,7 +186,7 @@ class LapTimerOverlay(BaseOverlay):
         driver_status = curr_lap["driver-status"]
         if is_race_type_session(session_type):
             # In races, ignore driver_status completely, only consider sc status
-            if self._is_safety_car(sc_status):
+            if is_safety_car(sc_status):
                 self._update_curr_lap_str("VSC" if sc_status == "VIRTUAL_SAFETY_CAR" else "SC")
             else:
                 self._update_curr_lap(curr_lap["lap-time-ms"])
@@ -208,7 +208,7 @@ class LapTimerOverlay(BaseOverlay):
         ref_driver_index: int
     ) -> None:
         """Handle delta and estimated time calculations."""
-        is_sc = self._is_safety_car(sc_status)
+        is_sc = is_safety_car(sc_status)
         best_ms = best_lap["lap-time-ms"] or 0
 
         # Calculate delta based on safety car or racing conditions
@@ -368,8 +368,8 @@ class LapTimerOverlay(BaseOverlay):
         self.set_qml_property("currentColor", "#00FFFF")
         self.set_qml_property("lastTime", self.DEFAULT_TIME)
         self.set_qml_property("bestTime", self.DEFAULT_TIME)
-        self.set_qml_property("deltaTime", self.DEFAULT_DELTA)
-        self.set_qml_property("deltaColor", "#FFFFFF")
+        self.set_qml_property("deltaTime", DELTA_DEFAULT_TEXT)
+        self.set_qml_property("deltaColor", DELTA_DEFAULT_COLOR)
         self.set_qml_property("estimatedTime", self.DEFAULT_TIME)
         self.set_qml_property("currentSectorStatus", self.DEFAULT_SECTOR_STATUS)
         self.set_qml_property("lastSectorStatus", self.DEFAULT_SECTOR_STATUS)
@@ -439,13 +439,7 @@ class LapTimerOverlay(BaseOverlay):
             delta_sec: Delta time in seconds
             is_sc: Is safety car
         """
-        text = F1Utils.formatFloat(delta_sec, precision=3, signed=True)
-
-        # Under SC: positive (or zero) is good
-        # Racing: negative is good
-        is_good = (delta_sec < 0) != is_sc
-        color = "#00FF00" if is_good else "#FF5555"
-
+        text, color = format_delta(delta_sec, is_sc)
         self.set_qml_property("deltaTime", text)
         self.set_qml_property("deltaColor", color)
 
@@ -459,8 +453,8 @@ class LapTimerOverlay(BaseOverlay):
 
     def _clear_delta(self):
         """Clear delta field."""
-        self.set_qml_property("deltaTime", self.DEFAULT_DELTA)
-        self.set_qml_property("deltaColor", "#FFFFFF")
+        self.set_qml_property("deltaTime", DELTA_DEFAULT_TEXT)
+        self.set_qml_property("deltaColor", DELTA_DEFAULT_COLOR)
 
     def _update_sector_status(self, property_name: str, status_list: List[int]):
         """Update sector status bar.
@@ -483,13 +477,9 @@ class LapTimerOverlay(BaseOverlay):
         if self.min_overlay_style:
             self.invalidate_qml_cache("currentTime", "currentColor")
 
-    def _is_safety_car(self, status: str) -> bool:
-        """Check if the session is in racing or safety car state."""
-        return status in {"FULL_SAFETY_CAR", "VIRTUAL_SAFETY_CAR"}
-
     def _update_safety_car_status(self, sc_status: str) -> None:
         """Drive the SC border and footer visibility from the current safety-car status string."""
-        is_sc = self._is_safety_car(sc_status)
+        is_sc = is_safety_car(sc_status)
         self.set_qml_property("isSafetyCar", is_sc)
         if is_sc:
             if self.min_overlay_style:

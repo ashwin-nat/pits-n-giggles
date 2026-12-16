@@ -306,7 +306,8 @@ class OverlaysMgr:
         self.window_manager.unicast_event(
             OverlayId.INPUT_TELEMETRY,
             "set_reference_mode",
-            {"mode": mode, "seq": seq})
+            {"mode": mode, "seq": seq},
+            high_prio=True)
         if mode != ReferenceMode.OFF:
             threading.Thread(
                 target=self._fetch_reference, args=(mode, seq), daemon=True, name=f"HUD RefLap {seq}").start()
@@ -393,7 +394,8 @@ class OverlaysMgr:
         self.window_manager.unicast_event(
             OverlayId.INPUT_TELEMETRY,
             "reference_lap",
-            {"seq": seq, "rsp": rsp})
+            {"seq": seq, "rsp": rsp},
+            high_prio=True)
 
     def _input_telemetry_update(self, data: Dict[str, Any]):
         """Send input telemetry data to input telemetry overlay."""
@@ -446,7 +448,8 @@ class OverlaysMgr:
             self._ref_mode = ReferenceMode.OFF
             self._ref_seq += 1
             seq = self._ref_seq
-        self.window_manager.unicast_event(OverlayId.INPUT_TELEMETRY, "session_reset", {"seq": seq})
+        self.window_manager.unicast_event(OverlayId.INPUT_TELEMETRY, "session_reset", {"seq": seq},
+                                          high_prio=True)
 
     def _handle_in_menu_status(self, data: Dict[str, Any]):
         """Hide overlays when backend reports in-menu state; restore when session resumes."""

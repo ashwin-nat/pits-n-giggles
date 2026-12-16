@@ -81,6 +81,23 @@ def is_qualifying_session(session_type: str) -> bool:
     return any(sub in session_type for sub in substrings)
 
 # ------------------------------------------------
+# Lap delta helpers
+# ------------------------------------------------
+
+DELTA_DEFAULT_TEXT = "---"
+DELTA_DEFAULT_COLOR = "#FFFFFF"
+
+def is_safety_car(sc_status: str) -> bool:
+    """True under a full or virtual safety car, given the race table's `safety-car-status`."""
+    return sc_status in {"FULL_SAFETY_CAR", "VIRTUAL_SAFETY_CAR"}
+
+def format_delta(delta_sec: float, is_sc: bool) -> Tuple[str, str]:
+    """(text, colour) for a lap delta, e.g. `("+0.234", "#FF5555")`. Negative is green, except for the SC delta,
+    where positive (or zero) is."""
+    is_good = (delta_sec < 0) != is_sc
+    return F1Utils.formatFloat(delta_sec, precision=3, signed=True), "#00FF00" if is_good else "#FF5555"
+
+# ------------------------------------------------
 # Race table helpers
 # ------------------------------------------------
 
