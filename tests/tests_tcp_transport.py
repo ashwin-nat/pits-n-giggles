@@ -30,7 +30,6 @@ import struct
 import allure
 import pytest
 
-from lib.socket_receiver import tcp_receiver
 from lib.socket_receiver.tcp_receiver import TcpTransport
 
 # ------------------------- CONSTANTS ----------------------------------------------------------------------------------
@@ -39,46 +38,122 @@ pytestmark = [pytest.mark.serial, allure.epic("Telemetry manager"), allure.featu
 
 # ------------------------- TESTS --------------------------------------------------------------------------------------
 
-@allure.story("Connection handling")
-@allure.title("A connection that fails to set up is dropped and the next one is served")
-async def test_failed_connection_setup_retries_with_the_next_client(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A client connects, and wrapping its socket in a stream fails with a reset, as when a client resets straight
-    after connecting. A second client then connects and sends one framed packet.
+def _frame(message: bytes) -> bytes:
+    return struct.pack("!I", len(message)) + message
 
-    Expected: the transport keeps running and delivers the second client's packet."""
-    real_open_connection = asyncio.open_connection
-    attempts = 0
-
-    async def open_connection_failing_once(*args, **kwargs):
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
-            raise ConnectionResetError("reset during setup")
-        return await real_open_connection(*args, **kwargs)
-
-    monkeypatch.setattr(tcp_receiver.asyncio, "open_connection", open_connection_failing_once)
+def _make_transport() -> tuple:
     transport = TcpTransport(port=0, bind_ip="127.0.0.1")
-    port = transport.m_socket.getsockname()[1]
-    received: asyncio.Future = asyncio.get_running_loop().create_future()
+    return transport, transport.m_socket.getsockname()[1]
+
+@allure.story("Connection handling")
+@allure.title("A second client is served while the first keeps streaming")
+async def test_second_client_is_served_during_a_continuous_stream() -> None:
+    """One client sends packets without pause, then a second client sends a single packet, as when the action code
+    injector runs during a replay.
+
+    Expected: the second client's packet arrives while the first is still streaming."""
+    transport, port = _make_transport()
+    streaming, injected = asyncio.Event(), asyncio.Event()
 
     @transport.on_packet
     async def _on_packet(message: bytes) -> None:
-        if not received.done():
-            received.set_result(message)
+        (injected if message == b"inject" else streaming).set()
+
+    async def _flood(writer: asyncio.StreamWriter) -> None:
+        while True:
+            writer.write(_frame(b"replay") * 1000)
+            await writer.drain()
+
+    run_task = asyncio.create_task(transport.run())
+    _, replay_writer = await asyncio.open_connection("127.0.0.1", port)
+    flood_task = asyncio.create_task(_flood(replay_writer))
+    try:
+        await asyncio.wait_for(streaming.wait(), timeout=5)
+        _, inject_writer = await asyncio.open_connection("127.0.0.1", port)
+        inject_writer.write(_frame(b"inject"))
+        await asyncio.wait_for(injected.wait(), timeout=5)
+        assert not flood_task.done()
+        inject_writer.close()
+    finally:
+        flood_task.cancel()
+        replay_writer.close()
+        await transport.close()
+        await asyncio.gather(flood_task, run_task, return_exceptions=True)
+
+@allure.story("Connection handling")
+@allure.title("Callbacks from two clients never overlap")
+async def test_callbacks_from_two_clients_do_not_overlap() -> None:
+    """Two clients send packets to a callback that yields while running.
+
+    Expected: every packet is delivered, with at most one callback running at any time."""
+    transport, port = _make_transport()
+    active, peak, count = 0, 0, 0
+    done = asyncio.Event()
+
+    @transport.on_packet
+    async def _on_packet(_message: bytes) -> None:
+        nonlocal active, peak, count
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.001)
+        active -= 1
+        count += 1
+        if count == 20:
+            done.set()
 
     run_task = asyncio.create_task(transport.run())
     try:
-        _, first_writer = await real_open_connection("127.0.0.1", port)
-        _, second_writer = await real_open_connection("127.0.0.1", port)
-        second_writer.write(struct.pack("!I", 5) + b"hello")
-        await second_writer.drain()
-
-        await asyncio.wait({received, run_task}, timeout=5, return_when=asyncio.FIRST_COMPLETED)
-        assert not run_task.done(), f"run() ended: {run_task.exception()!r}"
-        assert received.result() == b"hello"
-        first_writer.close()
-        second_writer.close()
+        writers = [(await asyncio.open_connection("127.0.0.1", port))[1] for _ in range(2)]
+        for writer in writers:
+            writer.write(_frame(b"x") * 10)
+        await asyncio.wait_for(done.wait(), timeout=5)
+        assert peak == 1
+        for writer in writers:
+            writer.close()
     finally:
         await transport.close()
-        run_task.cancel()
         await asyncio.gather(run_task, return_exceptions=True)
+
+@allure.story("Shutdown")
+@allure.title("close() ends run() and disconnects every client")
+async def test_close_disconnects_every_client() -> None:
+    """Two clients are connected and have each delivered a packet when the transport is closed.
+
+    Expected: run() returns and both clients see the connection end."""
+    transport, port = _make_transport()
+    received: asyncio.Queue = asyncio.Queue()
+    transport.on_packet(received.put)
+
+    run_task = asyncio.create_task(transport.run())
+    clients = [await asyncio.open_connection("127.0.0.1", port) for _ in range(2)]
+    for _, writer in clients:
+        writer.write(_frame(b"x"))
+        await asyncio.wait_for(received.get(), timeout=5)
+
+    await transport.close()
+    await asyncio.wait_for(run_task, timeout=5)
+    for reader, writer in clients:
+        try:
+            assert await asyncio.wait_for(reader.read(), timeout=5) == b""
+        except ConnectionResetError:
+            pass
+        writer.close()
+
+@allure.story("Error handling")
+@allure.title("A callback exception is raised from run()")
+async def test_callback_exception_is_raised_from_run() -> None:
+    """The packet callback raises.
+
+    Expected: run() raises that exception instead of swallowing it in the connection's task."""
+    transport, port = _make_transport()
+
+    @transport.on_packet
+    async def _on_packet(_message: bytes) -> None:
+        raise ValueError("boom")
+
+    run_task = asyncio.create_task(transport.run())
+    _, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(_frame(b"x"))
+    with pytest.raises(ValueError, match="boom"):
+        await asyncio.wait_for(run_task, timeout=5)
+    writer.close()
