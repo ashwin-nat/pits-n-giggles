@@ -147,7 +147,7 @@ def test_lap_to_api_completed_lap():
     lap = LapRow(lap_number=12, lap_time_ms=75340, valid=True, tyre_compound="Soft",
                  tyre_laps=5, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=4_000_000.0,
                  num_points=100, is_good=True)
-    assert lap_to_api(lap, 5000.0) == {
+    assert lap_to_api(lap, 5000.0, is_race=False) == {
         'lapNumber': 12, 'lapTime': 75340, 'valid': True, 'tyreCompound': "Soft",
         'tyreLaps': 5, 'pitInLap': False, 'pitOutLap': False, 'ersHarvestLimitJ': 4_000_000.0, 'isGood': True,
         'sampleCount': 100, 'startDistanceM': None, 'endDistanceM': None, 'maxGapM': None, 'standingStart': None,
@@ -166,27 +166,36 @@ def test_lap_to_api_reports_coverage_and_verdict():
                  tyre_laps=2, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None,
                  num_points=5000, is_good=False,
                  start_distance_m=2.0, end_distance_m=4379.0, max_gap_m=9.0)
-    whole = lap_to_api(lap, 4381.0)
+    whole = lap_to_api(lap, 4381.0, is_race=False)
     assert (whole['complete'], whole['incompleteReason']) == (True, None)
     assert (whole['startDistanceM'], whole['endDistanceM'], whole['maxGapM']) == (2.0, 4379.0, 9.0)
-    assert lap_to_api(lap, 6000.0)['incompleteReason'] == "first 4380 m only"
+    assert lap_to_api(lap, 6000.0, is_race=False)['incompleteReason'] == "first 4380 m only"
 
 
 @allure.story("Lap mapping")
-@allure.title("lap_to_api() judges a standing start complete though it starts past the line")
-def test_lap_to_api_standing_start():
-    """Map a lap recorded from 160 m to the end of a 5809 m track with lap_to_api(), once flagged as a standing
-    start and once not.
+@allure.title("lap_to_api(): standing_start {flag}, race {is_race}, lap {lap_number} gives complete {complete}")
+@pytest.mark.parametrize(("flag", "is_race", "lap_number", "complete"), [
+    (True, False, 4, True),     # flagged: a red-flag restart
+    (False, True, 1, False),    # the recorder missed the start lights
+    (None, True, 1, True),      # a file from before the flag: a race's lap 1 starts on the grid
+    (None, True, 4, False),     # ... but a restart can't be told from older files
+    (None, False, 1, False),    # ... and only a race starts on the grid
+])
+def test_lap_to_api_standing_start(flag, is_race, lap_number, complete):
+    """Map a lap recorded from 160 m to the end of a 5809 m track with lap_to_api(), with its standing_start flag
+    set, cleared or absent (None, as in files from before the flag), in a race or not.
 
-    Expected: standingStart passed through; complete when flagged, "last 5650 m only" when not."""
-    lap = LapRow(lap_number=1, lap_time_ms=101300, valid=True, tyre_compound="Medium",
+    Expected: standingStart passed through as stored. Complete when flagged, or when the flag is absent on a race's
+    lap 1; otherwise "last 5650 m only"."""
+    lap = LapRow(lap_number=lap_number, lap_time_ms=101300, valid=True, tyre_compound="Medium",
                  tyre_laps=0, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None,
                  num_points=6000, is_good=False,
-                 start_distance_m=160.15, end_distance_m=5809.97, max_gap_m=3.08, standing_start=True)
-    grid = lap_to_api(lap, 5809.0)
-    assert (grid['standingStart'], grid['complete'], grid['incompleteReason']) == (True, True, None)
-    late = lap_to_api(dataclasses.replace(lap, standing_start=False), 5809.0)
-    assert (late['complete'], late['incompleteReason']) == (False, "last 5650 m only")
+                 start_distance_m=160.15, end_distance_m=5809.97, max_gap_m=3.08, standing_start=flag)
+
+    result = lap_to_api(lap, 5809.0, is_race=is_race)
+
+    assert result['standingStart'] is flag
+    assert (result['complete'], result['incompleteReason']) == (complete, None if complete else "last 5650 m only")
 
 
 @allure.story("Session mapping")
@@ -210,10 +219,14 @@ def test_session_to_api_reports_what_the_recording_knows_about_the_session():
 
 
 @allure.story("Lap mapping")
+@allure.title("lap_to_api() reports a lap's sector end times when it has them")
 def test_lap_to_api_reports_sector_ends():
+    """Map a lap with sector end times, and the same lap without, with lap_to_api().
+
+    Expected: sectorEndsMs lists the times, or is None."""
     lap = dataclasses.replace(_cov_lap(1, 98464, 1.0, 4998.0), sector_ends_ms=(35769, 68306))
-    assert lap_to_api(lap, 5000.0)['sectorEndsMs'] == [35769, 68306]
-    assert lap_to_api(_cov_lap(1, 98464, 1.0, 4998.0), 5000.0)['sectorEndsMs'] is None
+    assert lap_to_api(lap, 5000.0, is_race=False)['sectorEndsMs'] == [35769, 68306]
+    assert lap_to_api(_cov_lap(1, 98464, 1.0, 4998.0), 5000.0, is_race=False)['sectorEndsMs'] is None
 
 
 @allure.story("Lap mapping")
@@ -225,7 +238,7 @@ def test_lap_to_api_out_lap_no_time():
     lap = LapRow(lap_number=1, lap_time_ms=None, valid=False, tyre_compound="Medium",
                  tyre_laps=1, pit_in_lap=False, pit_out_lap=True, ers_harvest_limit_j=None,
                  num_points=50, is_good=False)
-    result = lap_to_api(lap, 5000.0)
+    result = lap_to_api(lap, 5000.0, is_race=False)
     assert result['lapTime'] is None
     assert result['incompleteReason'] == "no lap time"
     assert result['valid'] is False
@@ -291,7 +304,7 @@ def _summary_entry(session_type="race"):
                           platform=None, is_telemetry_public=True)
     restricted = dataclasses.replace(public, driver_index=2, name="B", is_telemetry_public=False)
     laps = [
-        _cov_lap(1, 95000, 240.0, 4998.0),          # standing start: incomplete (starts late)
+        _cov_lap(1, 95000, 240.0, 4998.0),          # race lap 1, no flag (older file): complete from the grid
         _cov_lap(2, 90000, 1.0, 4998.0),            # eligible, best
         _cov_lap(3, 89000, 1.0, 4998.0, valid=False),
         _cov_lap(4, 88000, 1.0, 4998.0, pit_in=True),
@@ -306,7 +319,7 @@ def test_session_summary_picks_the_best_eligible_lap_and_the_faster_partial():
     summary = session_summary_to_api(_summary_entry(), "race-save")
     assert summary['sessionSlug'] == "race-save"
     assert summary['trackLengthM'] == 5000.0
-    assert summary['completeLapCount'] == 3   # laps 2, 3 and 4 are whole, whatever their flags
+    assert summary['completeLapCount'] == 4   # laps 1 to 4 are whole, whatever their flags
     [driver] = summary['drivers']             # restricted driver omitted
     assert driver['best'] == {'lapNumber': 2, 'lapTime': 90000, 'tyreCompound': "Soft"}
     assert driver['fasterIncomplete'] == {
@@ -328,7 +341,7 @@ def test_laps_by_driver_to_api_keys_every_driver_by_index():
     assert set(result) == {"1", "2"}
     assert [lap['lapNumber'] for lap in result["1"]] == [1, 2, 3, 4, 5]
     assert result["2"] == []
-    assert result["1"][0]['complete'] is False
+    assert result["1"][0]['complete'] is True   # race lap 1 from an older file starts on the grid
 
 
 @allure.story("Session summary")
