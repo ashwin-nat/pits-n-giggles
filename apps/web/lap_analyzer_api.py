@@ -97,6 +97,10 @@ def _track_length_m(entry: PngtSessionEntry) -> float:
     return float(entry.session.track_length_m or 0)
 
 
+def _is_race(entry: PngtSessionEntry) -> bool:
+    return title_case_session_type(entry.session.session_type).startswith('Race')
+
+
 def session_to_api(entry: PngtSessionEntry, save_viewer_slug: Optional[str] = None) -> Dict[str, Any]:
     session = entry.session
     best = session.laps.session_best
@@ -128,7 +132,8 @@ def session_to_api(entry: PngtSessionEntry, save_viewer_slug: Optional[str] = No
 
 def driver_laps_to_api(entry: PngtSessionEntry, driver_index: int) -> List[Dict[str, Any]]:
     track_length_m = _track_length_m(entry)
-    return [lap_to_api(lap, track_length_m) for lap in entry.laps_by_driver.get(driver_index, [])]
+    is_race = _is_race(entry)
+    return [lap_to_api(lap, track_length_m, is_race=is_race) for lap in entry.laps_by_driver.get(driver_index, [])]
 
 
 def laps_by_driver_to_api(entry: PngtSessionEntry) -> Dict[str, List[Dict[str, Any]]]:
@@ -141,7 +146,7 @@ def session_summary_to_api(entry: PngtSessionEntry, save_viewer_slug: Optional[s
     eligible lap and any faster lap that was not captured whole. Eligible means complete,
     valid, timed, not a pit lap, and not a race's standing-start lap 1."""
     session_type = title_case_session_type(entry.session.session_type)
-    is_race = session_type.startswith('Race')
+    is_race = _is_race(entry)
     track_length_m = _track_length_m(entry)
     complete_count = 0
     drivers = []
@@ -152,7 +157,7 @@ def session_summary_to_api(entry: PngtSessionEntry, save_viewer_slug: Optional[s
         partial: Optional[LapRow] = None
         partial_reason = None
         for lap in entry.laps_by_driver.get(driver.driver_index, []):
-            verdict = _lap_verdict(lap, track_length_m)
+            verdict = _lap_verdict(lap, track_length_m, is_race)
             complete_count += verdict.complete
             if (verdict.complete and lap.valid and lap.lap_time_ms and not lap.pit_in_lap
                     and not lap.pit_out_lap and not (is_race and lap.lap_number == 1)):
@@ -200,14 +205,19 @@ def driver_to_api(driver: Driver) -> Dict[str, Any]:
     }
 
 
-def _lap_verdict(lap: LapRow, track_length_m: float) -> LapVerdict:
+def _lap_verdict(lap: LapRow, track_length_m: float, is_race: bool) -> LapVerdict:
+    standing_start = lap.standing_start
+    # Files from before the flag (None) would drop their race lap 1, which starts on the grid; the save viewer's
+    # reader does the same so both agree. False means the start lights were missed, so it stays strict.
+    if standing_start is None and is_race and lap.lap_number == 1:
+        standing_start = True
     return judge_lap_coverage(
         lap.lap_time_ms, LapCoverage(lap.start_distance_m, lap.end_distance_m, lap.max_gap_m),
-        track_length_m, standing_start=lap.standing_start)
+        track_length_m, standing_start=standing_start)
 
 
-def lap_to_api(lap: LapRow, track_length_m: float) -> Dict[str, Any]:
-    verdict = _lap_verdict(lap, track_length_m)
+def lap_to_api(lap: LapRow, track_length_m: float, *, is_race: bool) -> Dict[str, Any]:
+    verdict = _lap_verdict(lap, track_length_m, is_race)
     return {
         'lapNumber': lap.lap_number,
         'lapTime': lap.lap_time_ms,
