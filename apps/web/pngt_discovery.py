@@ -34,14 +34,15 @@ the archive on every GET /telemetry/... call instead.
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from lib.logger import PngLogger
 from lib.pngt import (Driver, LapRow, PngtError, Sensor, SensorEncoding,
                       SensorType, Session, SessionBest, SessionLaps, Track,
-                      read_contents, read_driver_laps, read_session)
+                      read_contents, read_driver_laps, read_session,
+                      read_session_data)
 
 from lib.file_discovery import (DiscoveryConfig, SkipFile, discover_all,
                                 find_files)
@@ -65,6 +66,8 @@ class PngtSessionEntry:
     drivers: List[Driver]
     sensors: List[Sensor]
     laps_by_driver: Dict[int, List[LapRow]]
+    # Classified position by driver index; empty when the file has no session data.
+    positions: Dict[int, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -75,6 +78,7 @@ class _ParsedPngtFile:
     drivers: List[Driver]
     sensors: List[Sensor]
     laps_by_driver: Dict[int, List[LapRow]]
+    positions: Dict[int, int]
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
 
@@ -245,13 +249,22 @@ def _dict_to_sensor(raw: Dict[str, Any]) -> Sensor:
 
 # ---- DiscoveryConfig plumbing ----
 
+def _classified_positions(session_data: Dict[str, Any]) -> Dict[int, int]:
+    """Driver index to finishing position, or the running position in a session saved before its end."""
+    return {
+        entry['index']: (entry.get('final-classification') or {}).get('position') or entry['track-position']
+        for entry in session_data.get('classification-data') or []
+    }
+
+
 def _parse(full_path: Path) -> _ParsedPngtFile:
     """Reads one .pngt file's session/drivers/sensors/laps in full via lib.pngt.reader.
     Runs inside asyncio.to_thread via the generic engine -- must not touch shared
     state, which is exactly why slug assignment isn't done here (see `_make_entry`).
     Raises SkipFile for a container with no lap recording (e.g. only session data).
     """
-    if not read_contents(full_path).lap_telemetry:
+    contents = read_contents(full_path)
+    if not contents.lap_telemetry:
         raise SkipFile(full_path)
     parsed = read_session(full_path)
     laps_by_driver = {
@@ -263,6 +276,7 @@ def _parse(full_path: Path) -> _ParsedPngtFile:
         drivers=parsed.drivers,
         sensors=parsed.sensors,
         laps_by_driver=laps_by_driver,
+        positions=_classified_positions(read_session_data(full_path)) if contents.session_data else {},
     )
 
 
@@ -276,6 +290,7 @@ def _entry_to_cache_dict(entry: PngtSessionEntry) -> Dict[str, Any]:
             str(idx): [_lap_to_dict(lap) for lap in laps]
             for idx, laps in entry.laps_by_driver.items()
         },
+        'positions': {str(idx): position for idx, position in entry.positions.items()},
     }
 
 
@@ -290,6 +305,7 @@ def _cache_dict_to_entry(rel_path: str, raw: Dict[str, Any]) -> PngtSessionEntry
             int(idx): [_dict_to_lap(lap) for lap in laps]
             for idx, laps in raw['laps_by_driver'].items()
         },
+        positions={int(idx): position for idx, position in raw['positions'].items()},
     )
 
 
@@ -316,6 +332,7 @@ def _make_entry_factory(taken_slugs: set):
             drivers=parsed.drivers,
             sensors=parsed.sensors,
             laps_by_driver=parsed.laps_by_driver,
+            positions=parsed.positions,
         )
     return _make_entry
 

@@ -157,6 +157,7 @@ describe("LocalFileProvider", () => {
         nationality: d.nationality,
         platform: d.platform,
         telemetrySettings: d.is_telemetry_public ? "Public" : "Restricted",
+        position: null,
       })));
       for (const driver of drivers) {
         assert.deepEqual(await provider.getLaps(SESSION_ID, driver.index), expected.laps![driver.index].map((l) => ({

@@ -117,11 +117,11 @@ def test_driver_to_api_public_telemetry():
     Expected: every field under its API name, telemetrySettings "Public", and no isAi field."""
     driver = Driver(driver_index=1, name="VERSTAPPEN", team="RED BULL RACING",
                     car_number=1, nationality="NED", platform="PC", is_telemetry_public=True)
-    assert driver_to_api(driver) == {
+    assert driver_to_api(driver, 3) == {
         'index': 1, 'name': "VERSTAPPEN", 'team': "RED BULL RACING", 'carNumber': 1,
-        'nationality': "NED", 'platform': "PC", 'telemetrySettings': "Public",
+        'nationality': "NED", 'platform': "PC", 'telemetrySettings': "Public", 'position': 3,
     }
-    assert 'isAi' not in driver_to_api(driver)
+    assert 'isAi' not in driver_to_api(driver, None)
 
 
 @allure.story("Driver mapping")
@@ -132,7 +132,7 @@ def test_driver_to_api_restricted_telemetry():
     Expected: telemetrySettings "Restricted" and platform None."""
     driver = Driver(driver_index=16, name="LECLERC", team="FERRARI",
                     car_number=16, nationality="MON", platform=None, is_telemetry_public=False)
-    result = driver_to_api(driver)
+    result = driver_to_api(driver, None)
     assert result['telemetrySettings'] == "Restricted"
     assert result['platform'] is None
 

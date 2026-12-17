@@ -18,6 +18,18 @@ function titleCaseSessionType(raw: string): Session["type"] {
   return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 }
 
+interface ClassificationEntry {
+  index: number;
+  "track-position": number;
+  "final-classification"?: { position?: number } | null;
+}
+
+// Mirrors _classified_positions in apps/web/pngt_discovery.py.
+function classifiedPositions(sessionData: Record<string, unknown> | null): Map<number, number> {
+  const entries = (sessionData?.["classification-data"] ?? []) as ClassificationEntry[];
+  return new Map(entries.map((e) => [e.index, e["final-classification"]?.position || e["track-position"]]));
+}
+
 export class LocalFileProvider implements LapAnalyzerProvider {
   readonly capabilities: ProviderCapabilities = {
     mutations: false,
@@ -66,6 +78,7 @@ export class LocalFileProvider implements LapAnalyzerProvider {
       sensorManifest,
     };
 
+    const positions = classifiedPositions(file.sessionData());
     const drivers: Driver[] = [...file.drivers].map((d) => ({
       index: d.driver_index,
       name: d.name,
@@ -74,6 +87,7 @@ export class LocalFileProvider implements LapAnalyzerProvider {
       nationality: d.nationality,
       platform: d.platform,
       telemetrySettings: d.is_telemetry_public ? "Public" : "Restricted",
+      position: positions.get(d.driver_index) ?? null,
     }));
 
     return { file, session, drivers };

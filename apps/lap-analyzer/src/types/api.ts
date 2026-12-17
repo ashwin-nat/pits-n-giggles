@@ -47,6 +47,8 @@ export interface Driver {
   nationality: string | null;
   platform: string | null;
   telemetrySettings: "Public" | "Restricted";
+  // Classified position; null when the file has no session data.
+  position: number | null;
 }
 
 export interface Lap {

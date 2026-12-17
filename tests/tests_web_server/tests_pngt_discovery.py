@@ -30,6 +30,7 @@ invalidation signal).
 """
 
 import gzip
+import json
 import logging
 import os
 import time
@@ -314,3 +315,21 @@ async def test_container_with_both_sections_is_listed(tmp_path):
     entries, _slug_map = await _build_final(tmp_path)
 
     assert [e.rel_path for e in entries] == ["both.pngt"]
+
+
+@allure.story("Classification")
+@allure.title("Driver positions come from the session data, and survive the cache")
+async def test_positions_from_classification(tmp_path):
+    """List a file holding one finished driver and one saved mid-session, then list it again from cache.
+
+    Expected: the final position where there is one, else the running position, both times."""
+    session_data = {"classification-data": [
+        {"index": 0, "track-position": 5, "final-classification": {"position": 2}},
+        {"index": 1, "track-position": 7, "final-classification": None},
+    ]}
+    write_session(tmp_path / "race.pngt", _session(), _sensors(), _drivers(), _driver_data(),
+                  session_data=SessionDataEntry("race.json", json.dumps(session_data).encode()))
+
+    for _ in range(2):
+        entries, _slug_map = await _build_final(tmp_path)
+        assert entries[0].positions == {0: 2, 1: 7}

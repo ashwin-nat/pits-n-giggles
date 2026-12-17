@@ -113,12 +113,17 @@ export function LapPickerModal({ slot, trackId, onClose }: LapPickerModalProps) 
   const [pickedDriver, setPickedDriver] = useState<number | null>(null);
   const [order, setOrder] = useState<LapOrder>("lap");
   const { rows, isLoading, error: driversError } = useDriverBests(sessionId);
-  // Every driver with laps, fastest personal best first; drivers with no valid timed lap last.
+  // Every driver with laps, in classification order. Without one: fastest personal best first.
   const drivers = useMemo(
     () =>
       rows
         .filter((r) => r.laps.length > 0)
-        .sort((a, b) => (a.bestMs ?? Infinity) - (b.bestMs ?? Infinity) || a.driver.index - b.driver.index),
+        .sort(
+          (a, b) =>
+            (a.driver.position ?? Infinity) - (b.driver.position ?? Infinity) ||
+            (a.bestMs ?? Infinity) - (b.bestMs ?? Infinity) ||
+            a.driver.index - b.driver.index
+        ),
     [rows]
   );
   const driverIndex =
@@ -214,7 +219,7 @@ export function LapPickerModal({ slot, trackId, onClose }: LapPickerModalProps) 
                   onClick={() => setPickedDriver(d.index)}
                   className={`${listItemClass} border ${isPlayer ? "border-tone-400" : "border-transparent"}`}
                 >
-                  <span className="w-5 shrink-0 text-right font-mono text-2xs text-tone-500">{rank + 1}</span>
+                  <span className="w-5 shrink-0 text-right font-mono text-2xs text-tone-500">{d.position ?? rank + 1}</span>
                   <span className="min-w-0 flex-1 truncate text-sm text-tone-100">
                     {d.name}
                     {isPlayer && <span className="ml-1.5 text-2xs text-tone-500">You</span>}
