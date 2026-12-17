@@ -69,7 +69,7 @@ _PARTIAL_INDICATOR_STYLE = (
 # Read once here, because pylint can't see through pydantic's model_fields at every use
 _SENSOR_FIELDS: Dict[str, FieldInfo] = dict(LapAnalyzerSensorSettings.model_fields)
 
-# Sensors whose schema "ui.visible" is false are still recorded, just not shown
+# Sensors whose schema "ui.visible" is false get no row of their own
 _VISIBLE_SENSOR_FIELDS: List[str] = [
     name for name, info in _SENSOR_FIELDS.items()
     if (info.json_schema_extra or {}).get("ui", {}).get("visible", True)
@@ -192,8 +192,8 @@ class LapAnalyzerPage(QWidget):
 
     @staticmethod
     def _sensor_groups() -> List[SensorGroup]:
-        """The groups with at least one visible sensor, alphabetical"""
-        return sorted({SensorGroup(_sensor_meta(f)["group"]) for f in _VISIBLE_SENSOR_FIELDS},
+        """All sensor groups, alphabetical"""
+        return sorted({SensorGroup(_sensor_meta(f)["group"]) for f in _SENSOR_FIELDS},
                       key=lambda g: g.value)
 
     def _build_general_group(self, category_model: BaseModel) -> HeaderCollapsibleGroup:
@@ -282,8 +282,10 @@ class LapAnalyzerPage(QWidget):
         return scroll
 
     def _build_sensor_group(self, group: SensorGroup) -> HeaderCollapsibleGroup:
-        fields = sorted((f for f in _VISIBLE_SENSOR_FIELDS if _sensor_meta(f)["group"] == group.value),
-                        key=lambda f: _SENSOR_FIELDS[f].description)
+        members = [f for f in _SENSOR_FIELDS if _sensor_meta(f)["group"] == group.value]
+        visible = [f for f in members if f in _VISIBLE_SENSOR_FIELDS]
+        # With no visible sensor, the group checkbox is the only control, so it drives the hidden ones
+        fields = sorted(visible or members, key=lambda f: _SENSOR_FIELDS[f].description)
         restricted = [bool(_sensor_meta(f)["restricted"]) for f in fields]
 
         header_extra = QWidget()
@@ -303,21 +305,29 @@ class LapAnalyzerPage(QWidget):
 
         container = HeaderCollapsibleGroup(group.value, self._icons, header_extra=header_extra, parent=self)
         self._group_boxes[group.value] = (group_checkbox, fields)
-        for field in fields:
-            container.content_layout.addWidget(self._build_sensor_leaf(field))
+        if visible:
+            for field in fields:
+                container.content_layout.addWidget(self._build_sensor_leaf(field))
+        else:
+            for field in fields:
+                self._build_sensor_checkbox(field).hide()
+            container.set_header_only()
         return container
 
-    def _build_sensor_leaf(self, field: str) -> QWidget:
-        field_info = _SENSOR_FIELDS[field]
-        meta = _sensor_meta(field)
+    def _build_sensor_checkbox(self, field: str) -> QCheckBox:
         field_path = f"{self._category_name}.Sensors.{field}"
-        description = field_info.description or field
-
-        checkbox = QCheckBox()
+        checkbox = QCheckBox(self)
         checkbox.setChecked(bool(getattr(self._settings.Sensors, field)))
         checkbox.toggled.connect(lambda checked, p=field_path: self._settings_window._on_field_changed(p, checked))
         self._settings_window.field_widgets[field_path] = checkbox
         self._leaf_checkboxes[field] = checkbox
+        return checkbox
+
+    def _build_sensor_leaf(self, field: str) -> QWidget:
+        field_info = _SENSOR_FIELDS[field]
+        meta = _sensor_meta(field)
+        description = field_info.description or field
+        checkbox = self._build_sensor_checkbox(field)
 
         label = QLabel(description)
         label.setFont(QFont("Roboto", 10))
