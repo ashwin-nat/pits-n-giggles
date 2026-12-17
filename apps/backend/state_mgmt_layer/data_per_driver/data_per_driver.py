@@ -1650,6 +1650,9 @@ class DataPerDriver:
             ers_store_energy_j=ers_store_energy_j,
             ers_store_energy_perc=((ers_store_energy_j / CarStatusData.MAX_ERS_STORE_ENERGY) * 100.0) \
                 if ers_store_energy_j is not None else None,
+            ers_deployed_j=(car_status_pkt.m_ersDeployedThisLap if car_status_pkt else None),
+            ers_harvested_mguk_j=(car_status_pkt.m_ersHarvestedThisLapMGUK if car_status_pkt else None),
+            ers_harvested_mguh_j=(car_status_pkt.m_ersHarvestedThisLapMGUH if car_status_pkt else None),
 
             tyre_wear_fl=tyre_wear.fl_tyre_wear if tyre_wear else None,
             tyre_wear_fr=tyre_wear.fr_tyre_wear if tyre_wear else None,

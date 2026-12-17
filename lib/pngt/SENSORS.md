@@ -30,6 +30,9 @@ the sensor by default (`should_display`).
 | `ers.deploy_mode` | ERS Deploy Mode |  | discrete | 0 to 3 | exact | yes |
 | `ers.store_energy_j` | ERS Store (J) | J | continuous | 0 to 4,000,000 | ±0.5 | yes |
 | `ers.store_energy` | ERS Store Percentage | % | continuous | 0 to 100 | ±0.0005 | yes |
+| `ers.deployed_j` | ERS Deployed (J) | J | continuous |  | ±5 | yes |
+| `ers.harvested_mguk_j` | ERS Harvested MGU-K (J) | J | continuous |  | ±5 | yes |
+| `ers.harvested_mguh_j` | ERS Harvested MGU-H (J) | J | continuous |  | ±5 | yes |
 | `tyre_wear.fl` | Tyre Wear FL | % | continuous |  | ±0.005 | yes |
 | `tyre_wear.fr` | Tyre Wear FR | % | continuous |  | ±0.005 | yes |
 | `tyre_wear.rl` | Tyre Wear RL | % | continuous |  | ±0.005 | yes |

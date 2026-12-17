@@ -409,12 +409,15 @@ class PlayerCar:
         assert 0 in self.driver.m_per_lap_snapshots
         assert self.stints() == [(fitted_idx, [(0, wear)])]
 
-    async def car_status(self, *, fuel: float, mguk_mj: float = 0.0, ers_store_mj: float = 0.0) -> None:
-        """CAR_STATUS: fuel in kg, MGU-K harvested this lap and the ERS store in MJ."""
-        with allure.step(f"Car status: fuel {fuel} kg, MGU-K {mguk_mj} MJ, ERS store {ers_store_mj} MJ"):
+    async def car_status(self, *, fuel: float, mguk_mj: float = 0.0, ers_store_mj: float = 0.0,
+                         mguh_mj: float = 0.0, deployed_mj: float = 0.0) -> None:
+        """CAR_STATUS: fuel in kg, the ERS store, and the MGU-K and MGU-H harvest and deployment this lap in MJ."""
+        with allure.step(f"Car status: fuel {fuel} kg, MGU-K {mguk_mj} MJ, MGU-H {mguh_mj} MJ, "
+                         f"deployed {deployed_mj} MJ, ERS store {ers_store_mj} MJ"):
             await self.manager.inject(self.packets.car_status(
                 fuel_and_ers(0, fuel_in_tank=fuel, ers_harvested_mguk=mguk_mj * 1e6,
-                             ers_store_energy=ers_store_mj * 1e6), session_uid=self.session_uid))
+                             ers_store_energy=ers_store_mj * 1e6, ers_harvested_mguh=mguh_mj * 1e6,
+                             ers_deployed=deployed_mj * 1e6), session_uid=self.session_uid))
 
     async def car_damage(self, wear: float) -> None:
         """CAR_DAMAGE with all four tyres at wear percent."""

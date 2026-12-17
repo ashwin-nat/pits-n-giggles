@@ -51,7 +51,7 @@ class SensorGroup(str, Enum):
 
 # Optional group tooltips. A group without an entry gets no tooltip.
 SENSOR_GROUP_INFO: Dict[SensorGroup, str] = {
-    SensorGroup.ERS: "Energy recovery system state: deploy mode and battery charge",
+    SensorGroup.ERS: "Energy recovery system: deploy mode, battery charge, and energy used and recovered per lap",
     SensorGroup.TYRE_STATUS: "Per-tyre temperatures and pressure, and the surface under each wheel",
     SensorGroup.MOTION: "Car world position and heading (yaw)",
 }
@@ -123,6 +123,18 @@ class LapAnalyzerSensorSettings(ConfigDiffMixin, BaseModel):
         label="ERS Store Percentage", group=SensorGroup.ERS, restricted=True,
         presets={SensorPreset.DEFAULT, SensorPreset.ADVANCED, SensorPreset.ALL},
         info="ERS battery charge as a percentage of capacity (4 MJ)")
+    ers_deployed_j: bool = sensor_field(
+        label="ERS Deployed (J)", group=SensorGroup.ERS, restricted=True,
+        presets={SensorPreset.ADVANCED, SensorPreset.ALL},
+        info="Energy deployed so far this lap, in joules")
+    ers_harvested_mguk_j: bool = sensor_field(
+        label="ERS Harvested MGU-K (J)", group=SensorGroup.ERS, restricted=True,
+        presets={SensorPreset.ADVANCED, SensorPreset.ALL},
+        info="Energy harvested by MGU-K so far this lap, in joules")
+    ers_harvested_mguh_j: bool = sensor_field(
+        label="ERS Harvested MGU-H (J)", group=SensorGroup.ERS, restricted=True,
+        presets={SensorPreset.ADVANCED, SensorPreset.ALL},
+        info="Energy harvested by MGU-H so far this lap, in joules (zero on 2026 cars)")
 
     # Tyre wear
     tyre_wear_fl: bool = sensor_field(

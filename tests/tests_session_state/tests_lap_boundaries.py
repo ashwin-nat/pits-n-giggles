@@ -415,11 +415,19 @@ class SensorSource(NamedTuple):
     value: float
 
 
+def _ers_lap_totals(car: PlayerCar) -> Awaitable[None]:
+    return car.car_status(fuel=10.0, deployed_mj=1.5, mguk_mj=0.75, mguh_mj=0.25)
+
+
 # Looked up by recorded key, one sensor per source: a lambda param would show in Allure with a changing address
 SENSOR_SOURCES: Dict[str, SensorSource] = {
     "speed": SensorSource(lambda car: car.speed(283), 283),                                # CAR_TELEMETRY copy
     "tyre_wear.fl": SensorSource(lambda car: car.car_damage(12.5), 12.5),                  # CAR_DAMAGE, tyre info
     "ers.store_energy": SensorSource(lambda car: car.car_status(fuel=10.0, ers_store_mj=2.0), 50.0),  # % of 4 MJ
+    # CAR_STATUS copy: three fields of one packet, distinct values as for MOTION below
+    "ers.deployed_j": SensorSource(_ers_lap_totals, 1_500_000.0),
+    "ers.harvested_mguk_j": SensorSource(_ers_lap_totals, 750_000.0),
+    "ers.harvested_mguh_j": SensorSource(_ers_lap_totals, 250_000.0),
     # MOTION copies: four fields of one packet, each a distinct value so a swapped field fails
     "motion.position.x": SensorSource(lambda car: car.position(10.5, 2.25, -30.75, 0.5), 10.5),
     "motion.position.y": SensorSource(lambda car: car.position(10.5, 2.25, -30.75, 0.5), 2.25),
@@ -435,8 +443,8 @@ SENSOR_SOURCES: Dict[str, SensorSource] = {
 async def test_sensor_has_no_value_before_its_packet(player_car: PlayerCar, session: SessionType24,
                                                      sensor: str) -> None:
     """Any session type, every sensor on. A sample at 100 m before the sensor's packet has arrived, then the packet
-    (speed 283 km/h, front left wear 12.5 %, ERS store 2 MJ, or world x, y, z 10.5, 2.25,
-    -30.75 m and yaw 0.5 rad), then a sample at 200 m.
+    (speed 283 km/h, front left wear 12.5 %, ERS store 2 MJ, ERS deployed 1.5 MJ, MGU-K 0.75 MJ
+    and MGU-H 0.25 MJ this lap, or world x, y, z 10.5, 2.25, -30.75 m and yaw 0.5 rad), then a sample at 200 m.
 
     Expected: the first sample holds NaN, the recorder's value for a missing reading, not 0. The second holds the
     packet's value."""
