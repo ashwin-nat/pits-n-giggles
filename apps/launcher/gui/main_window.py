@@ -44,14 +44,16 @@ from apps.launcher.subsystems import (BackendAppMgr, BrokerAppMgr, HudAppMgr,
                                       PngAppMgrConfig, WebAppMgr)
 from lib.assets_loader import load_fonts, load_icon
 from lib.config import PngSettings, load_config_from_json, save_config_to_json
+from lib.debug_bundle import BundleEntry
 from lib.file_path import get_app_base_dir, resolve_user_file
 from meta.meta import APP_NAME
 
-from ..perf_db import save_session_stats
+from ..perf_db import get_db_path, save_session_stats
 from .changelog_window import ChangelogWindow
 from .console import ConsoleWidget, LogSignals
 from .settings import SettingsWindow
 from .subsys_row import SubsystemCard
+from .support_bundle_dialog import SupportBundleDialog
 from .tasks import SettingsChangeTask, StopSubsystemTask, UpdateCheckTask
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
@@ -286,6 +288,7 @@ class PngLauncherWindow(QMainWindow):
         self.icons: Dict[str, QIcon] = {
             "arrow-down" : self._load_icon(icons_path_base / "arrow-down.svg"),
             "arrow-up" : self._load_icon(icons_path_base / "arrow-up.svg"),
+            "bug" : self._load_icon(icons_path_base / "bug.svg"),
             "caret-right" : self._load_icon(icons_path_base / "caret-right.svg"),
             "caret-down" : self._load_icon(icons_path_base / "caret-down.svg"),
             "dashboard" : self._load_icon(icons_path_base / "dashboard.svg"),
@@ -372,6 +375,10 @@ class PngLauncherWindow(QMainWindow):
         # Settings button
         self.settings_btn = self.build_button(self.get_icon("settings"), self.on_settings_clicked, "Settings")
         global_buttons_layout.addWidget(self.settings_btn)
+
+        # Support bundle button
+        self.support_btn = self.build_button(self.get_icon("bug"), self.on_support_clicked, "Support bundle")
+        global_buttons_layout.addWidget(self.support_btn)
 
         # Discord button
         self.discord_btn = self.build_button(self.get_icon("discord"), self.on_discord_clicked, "Join Discord")
@@ -862,6 +869,31 @@ class PngLauncherWindow(QMainWindow):
 
         dialog = SettingsWindow(self, self.settings, self.icons, self.on_settings_changed)
         dialog.exec()
+
+    def on_support_clicked(self):
+        """Handle support bundle button click"""
+        log_path = Path(self.log_file_path)
+        config_path = Path(self.config_file_path)
+        fixed = [
+            BundleEntry(log_path, f"logs/{log_path.name}"),
+            *(BundleEntry(log_path.with_name(f"{log_path.name}.{n}"), f"logs/{log_path.name}.{n}")
+              for n in range(1, 4)),
+            BundleEntry(config_path, f"config/{config_path.name}"),
+            BundleEntry(get_db_path(get_app_base_dir()), "perf/png_perf.db"),
+        ]
+        info_lines = [
+            f"Debug mode: {self.debug_mode}",
+            f"Config file: {config_path.resolve()}",
+            f"Log file: {log_path}",
+            f"Session dir: {self.settings.Capture.session_dir}",
+        ]
+        data_dir = (get_app_base_dir() / self.settings.Capture.session_dir_path).resolve()
+        start_dir = str(data_dir if data_dir.is_dir() else get_app_base_dir().resolve())
+        SupportBundleDialog(self, self.ver_str, fixed, info_lines, self._flush_log_handlers, start_dir).exec()
+
+    def _flush_log_handlers(self):
+        for handler in self.logger.handlers:
+            handler.flush()
 
     def on_discord_clicked(self):
         """Handle Discord button click"""
