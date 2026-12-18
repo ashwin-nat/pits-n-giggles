@@ -43,9 +43,6 @@ if (window.SESSION_SLUG) {
             case 'custom-marker':
                 processCustomMarkerMessage(data['message']);
                 break;
-            case 'tyre-delta':
-                processTyreDeltaMessage(data['message']);
-                break;
             case 'tyre-delta-v2':
                 processTyreDeltaMessageV2(data['message'], iconCache);
                 break;
