@@ -26,6 +26,13 @@ instant" points at something session-wide (a flashback, a restart), not one car'
 
 ## 2. Find the recording
 
+If the report came with a support bundle (`png-support-*.zip` from the launcher's bug button), unzip it into its own
+new directory under the scratchpad first. `info.txt` has the app version, OS and paths, `logs/png.log*` the launcher
+log (newest first, `.1` to `.3` older), `config/` the user's config, `perf/png_perf.db` the perf stats, and
+`attachments/` whatever they added, usually the session. Use the attached recording instead of `test_data/`, and read
+the log before the data: it often names the failing layer. Paths in it may contain the user's name; do not copy them
+into commits or issues.
+
 Look in `test_data/` first, named `f1_<yy>_<sp|mp>_<session>_<circuit>_<meta>.f1pcap`. To place the bad sample
 in the capture, use its lap and lap time with `pcap_trace --at-lap` (below) rather than adding up lap times.
 

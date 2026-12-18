@@ -9,6 +9,9 @@ Generate a full telemetry performance metrics report by extracting stats from th
 
 Resolve the data source in this order:
 
+0. If the user provides a support bundle (`png-support-*.zip`), unzip it into a new directory under the scratchpad
+   and use `perf/png_perf.db` (DB extraction) or `logs/png.log` (log extraction) from it, then continue below. The
+   bundle's `info.txt` gives the app version and OS to put in the report header.
 1. If the user provides a `.db` path → use DB extraction (below).
 2. If the user provides a `.log` path or explicitly says "use log file" → use log extraction (below).
 3. Otherwise, use the Glob tool to search for `png_perf.db` in the project root. If found, use DB extraction.
