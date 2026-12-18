@@ -146,7 +146,7 @@ class TrackRadarOverlay(BaseOverlay):
             return
 
         ref_driver = self._get_reference_driver(data)
-        if not ref_driver or not ref_driver.car_motion:
+        if not ref_driver:
             return
 
         car_w_px, car_l_px = car_px(data.formula_type, self.radar_range_m)
@@ -173,9 +173,8 @@ class TrackRadarOverlay(BaseOverlay):
             self._push_track(self._track_db.get(hud.circuit_num))
         if not self._has_track:
             return
-        pos = ref_driver.car_motion.world_position
-        yaw = ref_driver.car_motion.orientation.yaw
-        self.set_qml_property("trackXform", list(world_to_radar_affine(pos.x, pos.z, yaw, self.radar_range_m)))
+        self.set_qml_property("trackXform", list(
+            world_to_radar_affine(ref_driver.x, ref_driver.z, ref_driver.yaw, self.radar_range_m)))
 
     def _push_track(self, edges: Optional[TrackEdges]):
         """Send the road as polygons in world metres, or clear it when the circuit has no geometry."""
@@ -251,22 +250,12 @@ class TrackRadarOverlay(BaseOverlay):
         """
         driver_list = []
 
-        ref_pos = ref_driver.car_motion.world_position
-        ref_yaw = ref_driver.car_motion.orientation.yaw
-
         for driver in session.motion_data:
-            if not driver.car_motion:
-                # Can be none if the motion packet has not arrived by then
-                continue
-            pos = driver.car_motion.world_position
+            dx = driver.x - ref_driver.x
+            dz = driver.z - ref_driver.z
 
-            dx = pos.x - ref_pos.x
-            dz = pos.z - ref_pos.z
-
-            rel_x, rel_z = relative_position(dx, dz, ref_yaw)  # right, forward
-
-            driver_yaw = driver.car_motion.orientation.yaw
-            rel_heading = math.degrees(driver_yaw - ref_yaw)
+            rel_x, rel_z = relative_position(dx, dz, ref_driver.yaw)  # right, forward
+            rel_heading = math.degrees(driver.yaw - ref_driver.yaw)
 
             driver_list.append({
                 'is_ref': driver.is_ref,
