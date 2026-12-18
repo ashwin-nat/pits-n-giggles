@@ -1428,6 +1428,7 @@ class DataPerDriver:
         Note:
             - Sector 3 is not considered because once it's finished, the lap becomes
             the last lap, not the current lap. Hence, its status is always N/A.
+            - A finished sector is N/A until this car's session history has its time.
 
         Args:
             s1_best_ms: Best sector 1 time in milliseconds
@@ -1445,27 +1446,43 @@ class DataPerDriver:
                 F1Utils.SECTOR_STATUS_NA,
             ]
 
+        # The bests come from the session history too, so before it arrives a new best would look like a slow sector
+        history_s1_ms, history_s2_ms = self._getCurrLapHistorySectorTimes()
+
         # Calculate S1 status (needed for both SECTOR2 and SECTOR3)
-        s1_status = self._get_sector_status(
-            sector_time=self.m_lap_info.m_curr_lap_s1_ms,
-            sector_best_ms=s1_best_ms,
-            is_personal_best_sector_lap=(self.m_lap_info.m_curr_lap_s1_ms == self.m_lap_info.m_pb_s1_ms),
-            sector_valid_flag=not self.m_lap_info.m_curr_lap_invalid
-        )
+        s1_status = F1Utils.SECTOR_STATUS_NA
+        if self.m_lap_info.m_curr_lap_s1_ms and self.m_lap_info.m_curr_lap_s1_ms == history_s1_ms:
+            s1_status = self._get_sector_status(
+                sector_time=self.m_lap_info.m_curr_lap_s1_ms,
+                sector_best_ms=s1_best_ms,
+                is_personal_best_sector_lap=(self.m_lap_info.m_curr_lap_s1_ms == self.m_lap_info.m_pb_s1_ms),
+                sector_valid_flag=not self.m_lap_info.m_curr_lap_invalid
+            )
 
         # Sector 2 is ongoing
         if self.m_lap_info.m_curr_sector == LapData.Sector.SECTOR2:
             return [s1_status, F1Utils.SECTOR_STATUS_NA, F1Utils.SECTOR_STATUS_NA]
 
         # Sector 3 (final sector) is ongoing
-        s2_status = self._get_sector_status(
-            sector_time=self.m_lap_info.m_curr_lap_s2_ms,
-            sector_best_ms=s2_best_ms,
-            is_personal_best_sector_lap=(self.m_lap_info.m_curr_lap_s2_ms == self.m_lap_info.m_pb_s2_ms),
-            sector_valid_flag=not self.m_lap_info.m_curr_lap_invalid
-        )
+        s2_status = F1Utils.SECTOR_STATUS_NA
+        if self.m_lap_info.m_curr_lap_s2_ms and self.m_lap_info.m_curr_lap_s2_ms == history_s2_ms:
+            s2_status = self._get_sector_status(
+                sector_time=self.m_lap_info.m_curr_lap_s2_ms,
+                sector_best_ms=s2_best_ms,
+                is_personal_best_sector_lap=(self.m_lap_info.m_curr_lap_s2_ms == self.m_lap_info.m_pb_s2_ms),
+                sector_valid_flag=not self.m_lap_info.m_curr_lap_invalid
+            )
         return [s1_status, s2_status, F1Utils.SECTOR_STATUS_NA]
 
+    def _getCurrLapHistorySectorTimes(self) -> Tuple[Optional[int], Optional[int]]:
+        """The current lap's S1 and S2 times in ms from the latest session history. 0 for a sector it has as
+        unfinished, None if it doesn't have the lap."""
+        history = self.m_packet_copies.m_packet_session_history
+        lap_num = self.m_lap_info.m_current_lap
+        if not history or not lap_num or lap_num > len(history.m_lapHistoryData):
+            return None, None
+        lap = history.m_lapHistoryData[lap_num - 1]
+        return lap.s1TimeMS, lap.s2TimeMS
 
     def _get_sector_status(
         self,

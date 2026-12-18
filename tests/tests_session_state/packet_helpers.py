@@ -71,6 +71,10 @@ class CarSpec:
     lap_time_ms: int
     result_status: int
     pit_status: int
+    sector: LapData.Sector
+    s1_time_ms: int
+    s2_time_ms: int
+    lap_invalid: bool
 
 
 def car(index: int, lap: int, lap_distance: float, *,
@@ -78,12 +82,15 @@ def car(index: int, lap: int, lap_distance: float, *,
         status: LapData.DriverStatus = LapData.DriverStatus.ON_TRACK,
         lap_time_ms: int = 0,
         result_status: int = ResultStatus.ACTIVE.value,
-        pit_status: int = LapData.PitStatus.NONE.value) -> CarSpec:
+        pit_status: int = LapData.PitStatus.NONE.value,
+        sector: LapData.Sector = LapData.Sector.SECTOR1,
+        s1_time_ms: int = 0, s2_time_ms: int = 0, lap_invalid: bool = False) -> CarSpec:
     """A car on track. Position defaults to index + 1. result_status and pit_status are wire values, so a test can
-    send one the enums don't declare."""
+    send one the enums don't declare. The sector times are this lap's finished sectors, 0 until then."""
     return CarSpec(index=index, lap=lap, lap_distance=lap_distance,
                    position=index + 1 if position is None else position,
-                   status=status, lap_time_ms=lap_time_ms, result_status=result_status, pit_status=pit_status)
+                   status=status, lap_time_ms=lap_time_ms, result_status=result_status, pit_status=pit_status,
+                   sector=sector, s1_time_ms=s1_time_ms, s2_time_ms=s2_time_ms, lap_invalid=lap_invalid)
 
 
 @dataclass(frozen=True)
@@ -116,9 +123,11 @@ def classified(position: int, num_laps: int) -> ClassifiedSpec:
     return ClassifiedSpec(position=position, num_laps=num_laps)
 
 
-def lap_time(lap_time_ms: int, valid: bool) -> LapHistoryData:
-    """One SESSION_HISTORY lap."""
-    return LapHistoryData.from_values(lap_time_ms, valid=valid)
+def lap_time(lap_time_ms: int, valid: bool, s1_time_ms: int = 0, s2_time_ms: int = 0,
+             s3_time_ms: int = 0) -> LapHistoryData:
+    """One SESSION_HISTORY lap. A sector that isn't finished is 0."""
+    return LapHistoryData.from_values(lap_time_ms, valid=valid, s1_time_ms=s1_time_ms, s2_time_ms=s2_time_ms,
+                                      s3_time_ms=s3_time_ms)
 
 
 @dataclass(frozen=True)
@@ -265,10 +274,12 @@ class Packets:
                 for distance in distances]
 
     def session_history(self, *, car_idx: int, laps: List[LapHistoryData], session_uid: int,
+                        best_s1_lap: int = 0, best_s2_lap: int = 0,
                         **header_kwargs: Optional[int]) -> PacketSessionHistoryData:
-        """A SESSION_HISTORY packet for one car."""
+        """A SESSION_HISTORY packet for one car. The best sector laps are 0 for none yet."""
         return PacketSessionHistoryData.from_values(
-            self.header(F1PacketType.SESSION_HISTORY, session_uid, **header_kwargs), car_idx, laps)
+            self.header(F1PacketType.SESSION_HISTORY, session_uid, **header_kwargs), car_idx, laps,
+            best_s1_lap_num=best_s1_lap, best_s2_lap_num=best_s2_lap)
 
     def session_history_burst(self, *, laps: List[LapHistoryData], session_uid: int,
                               overall_frame: int) -> List[PacketSessionHistoryData]:
@@ -391,11 +402,13 @@ class Packets:
 
     def _lap_data(self, spec: Optional[CarSpec]) -> LapData:
         active = spec is not None
+        s1_minutes, s1_ms = divmod(spec.s1_time_ms if active else 0, 60000)
+        s2_minutes, s2_ms = divmod(spec.s2_time_ms if active else 0, 60000)
         return LapData.from_values(
             last_lap_time_ms=0,
             current_lap_time_ms=spec.lap_time_ms if active else 0,
-            sector1_time_ms=0, sector1_time_minutes=0,
-            sector2_time_ms=0, sector2_time_minutes=0,
+            sector1_time_ms=s1_ms, sector1_time_minutes=s1_minutes,
+            sector2_time_ms=s2_ms, sector2_time_minutes=s2_minutes,
             delta_to_front_ms=0, delta_to_front_minutes=0,
             delta_to_leader_ms=0, delta_to_leader_minutes=0,
             lap_distance=spec.lap_distance if active else 0.0,
@@ -403,7 +416,9 @@ class Packets:
             safety_car_delta=0.0,
             car_position=spec.position if active else 0,
             current_lap_num=spec.lap if active else 0,
-            pit_status=spec.pit_status if active else 0, num_pit_stops=0, sector=0, current_lap_invalid=0, penalties=0,
+            pit_status=spec.pit_status if active else 0, num_pit_stops=0,
+            sector=spec.sector.value if active else 0,
+            current_lap_invalid=int(spec.lap_invalid) if active else 0, penalties=0,
             total_warnings=0, corner_cutting_warnings=0,
             num_unserved_drive_through_pens=0, num_unserved_stop_go_pens=0,
             grid_position=spec.position if active else 0,

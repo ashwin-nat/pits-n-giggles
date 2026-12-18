@@ -40,6 +40,7 @@ poetry run pytest tests/tests_session_state/ -rx -q             # list the known
 | `tests_unified_save.py` | Unified save: one container per save, gating, claims, concurrency, `stop()` |
 | `tests_power_estimators.py` | Harvest power estimate: only the reference car (player, or spectated car) is fed, and a spectator switch restarts it |
 | `tests_memory.py` | Memory: the state grows per lap, never per sample, so full garbage collections stay short |
+| `tests_sector_status.py` | Current lap sector status: a finished sector is N/A until the car's session history covers it, then gets its colour |
 | `tests_undeclared_values.py` | Undeclared wire values: a status the enums don't declare yet is treated as no special state, not a failed packet |
 
 ## Adding a test

@@ -236,12 +236,16 @@ class LapHistoryData(F1SubPacketBase):
         return (min_part * 60 * 1000) + ms_part
 
     @classmethod
-    def from_values(cls, lap_time_ms: int, valid: bool) -> "LapHistoryData":
-        """Create a LapHistoryData object from values. Sector times are zero.
+    def from_values(cls, lap_time_ms: int, valid: bool, s1_time_ms: int = 0, s2_time_ms: int = 0,
+                    s3_time_ms: int = 0) -> "LapHistoryData":
+        """Create a LapHistoryData object from values.
 
         Args:
             lap_time_ms (int): Lap time in milliseconds
             valid (bool): Sets (True) or clears (False) the lap and all three sector valid flags
+            s1_time_ms (int): Total sector 1 time in milliseconds. 0 if not finished
+            s2_time_ms (int): Total sector 2 time in milliseconds. 0 if not finished
+            s3_time_ms (int): Total sector 3 time in milliseconds. 0 if not finished
 
         Returns:
             LapHistoryData: The created object
@@ -249,7 +253,11 @@ class LapHistoryData(F1SubPacketBase):
 
         flags = (cls.FULL_LAP_VALID_BIT_MASK | cls.SECTOR_1_VALID_BIT_MASK |
                  cls.SECTOR_2_VALID_BIT_MASK | cls.SECTOR_3_VALID_BIT_MASK) if valid else 0
-        return cls(cls.COMPILED_PACKET_STRUCT.pack(lap_time_ms, 0, 0, 0, 0, 0, 0, flags))
+        s1_minutes, s1_ms = divmod(s1_time_ms, 60000)
+        s2_minutes, s2_ms = divmod(s2_time_ms, 60000)
+        s3_minutes, s3_ms = divmod(s3_time_ms, 60000)
+        return cls(cls.COMPILED_PACKET_STRUCT.pack(lap_time_ms, s1_ms, s1_minutes, s2_ms, s2_minutes,
+                                                   s3_ms, s3_minutes, flags))
 
     def __eq__(self, other: "LapHistoryData") -> bool:
         """Check if two LapHistoryData objects are equal
@@ -579,14 +587,18 @@ class PacketSessionHistoryData(F1PacketBase):
     def from_values(cls,
                     header: PacketHeader,
                     car_idx: int,
-                    lap_history: List[LapHistoryData]) -> "PacketSessionHistoryData":
+                    lap_history: List[LapHistoryData],
+                    best_s1_lap_num: int = 0,
+                    best_s2_lap_num: int = 0) -> "PacketSessionHistoryData":
         """Create a PacketSessionHistoryData object from values. There are no tyre stints, and the
-        best lap and sector lap numbers are 0 (none yet).
+        best lap and best sector 3 lap numbers are 0 (none yet).
 
         Args:
             header (PacketHeader): Packet header
             car_idx (int): Index of the car this history belongs to
             lap_history (List[LapHistoryData]): One entry per lap, including the current partial lap
+            best_s1_lap_num (int): Lap with the best sector 1 time. 0 for none yet
+            best_s2_lap_num (int): Lap with the best sector 2 time. 0 for none yet
 
         Returns:
             PacketSessionHistoryData: The created object
@@ -598,8 +610,8 @@ class PacketSessionHistoryData(F1PacketBase):
         obj.m_numLaps = len(lap_history)
         obj.m_numTyreStints = 0
         obj.m_bestLapTimeLapNum = 0
-        obj.m_bestSector1LapNum = 0
-        obj.m_bestSector2LapNum = 0
+        obj.m_bestSector1LapNum = best_s1_lap_num
+        obj.m_bestSector2LapNum = best_s2_lap_num
         obj.m_bestSector3LapNum = 0
         obj.m_lapHistoryData = list(lap_history)
         obj.m_tyreStintsHistoryData = []
