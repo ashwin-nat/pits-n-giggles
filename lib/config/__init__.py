@@ -34,7 +34,8 @@ from .schema.hud.layout import OpacityOverride, OverlayId, OverlayPosition
 from .schema.hud.mfd import MfdPageId, MfdPageSettings, MfdSettings
 from .schema.hud.timing_tower import (TimingTowerColId, TimingTowerColOptions,
                                       TimingTowerColSettings)
-from .schema.lap_analyzer import (SENSOR_GROUP_INFO, LapAnalyzerSensorSettings,
+from .schema.lap_analyzer import (SENSOR_GROUP_BYTES_PER_SAMPLE,
+                                  SENSOR_GROUP_INFO, LapAnalyzerSensorSettings,
                                   LapAnalyzerSettings, SensorGroup,
                                   SensorPreset)
 from .schema.network import NetworkSettings
@@ -67,6 +68,7 @@ __all__ = [
     'SensorGroup',
     'SensorPreset',
     'SENSOR_GROUP_INFO',
+    'SENSOR_GROUP_BYTES_PER_SAMPLE',
     'HttpsSettings',
     'HudSettings',
     'MfdPageId',

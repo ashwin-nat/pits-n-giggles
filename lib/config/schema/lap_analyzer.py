@@ -56,6 +56,17 @@ SENSOR_GROUP_INFO: Dict[SensorGroup, str] = {
     SensorGroup.MOTION: "Car world position and heading (yaw)",
 }
 
+# Average compressed .pngt bytes per sample of a sensor in each group, from race recordings. Feeds the launcher's
+# size estimate, so every group needs an entry
+SENSOR_GROUP_BYTES_PER_SAMPLE: Dict[SensorGroup, float] = {
+    SensorGroup.DRIVER_INPUTS: 0.5,
+    SensorGroup.CAR_STATE: 0.5,
+    SensorGroup.ERS: 0.12,
+    SensorGroup.TYRE_WEAR: 0.1,
+    SensorGroup.MOTION: 0.95,
+    SensorGroup.TYRE_STATUS: 0.07,
+}
+
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
 
 def sensor_field(*, label: str, group: SensorGroup, restricted: bool,
