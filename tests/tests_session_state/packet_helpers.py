@@ -23,7 +23,7 @@
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional, Union, Tuple
 
 from lib.f1_types import (ActualTyreCompound, CarDamageData, CarMotionData, CarStatusData,
                           CarTelemetry2Data, CarTelemetryData, F1PacketType,
@@ -201,6 +201,7 @@ class Packets:
         self.packet_format = packet_format
         self.player_index = player_index
         self._next_frame = 1
+        self._lap_timers: Dict[int, Tuple[int, int]] = {}  # (lap, ms) last sent, per car index
 
     def restart_frames(self) -> None:
         """The next header's frames are 0, counting up from there, as after a restart on the same session UID."""
@@ -262,17 +263,30 @@ class Packets:
         """A LAP_DATA packet. Every car index not in cars is an all-zero (INVALID result status) entry,
         as the game sends for empty slots."""
         by_index: Dict[int, CarSpec] = {spec.index: spec for spec in cars}
+        self._lap_timers.update({spec.index: (spec.lap, spec.lap_time_ms) for spec in cars})
         return PacketLapData.from_values(
             self.header(F1PacketType.LAP_DATA, session_uid, **header_kwargs),
             [self._lap_data(by_index.get(index)) for index in range(get_num_cars(self.packet_format))])
 
     def drive(self, index: int, *, lap: int, distances: List[float], session_uid: int,
               status: LapData.DriverStatus = LapData.DriverStatus.ON_TRACK,
-              pit_status: int = LapData.PitStatus.NONE.value) -> List[PacketLapData]:
-        """One LAP_DATA per distance, for car index on lap, frames counting up. Inject them in order."""
-        return [self.lap(car(index, lap=lap, lap_distance=distance, status=status, pit_status=pit_status),
+              pit_status: int = LapData.PitStatus.NONE.value,
+              lap_time_ms: Optional[int] = None) -> List[PacketLapData]:
+        """One LAP_DATA per distance, for car index on lap, frames counting up. Inject them in order. The lap timer is
+        lap_time_ms if given. Otherwise it counts up by a second per LAP_DATA, from the car's last one on this lap. As
+        in the game, it is 0 in the garage and on an out lap from there, but runs on through a race pit stop."""
+        return [self.lap(car(index, lap=lap, lap_distance=distance, status=status, pit_status=pit_status,
+                             lap_time_ms=self._next_lap_time(index, lap, status) if lap_time_ms is None else lap_time_ms),
                          session_uid=session_uid)
                 for distance in distances]
+
+    def _next_lap_time(self, index: int, lap: int, status: LapData.DriverStatus) -> int:
+        last_lap, last_ms = self._lap_timers.get(index, (lap, 0))
+        if last_lap != lap:
+            last_ms = 0
+        if status == LapData.DriverStatus.IN_GARAGE or (status == LapData.DriverStatus.OUT_LAP and not last_ms):
+            return 0
+        return last_ms + 1000
 
     def session_history(self, *, car_idx: int, laps: List[LapHistoryData], session_uid: int,
                         best_s1_lap: int = 0, best_s2_lap: int = 0,

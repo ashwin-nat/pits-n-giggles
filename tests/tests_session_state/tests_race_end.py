@@ -120,7 +120,7 @@ async def test_race_end_ai_timer_reset_is_not_recorded(manager: InjectingTelemet
 
 
 @allure.story("Race end timer reset")
-@title("A timer reset at the same distance doesn't overwrite the last sample")
+@title("A timer reset at the same distance is dropped")
 async def test_race_end_timer_reset_at_the_same_distance_keeps_the_last_sample(
         manager: InjectingTelemetryManager, packets: Packets, state: SessionState, session: SessionType24,
         track: TrackID) -> None:
@@ -128,7 +128,7 @@ async def test_race_end_timer_reset_at_the_same_distance_keeps_the_last_sample(
     (Constructed: in f1_26_sp_monza_restricted_5lap the reset step is always forward, 0.8 m at the least.) Then
     FINAL_CLASSIFICATION.
 
-    Expected: the AI's lap 5 ends at 2405.6 m / 72160 ms. The reset sample doesn't overwrite it."""
+    Expected: the AI's lap 5 ends at 2405.6 m / 72160 ms. The reset sample is dropped."""
     await _race(manager, packets, session, track)
     await _lap_data(manager, packets, car(AI, LAST_LAP, 2000.0, lap_time_ms=63_300))
     await _lap_data(manager, packets, car(AI, LAST_LAP, 2405.6, lap_time_ms=72_160))
@@ -224,16 +224,16 @@ async def test_lap_time_going_back_with_distance_is_dropped(manager: InjectingTe
 
 
 @allure.story("Timer going back mid-race")
-@title("A flashback landing whose timer is below the last kept sample is dropped")
-async def test_flashback_landing_with_a_rewound_timer_is_dropped(manager: InjectingTelemetryManager,
-                                                                 packets: Packets, state: SessionState,
-                                                                 session: SessionType24, track: TrackID) -> None:
+@title("A flashback landing whose timer is just below an earlier sample's replaces it")
+async def test_flashback_landing_just_below_an_earlier_timer(
+        manager: InjectingTelemetryManager, packets: Packets, state: SessionState, session: SessionType24,
+        track: TrackID) -> None:
     """Race, lap 2, as in f1_25_sp_qatar_flashback_1stop (overall frame 4899, the one such landing in 74 across
     test_data): the player passes 2291.9 m at 76637 ms and goes on to 2600 m. A FLBK lands it at 2292.5 m with the
     timer at 76634 ms, 3 ms below the sample before it. Then it drives on.
 
-    Expected: the rollback keeps the samples up to 2291.9 m. The landing sample is dropped (the accepted limit,
-    since a flashback has no exemption) and recording carries on from the next one."""
+    Expected: the 2291.9 m sample is dropped with the undone ones, as its timer is past the landing's. The landing is
+    recorded, so the lap time never goes back, and recording carries on from it."""
     await _race(manager, packets, session, track)
     for distance, lap_time_ms in ((2000.0, 70_000), (2291.9, 76_637), (2600.0, 83_000)):
         await _lap_data(manager, packets, car(PLAYER, 2, distance, lap_time_ms=lap_time_ms))
@@ -242,5 +242,5 @@ async def test_flashback_landing_with_a_rewound_timer_is_dropped(manager: Inject
     for distance, lap_time_ms in ((2293.4, 76_650), (2294.3, 76_667)):
         await _lap_data(manager, packets, car(PLAYER, 2, distance, lap_time_ms=lap_time_ms))
 
-    assert _in_progress(state, PLAYER) == (2, [(2000.0, 70_000), (2291.9, 76_637), (2293.4, 76_650),
+    assert _in_progress(state, PLAYER) == (2, [(2000.0, 70_000), (2292.5, 76_634), (2293.4, 76_650),
                                                (2294.3, 76_667)])

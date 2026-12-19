@@ -324,7 +324,9 @@ array in a lap has the same length, `num_points`.
 | `frame_id` | The sim's frame counter. Always present from version 3 on, absent before. See below |
 | `<sensor key>` | One per sensor the manifest lists. Always present |
 
-Producers write one sample per distinct track position, so `lap_distance` increases through the lap.
+Samples are in the order they were driven, so `lap_time_ms` and `frame_id` never go back within a lap.
+`lap_distance` can repeat or go back, for a car standing still or going backwards. To plot against distance, skip
+the samples that aren't past the furthest one so far. Version 1 and 2 files hold only increasing distances.
 Every lap holds an array for every mandatory channel and every sensor the manifest lists, so the manifest is
 the list of keys for every lap. A version 1 manifest has no mandatory channels: its laps hold `lap_distance` and
 `lap_time_ms` besides the sensors. A sample with no value is NaN; producers must not leave an array out instead.
@@ -336,8 +338,7 @@ NaN is the only missing value. A stored `-1` is a real value (e.g. reverse gear)
 `frame_id` is the same for every car in a frame, so it lines up samples of different drivers, and samples with
 the events in Pits n' Giggles' session data. It never goes back, not even when the player uses a flashback: the
 frames driven before the flashback are missing from the lap, and the samples after it carry higher ones. It
-starts again when the session is restarted. A frame may have no sample of a car: a car standing still keeps only
-its latest one, and a flashback removes those it undoes.
+starts again when the session is restarted. A frame may have no sample of a car, and a flashback removes those it undoes.
 
 ### Version 1
 

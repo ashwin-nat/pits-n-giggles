@@ -35,9 +35,9 @@ from apps.backend.state_mgmt_layer import SessionState
 from lib.f1_types import SessionType24, TrackID
 from lib.f1_types.packet_2_lap_data import LapData
 
-from .harness import (FLYING, FP, GARAGE, IN_LAP, LAP_TRACK_LENGTHS, OUT_LAP, QUALI,
-                      RACE, TT, InjectingTelemetryManager, PlayerCar, flashback,
-                      racing_status, title)
+from .harness import (FLYING, FP, GARAGE, IN_LAP, LAP_TRACK_LENGTHS, ON_TRACK,
+                      OUT_LAP, QUALI, RACE, TT, InjectingTelemetryManager,
+                      PlayerCar, racing_status, title, unannounced_rewind)
 from .packet_helpers import (ALL_FORMATS, Packets, ai, car, fuel_and_ers,
                              player)
 
@@ -140,6 +140,62 @@ async def test_flashback_landing_sample_has_no_pre_rewind_values(player_car: Pla
                           if round(distance, 1) >= 4154.3 and (z, kmph) != (AFTER_REWIND.z, AFTER_REWIND.kmph)]
     assert from_before_rewind == []
 
+# ------------------------- AROUND A SPIN ------------------------------------------------------------------------------
+
+SPIN = [0.6, 1500.0, 2000.0, 2000.0, 1970.0, 1950.0, 1965.0, 1990.0, 2100.0, 3000.0]
+
+
+@allure.story("Around a spin")
+@pytest.mark.parametrize("session", [FP, QUALI, RACE])
+@pytest.mark.parametrize("from_next_lap", [False, True], ids=["same lap", "over the line"])
+@pytest.mark.parametrize(("landed", "driven", "landing"), [
+    ("before the spin", 2, 1960.0), ("into the standstill", 3, 2000.0), ("into the reversing", 5, 1960.0),
+    ("into the drive forwards", 7, 1970.0), ("after the spin", 9, 2500.0)],
+    ids=["before", "standstill", "reversing", "forwards", "after"])
+@title("A flashback {landed} keeps what was driven up to that moment")
+async def test_flashback_around_a_spin(player_car: PlayerCar, session: SessionType24, from_next_lap: bool,
+                                       landed: str, driven: int, landing: float) -> None:
+    """Practice, quali or race. On lap 1 the car stops at 2000 m, reverses to 1950 m and drives on, so it is at 1960 to
+    2000 m several times. A flashback lands at one of those times, from lap 1 or from 80 m into lap 2, and the car
+    finishes the lap. f1_26_sp_race_austria_spin_backwards_flashback has one into the reversing and one into the drive
+    forwards.
+
+    Expected: lap 1 holds what was driven before the moment landed on, including the reversing, then the landing
+    sample. Nothing undone is left, and nothing before it is lost."""
+    await player_car.session(session)
+    status = racing_status(session)
+    await player_car.drive(status, 1, *SPIN)
+    landed_after = player_car.lap_data()[driven - 1]
+    if from_next_lap:
+        await player_car.drive(status, 2, 0.6, 80.0)
+
+    await player_car.flashback(status, 1, landing, after=landed_after)
+    assert player_car.completed_laps() == {}
+    assert player_car.in_progress_lap() == (1, [*SPIN[:driven], landing])
+
+    await player_car.drive(status, 1, 3200.0)
+    await player_car.drive(status, 2, 0.6)
+    assert player_car.completed_laps() == {1: [*SPIN[:driven], landing, 3200.0]}
+
+
+@allure.story("Around a spin")
+@pytest.mark.parametrize("session", [RACE])
+@title("A second flashback, to before the first one's landing, undoes both")
+async def test_second_flashback_lands_before_the_first(player_car: PlayerCar, session: SessionType24) -> None:
+    """Race. Lap 1 to 3000 m, a flashback to 2500 m, on to 2900 m, a flashback to 1800 m, then on to 2000 m.
+
+    Expected: after each flashback, the samples driven before its landing and not undone by an earlier one."""
+    await player_car.session(session)
+    await player_car.drive(ON_TRACK, 1, 0.6, 1500.0, 2000.0, 2400.0, 3000.0)
+    await player_car.flashback(ON_TRACK, 1, 2500.0)
+    await player_car.drive(ON_TRACK, 1, 2900.0)
+    assert player_car.in_progress_lap() == (1, [0.6, 1500.0, 2000.0, 2400.0, 2500.0, 2900.0])
+
+    await player_car.flashback(ON_TRACK, 1, 1800.0)
+    await player_car.drive(ON_TRACK, 1, 2000.0)
+    assert player_car.in_progress_lap() == (1, [0.6, 1500.0, 1800.0, 2000.0])
+
+
 # ------------------------- OVER THE LINE ------------------------------------------------------------------------------
 
 @allure.story("Over the line")
@@ -203,6 +259,26 @@ async def test_quali_flashback_onto_the_out_lap_restarts_the_line(
 
 @allure.story("Onto the out lap")
 @pytest.mark.parametrize("session", [FP, QUALI])
+@title("A flashback within the out lap records it from the landing")
+async def test_flashback_within_the_out_lap(player_car: PlayerCar, session: SessionType24) -> None:
+    """Practice or quali. On the out lap the lap timer stays at 0 throughout. The car drives from -5581.1 m to
+    -1000 m, then a flashback lands at -2500 m. It drives on over the line and a flying lap.
+
+    Expected: the out lap holds only the landing, since its lap times don't tell the samples before it apart. Nothing
+    is lost by that: the flying lap starts over at the line, and is stored whole."""
+    await player_car.session(session)
+    await player_car.drive(OUT_LAP, 1, -5581.1, -4000.0, -3000.0, -2000.0, -1000.0)
+    await player_car.flashback(OUT_LAP, 1, -2500.0)
+    assert player_car.in_progress_lap() == (1, [-2500.0])
+
+    await player_car.drive(OUT_LAP, 1, -1.2)
+    await player_car.drive(FLYING, 1, 0.6, 2900.0, 5800.0)
+    await player_car.drive(FLYING, 2, 0.6)
+    assert player_car.completed_laps() == {1: [0.6, 2900.0, 5800.0]}
+
+
+@allure.story("Onto the out lap")
+@pytest.mark.parametrize("session", [FP, QUALI])
 @title("A flashback from an out lap back onto a flying lap is not a lap start")
 async def test_landing_on_a_flying_lap_from_an_out_lap_is_not_a_lap_start(
         player_car: PlayerCar, session: SessionType24) -> None:
@@ -224,7 +300,7 @@ async def test_landing_on_a_flying_lap_from_an_out_lap_is_not_a_lap_start(
     await player_car.drive(FLYING, 3, 0.6)
     assert player_car.completed_laps() == {1: [2900.0, 5800.0], 2: [0.6, 2900.0, 3500.0, 5800.0]}
 
-# ------------------------- AI REWOUND LATE ----------------------------------------------------------------------------
+# ------------------------- REWIND WITHOUT A FLBK ----------------------------------------------------------------------
 
 AI = 1
 
@@ -265,41 +341,36 @@ def _ai_laps(state: SessionState) -> Tuple[Dict[int, List[float]], Optional[Tupl
     return *_ai_recording(state), round(fuel, 3)
 
 
-@allure.story("AI rewound late")
+@allure.story("Rewind without a FLBK")
 @pytest.mark.parametrize("session", [FP])
-@title("An AI car put back a lap well after a flashback redoes that lap")
-async def test_ai_lap_count_back_after_a_flashback_redoes_the_lap(manager: InjectingTelemetryManager,
-                                                                  packets: Packets, state: SessionState,
-                                                                  session: SessionType24, track: TrackID) -> None:
-    """Practice, as in f1_26_sp_career_fp_singapore (Russell, car 2), lap 2's end shortened to fit Monaco. The AI
-    completes lap 2 with 5.394 kg of fuel and is at 1767.6 m on lap 3 when the player flashes back: the landing
-    leaves it on lap 3, at 1405.1 m. It drives on to 2832.9 m. Then, 1748 frames later and with no FLBK, one
-    LAP_DATA puts it on lap 2 at 3051.2 m with 5.848 kg. It redoes the rest of lap 2 and crosses onto lap 3 again
-    with 5.39 kg.
+@title("A rewind over the line with no FLBK redoes the lap")
+async def test_unannounced_rewind_redoes_the_lap(manager: InjectingTelemetryManager, packets: Packets,
+                                                 state: SessionState, session: SessionType24,
+                                                 track: TrackID) -> None:
+    """Practice, as in f1_26_sp_career_fp_singapore at overall frame 42594 (Russell, car 2), lap 2's end shortened to
+    fit Monaco. The session time goes back 90 s with no FLBK, and every car with it. The AI has completed lap 2 with
+    5.394 kg of fuel and is at 2832.9 m on lap 3. It lands on lap 2 at 3051.2 m with 5.848 kg, redoes the rest of lap 2
+    and crosses onto lap 3 again with 5.39 kg.
 
-    Expected: the drop is handled as that car's flashback. Lap 2 is cut back at 3051.2 m and redone, then stored
-    again on the second crossing, with the redone lap's 5.39 kg. Lap 3 starts over at the line."""
+    Expected: handled as a flashback. Lap 2 keeps what was driven before the landing, the reversing included, and is
+    stored again on the second crossing with the redone lap's 5.39 kg. Lap 3 starts over at the line."""
     await _ai_session(manager, packets, session, track)
-    await _ai_drive(manager, packets, 2, 24.5, 1500.0, 3000.0, 3300.0)
+    await _ai_drive(manager, packets, 2, 24.5, 3060.0, 3000.0, 3300.0)
     await _ai_fuel(manager, packets, 5.394)
-    await _ai_drive(manager, packets, 3, 1.1, 1000.0, 1767.6)
-    with allure.step("The player flashes back: the AI lands on lap 3 at 1405.1 m"):
-        await flashback(manager, packets, car(AI, lap=3, lap_distance=1405.1, status=FLYING), UID)
-    await _ai_drive(manager, packets, 3, 1800.0, 2832.9)
-    # No 1405.1: the landing LAP_DATA is skipped, since the car status copy is from before the rewind
-    assert _ai_laps(state) == ({2: [24.5, 1500.0, 3000.0, 3300.0]}, (3, [1.1, 1000.0, 1800.0, 2832.9]), 5.394)
+    await _ai_drive(manager, packets, 3, 1.1, 1000.0, 2832.9)
+    assert _ai_laps(state) == ({2: [24.5, 3060.0, 3000.0, 3300.0]}, (3, [1.1, 1000.0, 2832.9]), 5.394)
 
-    with allure.step("No FLBK: the AI is put back on lap 2 at 3051.2 m"):
-        await _ai_drive(manager, packets, 2, 3051.2)
+    with allure.step("The session rewinds with no FLBK: the AI lands on lap 2 at 3051.2 m"):
+        await unannounced_rewind(manager, packets, car(AI, lap=2, lap_distance=3051.2, status=FLYING), UID)
         await _ai_fuel(manager, packets, 5.848)
     await _ai_drive(manager, packets, 2, 3200.0)
     await _ai_fuel(manager, packets, 5.39)
     await _ai_drive(manager, packets, 3, 0.1)
 
-    assert _ai_laps(state) == ({2: [24.5, 1500.0, 3000.0, 3051.2, 3200.0]}, (3, [0.1]), 5.39)
+    assert _ai_laps(state) == ({2: [24.5, 3060.0, 3000.0, 3051.2, 3200.0]}, (3, [0.1]), 5.39)
 
 
-@allure.story("AI rewound late")
+@allure.story("Rewind without a FLBK")
 @pytest.mark.parametrize("session", [FP])
 @pytest.mark.parametrize("back_to", [1, 0], ids=["three laps back", "to lap 0"])
 @title("A lap count going back to lap {back_to} with no FLBK isn't a rewind, so the history stays")
@@ -308,8 +379,7 @@ async def test_lap_count_back_more_than_a_lap_keeps_the_history(manager: Injecti
                                                                 session: SessionType24, track: TrackID,
                                                                 back_to: int) -> None:
     """Practice. An AI car completes laps 1 to 3 and is 1000 m into lap 4. Then one LAP_DATA with no FLBK puts it on
-    lap 1, or on lap 0. A flashback goes back one lap at most, so neither is a rewind. Constructed, not captured: the
-    capture's late drops are all one lap.
+    lap 1, or on lap 0. A flashback goes back one lap at most, so neither is a rewind. Constructed, not captured.
 
     Expected: laps 1 to 3 keep their per-lap snapshots and recorded laps. Only the lap number follows the game."""
     await _ai_session(manager, packets, session, track)
@@ -328,25 +398,24 @@ async def test_lap_count_back_more_than_a_lap_keeps_the_history(manager: Injecti
     assert driver.m_lap_info.m_current_lap == back_to
 
 
-@allure.story("AI rewound late")
+@allure.story("Rewind without a FLBK")
 @pytest.mark.parametrize("session", [FP])
-@title("An AI car put back from its out lap onto a flying lap isn't at a lap start")
-async def test_ai_put_back_from_an_out_lap_is_not_a_lap_start(manager: InjectingTelemetryManager, packets: Packets,
-                                                              state: SessionState, session: SessionType24,
-                                                              track: TrackID) -> None:
+@title("A rewind with no FLBK from an out lap onto a flying lap isn't a lap start")
+async def test_unannounced_rewind_from_an_out_lap_is_not_a_lap_start(
+        manager: InjectingTelemetryManager, packets: Packets, state: SessionState, session: SessionType24,
+        track: TrackID) -> None:
     """Practice. An AI car drives lap 2 as a flying lap to 2000 m, then an in lap through the pit lane without
-    stopping, and is 500 m into lap 3's out lap. Then one LAP_DATA with no FLBK puts it back on lap 2 at 1500 m, flying:
-    the status goes from OUT_LAP to FLYING_LAP in the same packet as the late rewind. Constructed, not captured: the
-    capture's late drops come from FLYING_LAP or IN_LAP.
+    stopping, and is 500 m into lap 3's out lap. The session then rewinds with no FLBK and the car lands on lap 2 at
+    1500 m, flying: the status goes from OUT_LAP to FLYING_LAP in the same packet. Constructed, not captured.
 
-    Expected: the rewind reopens lap 2, cut at 1500 m. The status change isn't a lap start, so the reopened lap keeps
-    its samples below 1500 m."""
+    Expected: the rewind reopens lap 2, cut at the landing. The status change isn't a lap start, so the reopened lap
+    keeps its samples from before it."""
     await _ai_session(manager, packets, session, track)
     await _ai_drive(manager, packets, 2, 0.5, 1000.0, 2000.0)
     await _ai_drive(manager, packets, 2, 2500.0, 3300.0, status=IN_LAP)
     await _ai_drive(manager, packets, 3, 0.1, 500.0, status=OUT_LAP)
 
-    with allure.step("No FLBK: the AI is put back on lap 2 at 1500 m, flying"):
-        await _ai_drive(manager, packets, 2, 1500.0)
+    with allure.step("The session rewinds with no FLBK: the AI lands on lap 2 at 1500 m, flying"):
+        await unannounced_rewind(manager, packets, car(AI, lap=2, lap_distance=1500.0, status=FLYING), UID)
 
     assert _ai_recording(state)[1] == (2, [0.5, 1000.0, 1500.0])

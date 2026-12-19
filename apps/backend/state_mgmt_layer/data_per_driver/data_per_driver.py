@@ -614,12 +614,14 @@ class DataPerDriver:
 
         self.m_logger.debug("Driver %s - detected flashback. outdated_laps: %s", str(self), outdated_laps)
 
-    def onFlashback(self, lap_number: int, lap_distance: float, session_type: Optional[SessionType]) -> None:
+    def onFlashback(self, lap_number: int, lap_distance: float, lap_time_ms: int,
+                    session_type: Optional[SessionType]) -> None:
         """The sim rewound, and this packet is where the car landed. Drops everything recorded past that point.
 
         Args:
             lap_number (int): Lap the car landed in
             lap_distance (float): Raw lap distance the car landed at
+            lap_time_ms (int): Lap timer the car landed at
             session_type (Optional[SessionType]): The current session type
         """
         if lap_number < self.m_lap_info.m_current_lap:
@@ -627,7 +629,7 @@ class DataPerDriver:
             self._handleFlashBack(lap_number)
         if session_type and not session_type.isTimeTrialTypeSession():
             self.m_delta_mgr.handle_flashback(lap_number, lap_distance)
-        self.m_tel_rec.on_flashback(lap_number, lap_distance)
+        self.m_tel_rec.on_flashback(lap_number, lap_time_ms)
 
     def onLapStart(self) -> None:
         """The car crossed the line onto a new lap without the sim changing the lap number (out lap -> flying lap).
@@ -1655,8 +1657,7 @@ class DataPerDriver:
         raw_lap_distance = self.m_lap_info.m_lap_dist_raw
 
         snapshot = TelemetrySnapshot(
-            # Raw, not wrapped: the recorder and flashback rollback need distance rising through
-            # the lap, and pngt treats negative samples as before the line (out lap).
+            # Raw, not wrapped: pngt treats negative samples as before the line (out lap)
             lap_distance=raw_lap_distance,
             lap_time_ms=self.m_lap_info.m_curr_lap_ms,
             # Not the frame_id argument, which goes back in a flashback

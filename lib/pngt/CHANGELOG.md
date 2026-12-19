@@ -9,6 +9,8 @@ version they landed in; see the versioning policy in [README.md](README.md).
   It is not a sensor: its encoding is in `mandatory_channels`.
 - `mandatory_channels` lists every such column of the file, `lap_distance` and `lap_time_ms` always among them.
   Readers take the columns from it and don't assume a fixed set, so a later column needs no version bump.
+- `lap_distance` can repeat or go back within a lap: a car standing still or going backwards is recorded too. Up to
+  version 2 those samples were left out, so it always increased. `lap_time_ms` and `frame_id` never go back.
 
 ## Version 2
 

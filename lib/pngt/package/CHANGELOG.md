@@ -8,6 +8,8 @@ Releases of the `pngt` package on PyPI. Changes to the file format itself are in
 - Reads `.pngt` version 3, which 0.3.2 and older refuse with `UnsupportedVersionError`.
 - `lap.get_sensor("frame_id")`: the sim's frame counter at each sample. `None` in version 1 and 2 files. Like
   `lap_distance` and `lap_time_ms`, it isn't in `f.sensors`.
+- In version 3 files `lap.get_sensor("lap_distance")` can repeat or go back, for a car standing still or going
+  backwards. To plot against distance, skip the samples that aren't past the furthest one so far.
 
 ## 0.3.2
 

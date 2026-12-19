@@ -377,7 +377,8 @@ class SessionState:
         rewound = False
         if self.m_flashback_occurred:
             # This packet is where the rewind landed, possibly back across the line
-            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, self.m_session_info.m_session_type)
+            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, lap_data.m_currentLapTimeInMS,
+                                   self.m_session_info.m_session_type)
             rewound = True
         elif new_lap > current_lap:
             if self._isSessionSkip(driver_obj, lap_data):
@@ -387,10 +388,11 @@ class SessionState:
             else:
                 driver_obj.onLapChange(old_lap_number=current_lap)
         elif new_lap == current_lap - 1 and new_lap >= 1:
-            # The sim put this car back on its own after a flashback (AI cars, seconds after the landing)
+            # The sim can rewind the session without a FLBK (practice, f1_26_sp_career_fp_singapore)
             self.m_logger.debug('Driver %s. Lap count went back without a FLBK (lap %d -> %d). Handling as a flashback',
                                 driver_obj, current_lap, new_lap)
-            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, self.m_session_info.m_session_type)
+            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, lap_data.m_currentLapTimeInMS,
+                                   self.m_session_info.m_session_type)
             rewound = True
         elif new_lap < current_lap:
             # A flashback goes back one lap at most, so this isn't one. Its history is kept
