@@ -1628,6 +1628,12 @@ class DataPerDriver:
         if self.m_lap_info.m_curr_status == LapData.DriverStatus.IN_GARAGE:
             # No driving here, and the lap distance is the garage spot (positive on frame 0, negative after)
             return
+        session_type = self.m_state_ref.m_session_info.m_session_type
+        if session_type and session_type.isTimeTrialTypeSession() and not self.m_lap_info.m_curr_lap_ms:
+            # A restart sends no event: it zeroes the timer and puts the car back before the line, on the same lap.
+            # Not for races, where the game zeroes the AI cars' timers at the end of their last lap
+            self.m_tel_rec.discard_in_progress_lap()
+            return
 
         car_status_pkt = self.m_packet_copies.m_packet_car_status
         car_telemetry_pkt = self.m_packet_copies.m_packet_car_telemetry

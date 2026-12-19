@@ -456,13 +456,29 @@ class PlayerCar:
             track_length=LAP_TRACK_LENGTHS[self.track]))
 
     async def drive(self, status: LapData.DriverStatus, lap: int, *distances: float, in_pits: bool = False) -> None:
-        """One LAP_DATA per distance, in status on lap. in_pits sends the PITTING pit status."""
+        """One LAP_DATA per distance, in status on lap. in_pits sends the PITTING pit status. The lap timer is 0, except
+        past the line in time trial, where it runs with the distance. Use drive_timed() to set it."""
         where = " in the pits" if in_pits else ""
         pit_status = (LapData.PitStatus.PITTING if in_pits else LapData.PitStatus.NONE).value
         with allure.step(f"{status.name} lap {lap}{where}: {', '.join(str(d) for d in distances)}"):
-            for packet in self.packets.drive(0, lap=lap, distances=list(distances), session_uid=self.session_uid,
-                                             status=status, pit_status=pit_status):
-                await self.manager.inject(packet)
+            for distance in distances:
+                await self.manager.inject(self.packets.lap(
+                    car(0, lap=lap, lap_distance=distance, status=status, pit_status=pit_status,
+                        lap_time_ms=self._lap_time_ms(status, distance)), session_uid=self.session_uid))
+
+    async def drive_timed(self, status: LapData.DriverStatus, lap: int, *samples: Tuple[float, int]) -> None:
+        """One LAP_DATA per (distance, lap time in ms), in status on lap."""
+        with allure.step(f"{status.name} lap {lap}: {', '.join(f'{d} m at {ms} ms' for d, ms in samples)}"):
+            for distance, lap_time_ms in samples:
+                await self.manager.inject(self.packets.lap(
+                    car(0, lap=lap, lap_distance=distance, status=status, lap_time_ms=lap_time_ms),
+                    session_uid=self.session_uid))
+
+    def _lap_time_ms(self, status: LapData.DriverStatus, distance: float) -> int:
+        """The lap timer at distance: 0 outside time trial, in the garage and before the line."""
+        if self.session_type != TT.name or status == GARAGE or distance < 0:
+            return 0
+        return 16 + int(distance * 14)     # Monza: 5798 m in 82 s
 
     async def flashback(self, status: LapData.DriverStatus, lap: int, distance: float,
                         overall_frame: Optional[int] = None, in_pits: bool = False) -> None:
@@ -472,7 +488,8 @@ class PlayerCar:
         with allure.step(f"Flashback, landing {status.name} lap {lap} at {distance}"):
             pit_status = (LapData.PitStatus.PITTING if in_pits else LapData.PitStatus.NONE).value
             await flashback(self.manager, self.packets,
-                            car(0, lap=lap, lap_distance=distance, status=status, pit_status=pit_status),
+                            car(0, lap=lap, lap_distance=distance, status=status, pit_status=pit_status,
+                                lap_time_ms=self._lap_time_ms(status, distance)),
                             self.session_uid, overall_frame)
 
     def completed_laps(self) -> Dict[int, List[float]]:
