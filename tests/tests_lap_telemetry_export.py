@@ -101,7 +101,7 @@ def _lap(number: int, *, in_progress: bool = False) -> CompletedLap:
     meta = LapMetadata(lap_number=number, lap_time_ms=None if in_progress else 90000, valid=not in_progress,
                        tyre_compound="soft", tyre_laps=1, pit_in_lap=False, pit_out_lap=False,
                        ers_harvest_limit_j=None)
-    return CompletedLap(meta, {"lap_distance": [0, 1, 2], "lap_time_ms": [0, 10, 20],
+    return CompletedLap(meta, {"lap_distance": [0, 1, 2], "lap_time_ms": [0, 10, 20], "frame_id": [7, 8, 9],
                                "throttle": [1, 2, 3], "brake": [4, 5, 6], "ers.deploy_mode": [0, 1, 2]})
 
 
@@ -112,7 +112,7 @@ def test_filter_export_keeps_mandatory_plus_selected():
     out = _filter_export(data, {"throttle"})
     assert out.driver_index == 3
     for lap in [*out.completed_laps, out.in_progress_lap]:
-        assert set(lap.telemetry) == {"lap_distance", "lap_time_ms", "throttle"}
+        assert set(lap.telemetry) == {"lap_distance", "lap_time_ms", "frame_id", "throttle"}
         assert all(len(v) == 3 for v in lap.telemetry.values())
     assert out.in_progress_lap.metadata.lap_number == 3
 
@@ -121,7 +121,7 @@ def test_filter_export_keeps_mandatory_plus_selected():
 def test_filter_export_without_in_progress_lap():
     out = _filter_export(DriverExportData(driver_index=0, completed_laps=[_lap(1)]), {"brake"})
     assert out.in_progress_lap is None
-    assert set(out.completed_laps[0].telemetry) == {"lap_distance", "lap_time_ms", "brake"}
+    assert set(out.completed_laps[0].telemetry) == {"lap_distance", "lap_time_ms", "frame_id", "brake"}
 
 
 # -------------------------------------- session facts stored with the recording ---------------------------------------

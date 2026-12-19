@@ -38,29 +38,28 @@ from .exceptions import (EntryTooLargeError, InvalidHeaderError,
 # -------------------------------------- CONSTANTS ----------------------------------------------------------------------
 
 HEADER_FORMAT = "pngt"
-READABLE_VERSIONS = (1, 2)
-WRITE_VERSION = 2
+READABLE_VERSIONS = (1, 2, 3)
+WRITE_VERSION = 3
 HEADER_ENTRY = "header.json"
 SENSOR_MANIFEST_ENTRY = "manifest.json"
 ZIP_MAGIC = b"PK\x03\x04"
 CONTENT_LAP_TELEMETRY = "lap_telemetry"
 CONTENT_SESSION_DATA = "session_data"
-# v2 manifest.json section holding the mandatory columns' encodings
+# manifest.json section, from v2 on, holding the mandatory columns' encodings
 MANIFEST_MANDATORY_CHANNELS = "mandatory_channels"
-# Inside a v2 lap .npz, `<key>.nan.npy` holds an array's NaN indices
+# Inside a lap .npz, from v2 on, `<key>.nan.npy` holds an array's NaN indices
 NAN_SUFFIX = ".nan"
 # Largest decompressed size an entry may declare. zipfile stops at the declared size, so this bounds a zip bomb
 MAX_ENTRY_BYTES = 256 * 1024 * 1024
 
 # -------------------------------------- FUNCTIONS ----------------------------------------------------------------------
 
-def build_header(session_data: Optional[SessionDataEntry], has_lap_telemetry: bool,
-                 version: int = WRITE_VERSION) -> dict:
+def build_header(session_data: Optional[SessionDataEntry], has_lap_telemetry: bool) -> dict:
     """header.json's content. `contents` names every section and where its entries are, with None for
     one the file does not hold. A file without `contents` is an older lap-telemetry-only one."""
     return {
         "format": HEADER_FORMAT,
-        "version": version,
+        "version": WRITE_VERSION,
         "contents": {
             CONTENT_LAP_TELEMETRY: dataclasses.asdict(LapTelemetryPaths()) if has_lap_telemetry else None,
             CONTENT_SESSION_DATA: {"path": session_data.entry_name} if session_data else None,

@@ -3,6 +3,12 @@
 Releases of the `@pits_n_giggles/pngt` package on npm. Changes to the file format itself are in the
 [format changelog](../../lib/pngt/CHANGELOG.md).
 
+## 0.3.0
+
+- Reads `.pngt` version 3, which 0.2.3 and older refuse with `UnsupportedVersionError`.
+- `lap.getSensor("frame_id")`: the sim's frame counter at each sample. `null` in version 1 and 2 files. Like
+  `lap_distance` and `lap_time_ms`, it isn't in `f.sensors`.
+
 ## 0.2.3
 
 `Lap` and `LapRow` gain `standing_start`: the lap started from rest on the grid, so its coverage may begin

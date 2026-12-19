@@ -3,6 +3,12 @@
 Releases of the `pngt` package on PyPI. Changes to the file format itself are in the
 [format changelog](../CHANGELOG.md).
 
+## 0.4.0
+
+- Reads `.pngt` version 3, which 0.3.2 and older refuse with `UnsupportedVersionError`.
+- `lap.get_sensor("frame_id")`: the sim's frame counter at each sample. `None` in version 1 and 2 files. Like
+  `lap_distance` and `lap_time_ms`, it isn't in `f.sensors`.
+
 ## 0.3.2
 
 `Lap` gains `standing_start`: the lap started from rest on the grid, so its coverage may begin anywhere past

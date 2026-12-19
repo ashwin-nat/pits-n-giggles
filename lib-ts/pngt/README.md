@@ -1,7 +1,7 @@
 # pngt
 
 Reads `.pngt` lap telemetry files recorded by [Pits n' Giggles](https://www.pitsngiggles.com), versions 1
-and 2. Each lap's sensors read as `Float32Array`s, decoded on first use. It runs in
+to 3. Each lap's sensors read as `Float32Array`s, decoded on first use. It runs in
 browsers, workers and Node, and has two dependencies: fflate (zip) and npyjs (`.npy`).
 
 ```
@@ -30,8 +30,9 @@ f.sessionData();                                    // the app's own session JSO
 ```
 
 `f.sensors` lists the sensors a file holds, with label, unit and type. Which ones a file has depends on
-the recording settings, but every lap holds all of them, plus `lap_distance` and `lap_time_ms`. Missing
-samples are NaN. `getSensor()` returns the same cached array on every call for that key, so don't write to it.
+the recording settings, but every lap holds all of them, plus `lap_distance` and `lap_time_ms`. Files from
+version 3 on also hold `frame_id`, the sim's frame counter; `getSensor("frame_id")` is `null` before that.
+Missing samples are NaN. `getSensor()` returns the same cached array on every call for that key, so don't write to it.
 `f.isDriverAvailable(5)` and `f.isLapAvailable(5, 12)` check before you ask. The library
 only reads: interpolating, resampling, and deciding whether a lap is complete enough are left to you.
 
@@ -42,15 +43,15 @@ In a page with no build step, import the single-file build:
 
 ```html
 <script type="module">
-  import { open } from "https://cdn.jsdelivr.net/npm/@pits_n_giggles/pngt@0.2/dist/pngt.browser.js";
+  import { open } from "https://cdn.jsdelivr.net/npm/@pits_n_giggles/pngt@0.3/dist/pngt.browser.js";
 </script>
 ```
 
 The [Python reader](https://pypi.org/project/pngt/) has the same API and passes the same sample files.
 
 - Docs: <https://www.pitsngiggles.com/docs/pngt/>
-- Format spec: [SPEC.md](https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-js-v0.2.3/lib/pngt/SPEC.md)
-- Changelog: [CHANGELOG.md](https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-js-v0.2.3/lib-ts/pngt/CHANGELOG.md)
+- Format spec: [SPEC.md](https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-js-v0.3.0/lib/pngt/SPEC.md)
+- Changelog: [CHANGELOG.md](https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-js-v0.3.0/lib-ts/pngt/CHANGELOG.md)
 - Issues: <https://github.com/ashwin-nat/pits-n-giggles/issues/new?template=pngt.yml>
 
 ## Development

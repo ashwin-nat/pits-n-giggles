@@ -1,4 +1,4 @@
-// Reads .pngt lap telemetry files, v1 and v2. Format: lib/pngt/SPEC.md. Mirrors lib/pngt's read API.
+// Reads .pngt lap telemetry files, versions 1 to 3. Format: lib/pngt/SPEC.md. Mirrors lib/pngt's read API.
 
 import {
   CONTENT_LAP_TELEMETRY,
@@ -139,8 +139,8 @@ interface LapSource {
 
 /**
  * One lap with telemetry, from PngtFile.lap() or laps(): its laps.json fields, and getSensor() for its arrays.
- * Every lap holds every key of PngtFile.sensors, plus lap_distance and lap_time_ms. Each lap() or laps() call
- * returns new Laps, so decoded arrays live as long as the Lap does.
+ * Every lap holds every key of PngtFile.sensors, plus lap_distance, lap_time_ms and, in files from version 3 on,
+ * frame_id. Each lap() or laps() call returns new Laps, so decoded arrays live as long as the Lap does.
  */
 class Lap {
   declare readonly lap_number: number;
@@ -174,9 +174,9 @@ class Lap {
    * The first call reads the lap from the file. Each key is decoded once, and later calls return the same
    * array. That array is a shared cache, so don't write to it.
    *
-   * @param key - A key of {@link PngtFile.sensors}, or `lap_distance` or `lap_time_ms`.
+   * @param key - A key of {@link PngtFile.sensors}, or `lap_distance`, `lap_time_ms` or `frame_id`.
    * @returns A Float32Array of `num_points` samples, NaN where a sample has no value, or null for a key the
-   * manifest doesn't list.
+   * file doesn't hold, such as `frame_id` in a file before version 3.
    * @throws {@link CorruptedTelemetryError} if the lap doesn't decode.
    * @throws {@link EntryTooLargeError} if the lap's entry declares more than 256 MiB decompressed.
    */
@@ -261,7 +261,10 @@ class PngtFile {
     return this.#section().drivers;
   }
 
-  /** The file's sensors by key, in manifest order. Every lap holds all of them, plus lap_distance and lap_time_ms. */
+  /**
+   * The file's sensors by key, in manifest order. Every lap holds all of them, plus lap_distance, lap_time_ms and,
+   * in files from version 3 on, frame_id.
+   */
   get sensors(): Readonly<Record<string, Sensor>> {
     return this.#section().manifest.sensors;
   }

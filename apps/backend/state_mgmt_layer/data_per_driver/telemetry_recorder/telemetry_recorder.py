@@ -40,8 +40,8 @@ class TelemetrySnapshot(BaseTelemetrySnapshot):
     The caller populates whatever fields the sim reported for this packet; the recorder
     reads only the fields F1_SENSORS (below) names.
 
-    Every field below (other than the inherited, mandatory `lap_distance` and
-    `lap_time_ms`) is F1-domain-specific, which is why this subclass lives here in
+    Every field below (other than the inherited, mandatory `lap_distance`, `lap_time_ms`
+    and `frame_id`) is F1-domain-specific, which is why this subclass lives here in
     apps/backend rather than in lib/pngt -- that package only owns the core fields
     every snapshot must carry (see BaseTelemetrySnapshot).
 

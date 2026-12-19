@@ -50,6 +50,7 @@ class _FakeSnapshot(BaseTelemetrySnapshot):
     TelemetrySnapshot), just with two fake sensor fields instead of ~40 real ones. This
     suite tests the generic recorder, so it has no reason to depend on apps/backend's
     own (F1-specific) TelemetrySnapshot itself."""
+    frame_id: int = 0  # Mandatory in the base; only the frame tests set it
     speed: Optional[float] = None
     gear: Optional[int] = None
 
@@ -154,6 +155,7 @@ def test_recorder_normal_accumulation():
     assert _lists(export.in_progress_lap.telemetry) == {
         "lap_distance": [0.0, 10.0, 20.0],
         "lap_time_ms": [0, 0, 0],
+        "frame_id": [0, 0, 0],
         "speed": [100.0, 150.0, 200.0],
         "gear": [3, 4, 5],
     }
@@ -178,8 +180,39 @@ def test_recorder_stationary_update_in_place():
     export = recorder.export()
 
     assert _lists(export.in_progress_lap.telemetry) == {
-        "lap_distance": [10.0], "lap_time_ms": [0], "speed": [105.0], "gear": [3],
+        "lap_distance": [10.0], "lap_time_ms": [0], "frame_id": [0], "speed": [105.0], "gear": [3],
     }
+
+
+@allure.story("Frames")
+@allure.title("Each sample keeps its frame, through a flashback into the {lap_landed_in} lap")
+@pytest.mark.parametrize("lap_landed_in", ["in-progress", "completed"])
+def test_recorder_frame_per_sample(lap_landed_in):
+    """Samples at 10, 20 and 30 m in frames 100 to 102, then the car stands at 30 m for frames 103 and 104. For the
+    completed case, the lap ends and the next starts. A flashback then lands in lap 1 at 20 m, in frame 900, and the
+    car drives on to 25 m in frame 901.
+
+    Expected: before the flashback the frames are 100, 101 and 104, the standing car keeping its latest. After it
+    they are 100, 900 and 901: the undone frames are gone, and the ones after the landing are higher."""
+    recorder = _recorder()
+
+    def sample(distance, frame_id):
+        recorder.update(_FakeSnapshot(lap_distance=distance, lap_time_ms=frame_id * 16, frame_id=frame_id),
+                        lap_number=1)
+
+    for distance, frame_id in ((10.0, 100), (20.0, 101), (30.0, 102), (30.0, 103), (30.0, 104)):
+        sample(distance, frame_id)
+    assert _lists(recorder.export().in_progress_lap.telemetry)["frame_id"] == [100, 101, 104]
+    if lap_landed_in == "completed":
+        recorder.on_lap_change(sample_lap_metadata(lap_number=1))
+        recorder.update(_FakeSnapshot(lap_distance=1.0, lap_time_ms=16, frame_id=105), lap_number=2)
+
+    recorder.on_flashback(1, 20.0)
+    sample(20.0, 900)
+    sample(25.0, 901)
+    export = recorder.export()
+    assert export.completed_laps == []
+    assert _lists(export.in_progress_lap.telemetry)["frame_id"] == [100, 900, 901]
 
 
 @allure.story("Normal path")
@@ -192,7 +225,7 @@ def test_recorder_lap_distance_decrease_dropped():
     export = recorder.export()
 
     assert _lists(export.in_progress_lap.telemetry) == {
-        "lap_distance": [10.0], "lap_time_ms": [0], "speed": [100.0], "gear": [3],
+        "lap_distance": [10.0], "lap_time_ms": [0], "frame_id": [0], "speed": [100.0], "gear": [3],
     }
 
 
@@ -257,12 +290,13 @@ def test_recorder_multi_lap():
     assert _lists(export.completed_laps[0].telemetry) == {
         "lap_distance": [0.0, 10.0],
         "lap_time_ms": [0, 0],
+        "frame_id": [0, 0],
         "speed": [100.0, 150.0],
         "gear": [3, 4],
     }
     assert export.in_progress_lap.metadata.lap_number == 2  # lap_1_metadata.lap_number + 1
     assert _lists(export.in_progress_lap.telemetry) == {
-        "lap_distance": [0.0], "lap_time_ms": [0], "speed": [200.0], "gear": [5],
+        "lap_distance": [0.0], "lap_time_ms": [0], "frame_id": [0], "speed": [200.0], "gear": [5],
     }
 
 
@@ -311,6 +345,7 @@ def test_recorder_flashback_case_a_truncates_within_current_lap():
     assert _lists(export.in_progress_lap.telemetry) == {
         "lap_distance": [0.0, 10.0, 20.0, 25.0],
         "lap_time_ms": [0, 0, 0, 0],
+        "frame_id": [0, 0, 0, 0],
         "speed": [100.0, 110.0, 120.0, 999.0],
         "gear": [1, 2, 3, 9],
     }
@@ -368,6 +403,7 @@ def test_recorder_flashback_case_b_restores_completed_lap_then_reallows_finalisi
     assert _lists(export.in_progress_lap.telemetry) == {
         "lap_distance": [0.0, 5.0],
         "lap_time_ms": [0, 0],
+        "frame_id": [0, 0],
         "speed": [100.0, 999.0],
         "gear": [1, 9],
     }
@@ -414,7 +450,7 @@ def test_recorder_flashback_before_first_sample_restarts_lap():
     export = recorder.export()
 
     assert _lists(export.in_progress_lap.telemetry) == {
-        "lap_distance": [3.0], "lap_time_ms": [0], "speed": [2.0], "gear": [2],
+        "lap_distance": [3.0], "lap_time_ms": [0], "frame_id": [0], "speed": [2.0], "gear": [2],
     }
     assert export.in_progress_lap.metadata.lap_number == 1
 
@@ -471,7 +507,7 @@ def test_recorder_discard_in_progress_lap_keeps_completed_laps_and_restarts_clea
     recorder.update(_FakeSnapshot(lap_distance=50.0, lap_time_ms=500, speed=9.0, gear=4), lap_number=2)
     export = recorder.export()
     assert _lists(export.in_progress_lap.telemetry) == {
-        "lap_distance": [50.0], "lap_time_ms": [500], "speed": [9.0], "gear": [4],
+        "lap_distance": [50.0], "lap_time_ms": [500], "frame_id": [0], "speed": [9.0], "gear": [4],
     }
     assert export.in_progress_lap.metadata.lap_number == 2
 
@@ -780,5 +816,5 @@ def test_recorder_stationary_check_uses_the_distance_the_sim_sent():
     recorder.update(_FakeSnapshot(lap_distance=0.1, lap_time_ms=16, speed=105.0, gear=3), lap_number=1)
 
     assert _lists(recorder.export().in_progress_lap.telemetry) == {
-        "lap_distance": [0.1], "lap_time_ms": [16], "speed": [105.0], "gear": [3],
+        "lap_distance": [0.1], "lap_time_ms": [16], "frame_id": [0], "speed": [105.0], "gear": [3],
     }

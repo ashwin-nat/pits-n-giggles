@@ -1659,6 +1659,8 @@ class DataPerDriver:
             # the lap, and pngt treats negative samples as before the line (out lap).
             lap_distance=raw_lap_distance,
             lap_time_ms=self.m_lap_info.m_curr_lap_ms,
+            # Not the frame_id argument, which goes back in a flashback
+            frame_id=self.m_state_ref.m_overall_frame,
 
             throttle=(car_telemetry_pkt.m_throttle*100.0 if car_telemetry_pkt else None),
             brake=(car_telemetry_pkt.m_brake*100.0 if car_telemetry_pkt else None),

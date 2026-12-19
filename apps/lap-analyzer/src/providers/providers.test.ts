@@ -180,7 +180,8 @@ describe("LocalFileProvider", () => {
         const arrays = expected.telemetry![`${driver}/${lap}`];
         const points = await provider.getTelemetry(SESSION_ID, driver, lap, sensorKeys(name));
         assert.deepEqual(column(points, "lapDistance"), asFloat32(arrays.lap_distance.values));
-        for (const key of Object.keys(arrays).filter((k) => k !== "lap_distance")) {
+        // Only what was asked for: hidden columns such as frame_id are in the file but don't come back
+        for (const key of ["lap_time_ms", ...sensorKeys(name).filter((k) => arrays[k] !== undefined)]) {
           assert.deepEqual(column(points, key), asFloat32(arrays[key].values), `${driver}/${lap} ${key}`);
         }
         // A sensor the lap doesn't hold is left out of every point

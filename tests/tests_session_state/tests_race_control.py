@@ -21,22 +21,23 @@
 # SOFTWARE.
 
 """Race control message scenarios: the overall frame each message was issued on, and each involved car's own lap. The
-save viewer finds an incident's samples in the lap recording from these two.
+save viewer finds an incident's samples in the lap recording from these two, so the frame each recorded sample holds is
+covered here too.
 """
 
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
 
-from typing import Awaitable, Callable, Dict
+from typing import Awaitable, Callable, Dict, List
 
 import allure
 import pytest
 
 from apps.backend.state_mgmt_layer import SessionState
-from lib.f1_types import PacketEventData, TrackID
+from lib.f1_types import F1PacketType, PacketEventData, SessionType24, TrackID
 from lib.race_ctrl import MessageType, RaceCtrlMsgBase
 
-from .harness import (LAP_TRACK_LENGTHS, ON_TRACK, RACE,
-                      InjectingTelemetryManager, PlayerCar)
+from .harness import (ALL_SESSIONS, LAP_TRACK_LENGTHS, ON_TRACK, RACE,
+                      InjectingTelemetryManager, PlayerCar, racing_status, title)
 from .packet_helpers import (ALL_FORMATS, FIRST_MEDIUM_IDX, FIRST_SOFT_IDX,
                              Packets, ai, car, player)
 
@@ -76,6 +77,18 @@ def last_message(state: SessionState, message_type: MessageType) -> RaceCtrlMsgB
     message = state.m_race_ctrl.messages[-1]
     assert message.message_type == message_type
     return message
+
+def recorded_frames(player_car: PlayerCar) -> Dict[int, List[float]]:
+    """The frame_id of every sample in the player's lap recording, per lap number, the in-progress lap included."""
+    export = player_car.driver.exportTelemetry()
+    laps = [*export.completed_laps, *([export.in_progress_lap] if export.in_progress_lap else [])]
+    return {lap.metadata.lap_number: lap.telemetry["frame_id"].tolist() for lap in laps}
+
+
+def lap_data_frames(manager: InjectingTelemetryManager) -> List[int]:
+    """The overall frame of every LAP_DATA injected so far, oldest first."""
+    return [packet.m_header.m_overallFrameIdentifier for packet in manager.injected
+            if packet.m_header.m_packetId == F1PacketType.LAP_DATA]
 
 # ------------------------- EVENT PACKETS ------------------------------------------------------------------------------
 
@@ -219,3 +232,89 @@ async def test_backend_issued_message(player_car: PlayerCar, manager: InjectingT
     message = last_message(state, MessageType[message_type])
     assert message.frame_id == last_overall_frame(manager)
     assert message.car_laps == [player_car.driver.m_lap_info.m_current_lap]
+
+# ------------------------- FRAMES IN THE LAP RECORDING ----------------------------------------------------------------
+
+@allure.story("Frames in the lap recording")
+@pytest.mark.parametrize("packet_format", ALL_FORMATS, indirect=True)
+@pytest.mark.parametrize("session", ALL_SESSIONS)
+@title("Every recorded sample has its packet's overall frame")
+async def test_samples_have_their_packets_frame(player_car: PlayerCar, manager: InjectingTelemetryManager,
+                                                session: SessionType24) -> None:
+    """Any session type. Three samples on lap 1, up to the line, and two on lap 2, with other packets in between,
+    which take frames of their own.
+
+    Expected: both laps hold the overall frames of their LAP_DATA packets, not of the packets between them."""
+    status = racing_status(session)
+    await player_car.session(session)
+    await player_car.drive(status, 1, 100.0, 200.0)
+    await player_car.speed(250)
+    await player_car.car_damage(1.0)
+    await player_car.drive(status, 1, LAP_TRACK_LENGTHS[player_car.track] - 2.0)
+    await player_car.speed(260)
+    await player_car.drive(status, 2, 5.0, 100.0)
+
+    frames = lap_data_frames(manager)
+    assert recorded_frames(player_car) == {1: frames[:3], 2: frames[3:]}
+
+
+@allure.story("Frames in the lap recording")
+@pytest.mark.parametrize("packet_format", COLLISION_FORMATS, indirect=True)
+@pytest.mark.parametrize(("landing_lap", "landing_distance"), [(2, 1000.5), (1, 2500.5)],
+                         ids=["same lap", "lap before"])
+@allure.title("A collision undone by a flashback to lap {landing_lap} has no samples around its frame "
+              "({track.name}, {packet_format})")
+async def test_undone_collision_has_no_samples(player_car: PlayerCar, manager: InjectingTelemetryManager,
+                                               packets: Packets, state: SessionState, landing_lap: int,
+                                               landing_distance: float) -> None:
+    """Race. The player collides with another car on lap 2, between samples at 1500 and 1501 m, then flashes back to
+    1000.5 m on lap 2 or to 2500.5 m on lap 1, and drives on.
+
+    Expected: before the flashback, the lap has a sample on the frame before the collision and on the one after.
+    After it, every sample is from before the undone stretch or from after the flashback, so the collision's frame
+    falls in a gap between them."""
+    await player_car.session(RACE)
+    await player_car.drive(ON_TRACK, 1, 1.0, 2500.0, 3000.0)
+    await player_car.drive(ON_TRACK, 2, 1.0, 1000.0, 1500.0)
+    await collide(manager, packets, 0, 1)
+    collision_frame = last_message(state, MessageType.COLLISION).frame_id
+    await player_car.drive(ON_TRACK, 2, 1501.0)
+    assert recorded_frames(player_car)[2][-2:] == [collision_frame - 1, collision_frame + 1]
+    before = lap_data_frames(manager)
+
+    await player_car.flashback(ON_TRACK, landing_lap, landing_distance)
+    flashback_frame = last_message(state, MessageType.FLASHBACK).frame_id
+    await player_car.drive(ON_TRACK, landing_lap, landing_distance + 1.0)
+
+    after = [flashback_frame + 1, flashback_frame + 2]
+    assert recorded_frames(player_car) == ({1: before[:3], 2: [*before[3:5], *after]} if landing_lap == 2
+                                           else {1: [*before[:2], *after]})
+
+
+@allure.story("Frames in the lap recording")
+@pytest.mark.parametrize("packet_format", ALL_FORMATS, indirect=True)
+@allure.title("Frames start again after a session restart ({track.name}, {packet_format})")
+async def test_frames_start_again_after_a_restart(player_car: PlayerCar, manager: InjectingTelemetryManager,
+                                                  packets: Packets) -> None:
+    """Race, as in f1_25_mp_coop_race_australia. The player drives into lap 2, then the race is restarted on the same
+    session UID: SEND and SSTA on overall frame 0, and a LAP_DATA that starts the overall frame count over.
+
+    Expected: that LAP_DATA clears the state and isn't recorded. The recording then holds the restarted race only,
+    with the low frames of its own LAP_DATA packets."""
+    await player_car.session(RACE)
+    await player_car.drive(ON_TRACK, 1, 100.0, 200.0, 300.0)
+    await player_car.drive(ON_TRACK, 2, 5.0)
+    for event in (PacketEventData.EventPacketType.SESSION_ENDED, PacketEventData.EventPacketType.SESSION_STARTED):
+        await manager.inject(packets.event(event, None, session_uid=player_car.session_uid, overall_frame=0))
+    driven_before = len(lap_data_frames(manager))
+    last_frame_before = lap_data_frames(manager)[-1]
+
+    packets.restart_frames()
+    await player_car.drive(ON_TRACK, 1, 1.0)
+    await player_car.session(RACE)
+    await player_car.drive(ON_TRACK, 1, 100.0, 200.0)
+
+    cleared_on, *frames = lap_data_frames(manager)[driven_before:]
+    assert cleared_on == 0
+    assert max(frames) < last_frame_before
+    assert recorded_frames(player_car) == {1: frames}

@@ -1,18 +1,25 @@
 # .pngt sample data
 
 Small synthetic `.pngt` files that every reader of the format must agree on: `lib/pngt` runs them in
-`tests/tests_pngt_sample_data.py`, and `lib-ts/pngt` in `lib-ts/pngt/tests/sampleData.test.ts`. The format is described
-in [lib/pngt/SPEC.md](../../lib/pngt/SPEC.md).
+`tests/tests_pngt_sample_data.py`, and `lib-ts/pngt` in `lib-ts/pngt/tests/sampleData.test.ts`. The lap analyzer also
+runs them through its data providers, in `apps/lap-analyzer/src/providers/providers.test.ts`. The format is described in
+[lib/pngt/SPEC.md](../../lib/pngt/SPEC.md).
 
-Each case is `<case>.pngt` with `<case>.json` beside it. Don't edit either by hand: change
-`generate.py` and rebuild them all.
+Each case is `<case>.pngt` with `<case>.json` beside it.
+
+Version 1 and 2 cases are frozen: the library no longer writes those versions, so nothing can rebuild them. Don't
+edit or delete them. They are what shows that every reader still opens older files.
+
+Version 3 cases, and `reject_future_version`, come from `generate.py`. Don't edit them by hand: change the script
+and run it. It writes its own cases only, and a run without changes is byte-identical.
 
 ```
 poetry run python tests/pngt_sample_data/generate.py
 ```
 
-A rebuild without changes is byte-identical. Expected values come from each case's source data and the
-spec's decoding rule, not from reading the file back.
+Their expected values come from each case's source data and the spec's decoding rule, not from reading the file
+back. When the format moves on to another version, commit the version 3 files as they are, drop their cases from
+the script, and point `reject_future_version` at the next unused version.
 
 ## Readable cases
 
@@ -21,7 +28,7 @@ spec's decoding rule, not from reading the file back.
   "description": "What the case covers",
   "contents": { "lap_telemetry": true, "session_data": "session_data/sample.json" },
   "session_data": { "...": "the entry's JSON, or null" },
-  "version": 2,
+  "version": 3,
   "session": { "session_uid": "8723641095837261824", "...": "session.json, normalised" },
   "sensors": { "speed": { "label": "Speed", "unit": "u", "type": "continuous", "should_display": true, "range": null } },
   "drivers": [ { "driver_index": 0, "...": "drivers.json, normalised" } ],
@@ -41,6 +48,8 @@ must fail with `SectionNotPresentError`, as must reading session data from a fil
 Normalised means what a reader returns, not what the file stores:
 
 - Every field the spec lists is present. Optional ones a file lacks are `null`.
+- A field or array a reader returns that the `.json` doesn't mention must be `null`, and a test must fail on any
+  other value. That covers what was added to the format after a frozen case was written, such as `frame_id`.
 - `session_uid` is a string, exact past 2^53.
 - `valid` is a boolean.
 - `pit_in_lap` and `pit_out_lap` are `null` in version 1 files.
@@ -50,8 +59,10 @@ Normalised means what a reader returns, not what the file stores:
   folder has `[]`.
 
 `telemetry` is keyed `"<driver_index>/<lap_number>"`, one entry per lap file. Each lap lists exactly the
-arrays a reader must return: every sensor in `sensors`, plus `lap_distance` and `lap_time_ms`. `values` are float32 values, written as the shortest decimal that rounds back
-to them, with `null` for NaN: round each to float32 and compare exactly. Version 2 arrays also carry
+arrays a reader must return: every sensor in `sensors`, plus the file's columns that aren't sensors. Those are
+`lap_distance` and `lap_time_ms`, `frame_id` in version 3 files, and `later_column` in `v3_unknown_hidden_column`.
+`values` are float32 values, written as the shortest decimal that rounds back to them, with `null` for NaN: round
+each to float32 and compare exactly. Arrays from version 2 on also carry
 `written`, the float32 values the producer recorded, and `bound`, half the encoding's scale; `values` are
 within `bound` of `written`, plus float32 rounding. `same_lap_v1` and `same_lap_v2` hold the same lap.
 

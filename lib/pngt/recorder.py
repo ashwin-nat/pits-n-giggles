@@ -43,8 +43,9 @@ _LAP_TIME_COL = MANDATORY_TELEMETRY_KEYS.index("lap_time_ms")
 class BaseTelemetrySnapshot:
     """The mandatory fields every real snapshot carries, regardless of which sensors
     A real snapshot subclasses this and adds its own sensor fields -- also with `slots=True`"""
-    lap_distance: float  # metres from start line
+    lap_distance: float   # metres from start line
     lap_time_ms: int      # elapsed time this lap, milliseconds
+    frame_id: int         # the sim's frame counter, which never goes back in a session
 
 S = TypeVar("S", bound=BaseTelemetrySnapshot)
 

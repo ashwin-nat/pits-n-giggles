@@ -29,7 +29,9 @@ convention -- see apps/web/test_viewer_api.py).
 
 import dataclasses
 import logging
+import shutil
 from http import HTTPStatus
+from pathlib import Path
 from types import SimpleNamespace
 
 import allure
@@ -162,8 +164,11 @@ def test_unrelated_recording_and_a_far_stamp_do_not_pair():
 
 # -------------------------------------- telemetry route -----------------------------------------------------------------
 
-def _write_recording(session_dir, format_version: int):
-    """One public driver (index 1) with one lap: a NaN speed sample, and a speed encoded at order 1 in v2."""
+SAMPLE_DIR = Path(__file__).resolve().parents[1] / "pngt_sample_data"
+
+
+def _write_recording(session_dir):
+    """One public driver (index 1) with one lap."""
     session = SessionMetadata(
         session_uid=1, session_name="Spa Race", session_type="race", app_version="1.0", game_year=2026,
         formula="F1", game_version="1.0", timestamp="2024-01-01T00:00:00Z", track=Track(id=1, name="Spa"))
@@ -174,10 +179,9 @@ def _write_recording(session_dir, format_version: int):
         metadata=LapMetadata(lap_number=1, lap_time_ms=90000, valid=True, tyre_compound="Soft", tyre_laps=1,
                              pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None),
         telemetry={"lap_distance": [0.0, 50.0, 100.0, 150.0], "lap_time_ms": [0.0, 10.0, 20.0, 30.0],
-                   "speed": [100.0, float("nan"), 120.0, 130.0]})
+                   "frame_id": [1, 2, 3, 4], "speed": [100.0, float("nan"), 120.0, 130.0]})
     path = session_dir / "spa.pngt"
-    write_session(path, session, sensors, drivers, {1: DriverExportData(driver_index=1, completed_laps=[lap])},
-                  format_version=format_version)
+    write_session(path, session, sensors, drivers, {1: DriverExportData(driver_index=1, completed_laps=[lap])})
     return path
 
 
@@ -185,25 +189,26 @@ def _server(session_dir):
     return SimpleNamespace(m_session_dir=session_dir, m_logger=logging.getLogger("test_lap_analyzer_routes"))
 
 
-@pytest.mark.parametrize("format_version", [1, 2])
-@allure.title("The telemetry route sends a v{format_version} lap decoded, as JSON arrays of float32 values")
+@pytest.mark.parametrize("case", ["nan_samples_v1", "nan_samples_v2", "v3_nan_samples"])
+@allure.title("The telemetry route sends a lap decoded, as JSON arrays of float32 values ({case})")
 @allure.story("Telemetry")
-def test_lap_is_sent_decoded_as_float32(tmp_path, format_version):
-    """Read a lap through the telemetry route's helper from a v1 and a v2 recording.
+def test_lap_is_sent_decoded_as_float32(tmp_path, case):
+    """Read a lap through the telemetry route's helper from a sample file of each format version.
 
     Expected: a JSON object holding every array read_lap_telemetry() decodes, each value reading back to the same
-    float32, with null for the NaN sample, whatever the file's format version."""
-    path = _write_recording(tmp_path, format_version)
+    float32, with null for the NaN samples. Only the version 3 file sends frame_id."""
+    path = Path(shutil.copy(SAMPLE_DIR / f"{case}.pngt", tmp_path))
     entry = dataclasses.replace(_entry("spa-race", "Spa Race"), rel_path=path.name)
 
-    sent = orjson.loads(routes._read_lap_json(_server(tmp_path), entry, 1, 1))
+    sent = orjson.loads(routes._read_lap_json(_server(tmp_path), entry, 0, 1))
 
-    expected = read_lap_telemetry(path, 1, 1)
+    expected = read_lap_telemetry(path, 0, 1)
     assert sent.keys() == expected.keys()
     for key, values in expected.items():
         as_float32 = np.array([np.nan if v is None else v for v in sent[key]], dtype=np.float32)
         np.testing.assert_array_equal(as_float32, values, err_msg=key)
-    assert sent["speed"][1] is None
+    assert [v is None for v in sent["speed"]] == [True, False, True, True, False, False, False, True]
+    assert ("frame_id" in sent) is (case == "v3_nan_samples")
 
 
 @allure.title("The telemetry route answers a lap that isn't recorded with LAP_NOT_FOUND")
@@ -212,7 +217,7 @@ def test_unrecorded_lap_is_lap_not_found(tmp_path):
     """Read lap 99 of a recording that holds only lap 1 through the telemetry route's helper.
 
     Expected: a 404 LAP_NOT_FOUND request error."""
-    path = _write_recording(tmp_path, 2)
+    path = _write_recording(tmp_path)
     entry = dataclasses.replace(_entry("spa-race", "Spa Race"), rel_path=path.name)
 
     with pytest.raises(routes._TelemetryRequestError) as exc:
