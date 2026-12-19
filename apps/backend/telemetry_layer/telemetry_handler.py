@@ -362,6 +362,7 @@ class F1TelemetryHandler:
             Args:
                 packet: The parsed packet, of any type the manager is set up to dispatch.
             """
+            self.m_session_state_ref.m_overall_frame = packet.m_header.m_overallFrameIdentifier
             new_uid = packet.m_header.m_sessionUID
             old_uid = self.m_last_session_uid
             if new_uid == 0:

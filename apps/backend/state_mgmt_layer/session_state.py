@@ -79,6 +79,7 @@ class SessionState:
     __slots__ = (
         'm_logger',
         'm_pkt_count',
+        'm_overall_frame',
         'm_driver_data',
         'm_player_index',
         'm_fastest_index',
@@ -124,6 +125,7 @@ class SessionState:
 
         self.m_logger = ctx.logger
         self.m_pkt_count: int = 0
+        self.m_overall_frame: Optional[int] = None  # Of the packet being processed
         self.m_driver_data: List[Optional[DataPerDriver]] = [None] * MAX_DRIVERS
         self.m_player_index: Optional[int] = None
         self.m_fastest_index: Optional[int] = None
@@ -541,6 +543,8 @@ class SessionState:
                         lap_number=obj_to_be_updated.m_lap_info.m_current_lap,
                         old_state=old_ai,
                         new_state=new_ai,
+                        frame_id=self.m_overall_frame,
+                        car_laps=[obj_to_be_updated.m_lap_info.m_current_lap],
                     )
                     if obj_to_be_updated.m_packet_copies.m_packet_lap_data:
                         _lap_data = obj_to_be_updated.m_packet_copies.m_packet_lap_data
@@ -1044,6 +1048,10 @@ class SessionState:
                 otk_msg.overtaker_pitting,
                 otk_msg.overtaken_pitting,
             )
+
+        msg.frame_id = self.m_overall_frame
+        involved_cars = [self._getObjectByIndex(index, create=False) for index in msg.involved_drivers]
+        msg.car_laps = [car.m_lap_info.m_current_lap if car else None for car in involved_cars]
 
         if msg.involved_drivers:
             driver = self._getObjectByIndex(msg.involved_drivers[0], create=False)

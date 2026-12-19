@@ -42,6 +42,7 @@ poetry run pytest tests/tests_session_state/ -rx -q             # list the known
 | `tests_memory.py` | Memory: the state grows per lap, never per sample, so full garbage collections stay short |
 | `tests_sector_status.py` | Current lap sector status: a finished sector is N/A until the car's session history covers it, then gets its colour |
 | `tests_undeclared_values.py` | Undeclared wire values: a status the enums don't declare yet is treated as no special state, not a failed packet |
+| `tests_race_control.py` | Race control messages: the overall frame each was issued on, and each involved car's own lap |
 | `tests_overlay_payload.py` | Overlay payload: the car positions in the stream overlay message, read back through the HUD's own types |
 
 ## Adding a test

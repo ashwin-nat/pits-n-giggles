@@ -419,10 +419,11 @@ class PlayerCar:
                              ers_store_energy=ers_store_mj * 1e6, ers_harvested_mguh=mguh_mj * 1e6,
                              ers_deployed=deployed_mj * 1e6), session_uid=self.session_uid))
 
-    async def car_damage(self, wear: float) -> None:
-        """CAR_DAMAGE with all four tyres at wear percent."""
-        with allure.step(f"Car damage: tyre wear {wear}%"):
-            await self.manager.inject(self.packets.car_damage(damage(0, tyre_wear=wear), session_uid=self.session_uid))
+    async def car_damage(self, wear: float, rear_wing: int = 0) -> None:
+        """CAR_DAMAGE with all four tyres at wear percent, and the rear wing's damage at rear_wing percent."""
+        with allure.step(f"Car damage: tyre wear {wear}%, rear wing {rear_wing}%"):
+            await self.manager.inject(self.packets.car_damage(damage(0, tyre_wear=wear, rear_wing_damage=rear_wing),
+                                                              session_uid=self.session_uid))
 
     async def tyre_sets(self, fitted_idx: int) -> None:
         """TYRE_SETS with fitted_idx fitted."""

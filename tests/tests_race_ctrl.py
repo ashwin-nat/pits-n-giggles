@@ -26,6 +26,7 @@ import os
 import struct
 import sys
 
+import allure
 import pytest
 
 # Add the parent directory to the Python path
@@ -193,7 +194,9 @@ class TestRaceControlMessages(F1TelemetryUnitTestsBase):
         msg = DriverPittingRaceCtrlMsg(
             timestamp=9.0,
             driver_index=1,
-            lap_number=10)
+            lap_number=10,
+            frame_id=100,
+            car_laps=[10])
         self.driver1_mgr.add_message(msg)
         exported = self.session_mgr.toJSON(self.driver_info_dict)
 
@@ -208,7 +211,7 @@ class TestRaceControlMessages(F1TelemetryUnitTestsBase):
         self.assertEqual(self.driver1_mgr.messages[0], self.session_mgr.messages[0])
 
     async def test_location_fields_absent_when_not_set(self):
-        msg = DriverPittingRaceCtrlMsg(timestamp=1.0, driver_index=1, lap_number=5)
+        msg = DriverPittingRaceCtrlMsg(timestamp=1.0, driver_index=1, lap_number=5, frame_id=100, car_laps=[5])
         self.session_mgr.add_message(msg)
         exported = self.session_mgr.toJSON()[0]
 
@@ -230,6 +233,26 @@ class TestRaceControlMessages(F1TelemetryUnitTestsBase):
         self.assertAlmostEqual(exported["lap-distance"], 512.5)
         self.assertEqual(exported["sector"], "S2")
         self.assertIsNone(exported["segment-info"])
+
+
+# -------------------------------------- FRAME AND CAR LAPS ------------------------------------------------------------
+
+@allure.epic("Session state")
+@allure.feature("Race control messages")
+@allure.story("JSON")
+@allure.title("toJSON() has the frame, and a lap per involved car")
+def test_frame_and_car_laps_in_json():
+    """An overtake on frame 108342 by car 4, on lap 12, on car 16, whose lap isn't known.
+
+    Expected: frame-id, and car-laps in the same order as involved-drivers, with null for the unknown lap."""
+    msg = OvertakeRaceCtrlMsg(timestamp=1.0, overtaker_index=4, overtaken_index=16, lap_number=12)
+    msg.frame_id = 108342
+    msg.car_laps = [12, None]
+
+    exported = msg.toJSON()
+    assert exported["frame-id"] == 108342
+    assert exported["involved-drivers"] == [4, 16]
+    assert exported["car-laps"] == [12, None]
 
 
 # -------------------------------------- 2026 SEASON PACK EVENTS -------------------------------------------------------

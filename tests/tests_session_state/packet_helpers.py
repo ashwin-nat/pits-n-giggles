@@ -135,11 +135,12 @@ class DamageSpec:
     """One CAR_DAMAGE entry. Build with damage()."""
     index: int
     tyre_wear: float
+    rear_wing_damage: int
 
 
-def damage(index: int, tyre_wear: float) -> DamageSpec:
-    """A car whose four tyres all carry tyre_wear percent."""
-    return DamageSpec(index=index, tyre_wear=tyre_wear)
+def damage(index: int, tyre_wear: float, rear_wing_damage: int = 0) -> DamageSpec:
+    """A car whose four tyres all carry tyre_wear percent, with rear_wing_damage percent."""
+    return DamageSpec(index=index, tyre_wear=tyre_wear, rear_wing_damage=rear_wing_damage)
 
 
 @dataclass(frozen=True)
@@ -301,11 +302,11 @@ class Packets:
         by_index: Dict[int, DamageSpec] = {spec.index: spec for spec in cars}
         entries = []
         for index in range(get_num_cars(self.packet_format)):
-            wear = by_index[index].tyre_wear if index in by_index else 0.0
+            spec = by_index.get(index, damage(index, tyre_wear=0.0))
             entries.append(CarDamageData.from_values(
-                self.packet_format, tyres_wear=[wear] * 4, tyres_damage=[0] * 4, brakes_damage=[0] * 4,
-                tyre_blisters=[0] * 4, fl_wing_damage=0, fr_wing_damage=0, rear_wing_damage=0, floor_damage=0,
-                diffuser_damage=0, sidepod_damage=0, drs_fault=False, ers_fault=False, gear_box_damage=0,
+                self.packet_format, tyres_wear=[spec.tyre_wear] * 4, tyres_damage=[0] * 4, brakes_damage=[0] * 4,
+                tyre_blisters=[0] * 4, fl_wing_damage=0, fr_wing_damage=0, rear_wing_damage=spec.rear_wing_damage,
+                floor_damage=0, diffuser_damage=0, sidepod_damage=0, drs_fault=False, ers_fault=False, gear_box_damage=0,
                 engine_damage=0, engine_mguh_wear=0, engine_es_wear=0, engine_ce_wear=0, engine_ice_wear=0,
                 engine_mguk_wear=0, engine_tc_wear=0, engine_blown=False, engine_seized=False))
         return PacketCarDamageData.from_values(

@@ -1016,7 +1016,9 @@ class DataPerDriver:
                         old_tyre_compound=str(prev_set.m_visualTyreCompound),
                         old_tyre_index=prev_index,
                         new_tyre_compound=str(curr_set.m_visualTyreCompound),
-                        new_tyre_index=curr_index))
+                        new_tyre_index=curr_index,
+                        frame_id=self.m_state_ref.m_overall_frame,
+                        car_laps=[lap_number]))
 
     def processPittingStatus(self, lap_data: LapData) -> None:
         """Process the pit status data
@@ -1032,7 +1034,9 @@ class DataPerDriver:
             self.m_race_ctrl.add_message(DriverPittingRaceCtrlMsg(
                 timestamp=time.time(),
                 driver_index=self.m_index,
-                lap_number=lap_data.m_currentLapNum))
+                lap_number=lap_data.m_currentLapNum,
+                frame_id=self.m_state_ref.m_overall_frame,
+                car_laps=[lap_data.m_currentLapNum]))
         elif self.m_lap_info.m_is_pitting and not curr_is_pitting:
             # leaving pits
             self.m_logger.debug("Driver %s - leaving pits.", str(self))
@@ -1556,7 +1560,9 @@ class DataPerDriver:
                     lap_number=self.m_lap_info.m_current_lap,
                     damaged_part=field,
                     old_value=old,
-                    new_value=new
+                    new_value=new,
+                    frame_id=self.m_state_ref.m_overall_frame,
+                    car_laps=[self.m_lap_info.m_current_lap]
                 )
                 if self.m_packet_copies.m_packet_lap_data:
                     _lap_data = self.m_packet_copies.m_packet_lap_data
@@ -1579,7 +1585,9 @@ class DataPerDriver:
                     msg = WingChangeRaceCtrlMsg(
                         timestamp=time.time(),
                         driver_index=self.m_index,
-                        lap_number=self.m_lap_info.m_current_lap
+                        lap_number=self.m_lap_info.m_current_lap,
+                        frame_id=self.m_state_ref.m_overall_frame,
+                        car_laps=[self.m_lap_info.m_current_lap]
                     )
                     self.m_race_ctrl.add_message(msg)
                     wing_change_emitted = True
