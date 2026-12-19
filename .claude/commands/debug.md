@@ -40,8 +40,9 @@ in the capture, use its lap and lap time with `pcap_trace --at-lap` (below) rath
 
 Prefer reading the capture directly over replaying it: it is faster, needs no app, and shows every packet.
 
-Timeline of laps, driver status, fitted sets, key events, and rewinds and restarts with the frames and session
-times either side:
+Timeline of laps, driver status, fitted sets, key events, rewinds and restarts with the frames and session times
+either side, and wherever the lap timer went back on the same lap (a flashback, or a lap restarted in time trial,
+which sends no event). A spectated recording has no player car, so pass `--car`:
 
 ```bash
 poetry run python -m apps.dev_tools.pcap_trace <file> [--car N ...] [--all-events] [--json]
