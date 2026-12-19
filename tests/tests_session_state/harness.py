@@ -496,6 +496,14 @@ class PlayerCar:
                                              status=status, pit_status=pit_status, lap_time_ms=lap_time_ms):
                 await self.manager.inject(packet)
 
+    async def drive_timed(self, status: LapData.DriverStatus, lap: int, *samples: Tuple[float, int]) -> None:
+        """One LAP_DATA per (distance, lap time in ms), in status on lap."""
+        with allure.step(f"{status.name} lap {lap}: {', '.join(f'{d} m at {ms} ms' for d, ms in samples)}"):
+            for distance, lap_time_ms in samples:
+                await self.manager.inject(self.packets.lap(
+                    car(0, lap=lap, lap_distance=distance, status=status, lap_time_ms=lap_time_ms),
+                    session_uid=self.session_uid))
+
     async def flashback(self, status: LapData.DriverStatus, lap: int, distance: float,
                         overall_frame: Optional[int] = None, in_pits: bool = False,
                         after: Optional[PacketLapData] = None) -> None:
