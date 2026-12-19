@@ -52,7 +52,7 @@ class CaptureSettings(ConfigDiffMixin, BaseModel):
         "Autosave time trial data at the end of time trial sessions", default=False,
         row="Autosave data at the end of", row_label="Time Trial")
     save_race_ctrl_msg: bool = Field(
-        default=False,
+        default=True,
         description="Save race control messages",
         json_schema_extra={
             "ui": {

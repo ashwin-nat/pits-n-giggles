@@ -66,7 +66,8 @@ def test_manifest_label_comes_from_own_config_field(field):
 # ----------------------------------------------------------------------------------------------------------------------
 
 DEFAULT_KEYS = {"throttle", "brake", "steering", "speed", "gear", "engine_rpm",
-                "ers.deploy_mode", "ers.store_energy"}
+                "ers.deploy_mode", "ers.store_energy",
+                "motion.position.x", "motion.position.z", "motion.yaw"}
 
 
 def _all_off() -> dict:
@@ -79,7 +80,12 @@ def test_selected_sensors_disabled_is_empty():
 
 
 @allure.feature("Sensor selection")
+@allure.story("Defaults")
+@allure.title("Default settings record the default sensors")
 def test_selected_sensors_defaults():
+    """Select sensors with untouched lap analyzer settings.
+
+    Expected: the Default preset's sensors. Position X, Z and yaw are in it, for the incident viewer; Y isn't."""
     assert {s.key for s in selected_sensors(LapAnalyzerSettings())} == DEFAULT_KEYS
 
 

@@ -234,7 +234,7 @@ class LapAnalyzerSensorSettings(ConfigDiffMixin, BaseModel):
     # Motion
     motion_pos_x: bool = sensor_field(
         label="Position X", group=SensorGroup.MOTION, restricted=False,
-        presets={SensorPreset.POSITION, SensorPreset.ALL},
+        presets={SensorPreset.DEFAULT, SensorPreset.ADVANCED, SensorPreset.POSITION, SensorPreset.ALL},
         info="World space X position in metres", visible=False)
     motion_pos_y: bool = sensor_field(
         label="Position Y", group=SensorGroup.MOTION, restricted=False,
@@ -242,11 +242,11 @@ class LapAnalyzerSensorSettings(ConfigDiffMixin, BaseModel):
         info="World space Y position in metres", visible=False)
     motion_pos_z: bool = sensor_field(
         label="Position Z", group=SensorGroup.MOTION, restricted=False,
-        presets={SensorPreset.POSITION, SensorPreset.ALL},
+        presets={SensorPreset.DEFAULT, SensorPreset.ADVANCED, SensorPreset.POSITION, SensorPreset.ALL},
         info="World space Z position in metres", visible=False)
     motion_yaw: bool = sensor_field(
         label="Yaw", group=SensorGroup.MOTION, restricted=False,
-        presets={SensorPreset.POSITION, SensorPreset.ALL},
+        presets={SensorPreset.DEFAULT, SensorPreset.ADVANCED, SensorPreset.POSITION, SensorPreset.ALL},
         info="Yaw angle in radians", visible=False)
 
 class LapAnalyzerSettings(ConfigDiffMixin, BaseModel):
