@@ -139,16 +139,21 @@ def test_geometry_files_match_layout_table():
     assert on_disk == set(json_lengths())
 
 
+# Circuits dropped from later games, so their geometry stays on the last game that had them.
+OLDER_SOURCE_YEAR = {1: 23, 28: 23}  # Paul Ricard, Portimao
+
+
 @allure.story("Shipped files")
 @allure.title("Geometry file for circuit {circuit} is well formed")
-@allure.description("Each file has edges (N, 6), frac (N,) of the same N, the current format version, the source game year, and frac in [0, 1).")
+@allure.description("Each file has edges (N, 6), frac (N,) of the same N, the current format version, the source game year "
+                    "(the extractor's, or the last game with the circuit for the ones later games dropped), and frac in [0, 1).")
 @pytest.mark.parametrize("circuit", sorted(json_lengths()))
 def test_geometry_file_contents(circuit):
     with np.load(OUT_DIR / f"c{circuit}.npz") as f:
         edges, frac, version = f["edges"], f["frac"], int(f["version"])
         source_year = int(f["source_year"])
     assert version == FORMAT_VERSION
-    assert source_year == SOURCE_YEAR
+    assert source_year == OLDER_SOURCE_YEAR.get(circuit, SOURCE_YEAR)
     assert edges.ndim == 2 and edges.shape[1] == 6
     assert len(frac) == len(edges)
     assert frac[0] == 0.0 and np.all(np.diff(frac) > 0) and frac[-1] < 1.0
