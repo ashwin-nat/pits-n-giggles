@@ -47,6 +47,7 @@ from quart import send_file, url_for
 from watchfiles import awatch
 
 from lib.file_discovery import watch_filter
+from lib.pngt import PngtError
 
 from .session_discovery import (build_session_list, formula_group_key,
                                 is_container, read_container_session_data)
@@ -245,7 +246,11 @@ def define_save_viewer_routes(server: "WebServer") -> None:
             return {'error': 'Session not found'}, HTTPStatus.NOT_FOUND
         server.m_logger.debug("GET /save-viewer/api/sessions/%s -> %s", slug, full)
         if is_container(full):
-            data = await asyncio.to_thread(read_container_session_data, full)
+            try:
+                data = await asyncio.to_thread(read_container_session_data, full)
+            except PngtError as exc:
+                server.m_logger.silent_warning("Cannot read session %s: %s", slug, exc)
+                return {'error': str(exc)}, HTTPStatus.UNPROCESSABLE_ENTITY
             if data is None:
                 return {'error': 'Session not found'}, HTTPStatus.NOT_FOUND
             return server.jsonify(data), HTTPStatus.OK

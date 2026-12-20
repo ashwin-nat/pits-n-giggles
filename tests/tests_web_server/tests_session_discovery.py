@@ -324,3 +324,50 @@ async def test_corrupt_container_does_not_take_down_the_others(tmp_path):
     sessions = await _build(tmp_path)
 
     assert 'Sakhir' in [s['track'] for s in sessions]
+
+
+_FUTURE_VERSION = Path(__file__).parent.parent / "pngt_sample_data" / "reject_future_version.pngt"
+
+
+@allure.story("Unreadable container")
+async def test_build_session_list_skips_unreadable_container(tmp_path, caplog):
+    """A .pngt of a version this build can't read is scanned.
+    Expected: the file is left out of the list and logged as a warning, not an exception."""
+    (tmp_path / "Race_Sakhir_2026_08_31_01_58_46.pngt").write_bytes(_FUTURE_VERSION.read_bytes())
+    with caplog.at_level(logging.DEBUG, logger="test_session_discovery"):
+        batches = [b async for b in build_session_list(tmp_path, _logger(), "1.0")]
+
+    assert not batches
+    unreadable = [r for r in caplog.records if "unreadable" in r.getMessage()]
+    assert len(unreadable) == 1
+    assert unreadable[0].levelno == logging.WARNING
+    assert unreadable[0].exc_info is None
+
+
+@allure.story("Unreadable container")
+async def test_api_session_unreadable_container_returns_422(tmp_path, monkeypatch):
+    """GET /save-viewer/api/sessions/<slug> for a container of an unsupported version.
+    Expected: HTTP 422 with the reason in `error`, not an unhandled exception."""
+    import asyncio
+    from http import HTTPStatus
+    from types import SimpleNamespace
+
+    import apps.web.save_viewer_routes as routes
+
+    (tmp_path / "future.pngt").write_bytes(_FUTURE_VERSION.read_bytes())
+    handlers = {}
+
+    def http_route(path, **_):
+        return lambda fn: handlers.setdefault(path, fn)
+
+    server = SimpleNamespace(http_route=http_route, m_session_dir=tmp_path, m_logger=_logger())
+    ready = asyncio.Event()
+    ready.set()
+    monkeypatch.setattr(routes, "_cache_ready", ready)
+    monkeypatch.setattr(routes, "_slug_map", {"future": "future.pngt"})
+    routes.define_save_viewer_routes(server)
+
+    body, status = await handlers["/save-viewer/api/sessions/<slug>"]("future")
+
+    assert status == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert "Unsupported pngt version" in body["error"]

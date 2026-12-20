@@ -38,7 +38,7 @@ import lib.race_analyzer as RaceAnalyzer
 from lib.f1_types import (F1Utils, PacketSessionData, SessionType23,
                           SessionType24)
 from lib.logger import PngLogger
-from lib.pngt import SectionNotPresentError, read_session_data
+from lib.pngt import PngtError, SectionNotPresentError, read_session_data
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
@@ -429,7 +429,7 @@ async def _parse_one(
     sem: asyncio.Semaphore,
 ) -> Tuple[Path, Any]:
     """Return (rel_path, session_info | None | Exception), using the mtime cache to skip unchanged files.
-    None means the file holds no session data.
+    None means the file holds no session data, or is a container this build can't read.
 
     Concurrency across all files is capped via `sem` rather than by chunking into batches,
     so a slow file doesn't stall the next file from starting.
@@ -451,6 +451,11 @@ async def _parse_one(
             logger.debug("[%d/%d] done in %.2fs - %s", file_idx, total, time.perf_counter() - start, rel_path)
             cache[cache_key] = {'mtime': mtime, 'data': parsed}
             return rel_path, parsed
+        except PngtError as exc:
+            # An unreadable container (e.g. written by a newer version) is expected, not a bug: no traceback.
+            # Not cached, so it is picked up once the app can read it.
+            logger.silent_warning("[%d/%d] unreadable, skipping - %s: %s", file_idx, total, rel_path, exc)
+            return rel_path, None
         except Exception as exc:  # pylint: disable=broad-exception-caught
             logger.exception("[%d/%d] failed - %s: %s", file_idx, total, rel_path, exc)
             return rel_path, exc
