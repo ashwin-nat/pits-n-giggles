@@ -1,0 +1,284 @@
+{
+  "circuit_name": "Paul_Ricard",
+  "circuit_number": 1,
+  "track_length": 5842,
+  "speed_trap_m": 2613.5,
+  "drs_zones": [
+    {
+      "id": 1,
+      "detection_m": 5126,
+      "activation": [
+        {
+          "start_m": 5463,
+          "end_m": 379.8
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "detection_m": 1627.7,
+      "activation": [
+        {
+          "start_m": 1940.3,
+          "end_m": 2734.4
+        }
+      ]
+    }
+  ],
+  "active_aero_zones": [],
+  "segments": [
+    {
+      "type": "straight",
+      "start_m": 0,
+      "end_m": 298,
+      "name": "Pit Straight"
+    },
+    {
+      "type": "complex_corner",
+      "start_m": 298,
+      "end_m": 680,
+      "corner_numbers": [
+        1,
+        2
+      ],
+      "corners": [
+        {
+          "corner_number": 1,
+          "start_m": 298,
+          "end_m": 542,
+          "brake_boards": [
+            {
+              "distance_m": 150,
+              "at_m": 305,
+              "side": "left"
+            },
+            {
+              "distance_m": 100,
+              "at_m": 352.8,
+              "side": "left"
+            },
+            {
+              "distance_m": 50,
+              "at_m": 398.7,
+              "side": "both"
+            }
+          ]
+        },
+        {
+          "corner_number": 2,
+          "start_m": 542,
+          "end_m": 680
+        }
+      ],
+      "name": "Esses de la Verrerie"
+    },
+    {
+      "type": "complex_corner",
+      "start_m": 976,
+      "end_m": 1394,
+      "corner_numbers": [
+        3,
+        4,
+        5
+      ],
+      "corners": [
+        {
+          "corner_number": 3,
+          "start_m": 976,
+          "end_m": 1179,
+          "brake_boards": [
+            {
+              "distance_m": 150,
+              "at_m": 976.3,
+              "side": "both"
+            },
+            {
+              "distance_m": 100,
+              "at_m": 1026,
+              "side": "both"
+            },
+            {
+              "distance_m": 50,
+              "at_m": 1076,
+              "side": "both"
+            }
+          ]
+        },
+        {
+          "corner_number": 4,
+          "start_m": 1179,
+          "end_m": 1276
+        },
+        {
+          "corner_number": 5,
+          "start_m": 1276,
+          "end_m": 1394
+        }
+      ],
+      "name": "Virage de l'Hôtel"
+    },
+    {
+      "type": "corner",
+      "start_m": 1394,
+      "end_m": 1608,
+      "corner_number": 6,
+      "name": "Sainte-Baume"
+    },
+    {
+      "type": "corner",
+      "start_m": 1609,
+      "end_m": 1839,
+      "corner_number": 7,
+      "name": "L'École"
+    },
+    {
+      "type": "straight",
+      "start_m": 1839,
+      "end_m": 2634,
+      "name": "Mistral Straight 1"
+    },
+    {
+      "type": "complex_corner",
+      "start_m": 2634,
+      "end_m": 2990,
+      "corner_numbers": [
+        8,
+        9
+      ],
+      "corners": [
+        {
+          "corner_number": 8,
+          "start_m": 2634,
+          "end_m": 2846,
+          "brake_boards": [
+            {
+              "distance_m": 150,
+              "at_m": 2634.2,
+              "side": "both"
+            },
+            {
+              "distance_m": 100,
+              "at_m": 2683.6,
+              "side": "both"
+            },
+            {
+              "distance_m": 50,
+              "at_m": 2733.8,
+              "side": "both"
+            }
+          ]
+        },
+        {
+          "corner_number": 9,
+          "start_m": 2846,
+          "end_m": 2990
+        }
+      ],
+      "name": "Chicane Nord"
+    },
+    {
+      "type": "straight",
+      "start_m": 2990,
+      "end_m": 3530,
+      "name": "Mistral Straight 2"
+    },
+    {
+      "type": "corner",
+      "start_m": 3530,
+      "end_m": 3904,
+      "corner_number": 10,
+      "brake_boards": [
+        {
+          "distance_m": 150,
+          "at_m": 3530,
+          "side": "both"
+        },
+        {
+          "distance_m": 100,
+          "at_m": 3580,
+          "side": "both"
+        },
+        {
+          "distance_m": 50,
+          "at_m": 3630.7,
+          "side": "both"
+        }
+      ],
+      "name": "Courbe de Signes"
+    },
+    {
+      "type": "corner",
+      "start_m": 3923,
+      "end_m": 4392,
+      "corner_number": 11,
+      "brake_boards": [
+        {
+          "distance_m": 150,
+          "at_m": 3923.4,
+          "side": "right"
+        },
+        {
+          "distance_m": 100,
+          "at_m": 3971.2,
+          "side": "both"
+        },
+        {
+          "distance_m": 50,
+          "at_m": 4023.4,
+          "side": "both"
+        }
+      ],
+      "name": "Double Droite du Beausset"
+    },
+    {
+      "type": "corner",
+      "start_m": 4488,
+      "end_m": 4725,
+      "corner_number": 12,
+      "name": "Virage de Bendor"
+    },
+    {
+      "type": "corner",
+      "start_m": 4725,
+      "end_m": 5031,
+      "corner_number": 13,
+      "name": "Le Village"
+    },
+    {
+      "type": "corner",
+      "start_m": 5031,
+      "end_m": 5262,
+      "corner_number": 14,
+      "brake_boards": [
+        {
+          "distance_m": 100,
+          "at_m": 5032.2,
+          "side": "both"
+        },
+        {
+          "distance_m": 50,
+          "at_m": 5084.5,
+          "side": "both"
+        }
+      ],
+      "name": "Virage de la Tour / Garlaban"
+    },
+    {
+      "type": "corner",
+      "start_m": 5262,
+      "end_m": 5426,
+      "corner_number": 15,
+      "name": "Virage du Pont"
+    },
+    {
+      "type": "straight",
+      "start_m": 5426,
+      "end_m": 5842,
+      "name": "Pit Straight"
+    }
+  ],
+  "sectors": {
+    "s1": 1407,
+    "s2": 3306
+  }
+}
