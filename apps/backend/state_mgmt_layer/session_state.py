@@ -278,6 +278,14 @@ class SessionState:
             self.m_logger.debug("In-menu status: [%s]->[%s]", self.m_in_menu, in_menu)
             self.m_in_menu = in_menu
 
+    def setSessionTime(self, session_time: float) -> None:
+        """Set the session time. Call for every packet, before it's processed.
+
+        Args:
+            session_time (float): The packet's session time (seconds)
+        """
+        self.m_race_ctrl.session_time = session_time
+
     def setConnectedToSim(self, connected: bool) -> None:
         """Set whether the client is connected to the simulator. Based on WDT
 
@@ -341,6 +349,9 @@ class SessionState:
                 should_recompute_fastest_lap = self._shouldRecomputeFastestLap(driver_obj)
 
         self.m_num_active_cars = num_active_cars
+        if self.m_flashback_occurred:
+            # After the cars are processed: landing back in the pits reads as a pit entry, and that goes too
+            self.m_race_ctrl.on_flashback(packet.m_header.m_sessionTime)
         self.m_flashback_occurred = False # Reset flashback flag since it must've been processed by now
 
         if should_recompute_fastest_lap:

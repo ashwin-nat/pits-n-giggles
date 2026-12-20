@@ -76,6 +76,7 @@ class RaceCtrlMsgBase:
         segment_info (Optional[Dict[str, str]]): Track segment info at the event location.
         frame_id (Optional[int]): The sim's overall frame number when the message was issued.
         car_laps (List[Optional[int]]): Own lap number of each of involved_drivers, in the same order. None if unknown.
+        session_time (Optional[float]): Session time of the event (seconds). Set when the message is added.
     """
     timestamp: float
     message_type: MessageType
@@ -87,6 +88,15 @@ class RaceCtrlMsgBase:
     frame_id: Optional[int] = None
     car_laps: List[Optional[int]] = field(default_factory=list)
     _id: Optional[int] = None
+    session_time: Optional[float] = None
+
+    def is_undone_by_flashback(self, landing_time: float) -> bool:
+        """Whether a flashback that landed at landing_time undid this message.
+
+        Args:
+            landing_time (float): Session time the flashback landed at (seconds)
+        """
+        return self.message_type != MessageType.FLASHBACK and self.session_time >= landing_time
 
     def toJSON(self, _driver_info_dict: Optional[Dict[int, dict]] = None) -> Dict[str, Any]:
         """Export the message as a JSON-ready dict."""

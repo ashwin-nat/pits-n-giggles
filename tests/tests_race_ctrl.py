@@ -52,6 +52,9 @@ if sys.platform == 'win32':
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 
+@allure.epic("Session state")
+@allure.feature("Race control messages")
+@allure.story("Session and driver lists")
 class TestRaceControlMessages(F1TelemetryUnitTestsBase):
 
     def setUp(self) -> None:
@@ -70,17 +73,6 @@ class TestRaceControlMessages(F1TelemetryUnitTestsBase):
             1: {"name": "Driver One", "team": "Alpha", "driver-number": 1},
             2: {"name": "Driver Two", "team": "Beta", "driver-number": 2},
         }
-
-    async def test_add_message_and_index_as_id(self):
-        msg = RaceCtrlMsgBase(
-            timestamp=1.23,
-            message_type=MessageType.SESSION_START,
-            involved_drivers=[],
-        )
-        msg_id = self.session_mgr.add_message(msg)
-
-        self.assertEqual(msg_id, 0)  # first message gets index 0
-        self.assertIs(self.session_mgr.messages[msg_id], msg)
 
     async def test_message_stored_in_driver_refs(self):
         msg = RaceCtrlMsgBase(
@@ -234,6 +226,23 @@ class TestRaceControlMessages(F1TelemetryUnitTestsBase):
         self.assertEqual(exported["sector"], "S2")
         self.assertIsNone(exported["segment-info"])
 
+
+# -------------------------------------- MESSAGE IDS -------------------------------------------------------------------
+
+@allure.epic("Session state")
+@allure.feature("Race control messages")
+@allure.story("Session and driver lists")
+@allure.title("Message IDs start at 0 and go up by 1")
+def test_message_ids_count_up_from_zero():
+    """Two messages are added to an empty session.
+
+    Expected: add_message() returns 0, then 1, and the messages are listed in that order."""
+    session_mgr = SessionRaceControlManager()
+    messages = [RaceCtrlMsgBase(timestamp=1.23, message_type=message_type, involved_drivers=[])
+                for message_type in (MessageType.SESSION_START, MessageType.SESSION_END)]
+
+    assert [session_mgr.add_message(message) for message in messages] == [0, 1]
+    assert session_mgr.messages == messages
 
 # -------------------------------------- FRAME AND CAR LAPS ------------------------------------------------------------
 

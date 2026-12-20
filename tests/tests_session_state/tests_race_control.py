@@ -22,29 +22,34 @@
 
 """Race control message scenarios: the overall frame each message was issued on, and each involved car's own lap. The
 save viewer finds an incident's samples in the lap recording from these two, so the frame each recorded sample holds is
-covered here too.
+covered here too. The last sections cover which messages are left after a flashback.
 """
 
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
 
-from typing import Awaitable, Callable, Dict, List
+from typing import Awaitable, Callable, Dict, List, Optional, Tuple
 
 import allure
 import pytest
 
 from apps.backend.state_mgmt_layer import SessionState
 from lib.f1_types import F1PacketType, PacketEventData, SessionType24, TrackID
+from lib.f1_types.packet_2_lap_data import LapData
 from lib.race_ctrl import MessageType, RaceCtrlMsgBase
 
-from .harness import (ALL_SESSIONS, LAP_TRACK_LENGTHS, ON_TRACK, RACE,
-                      InjectingTelemetryManager, PlayerCar, racing_status, title)
+from .harness import (ALL_SESSIONS, FP, LAP_TRACK_LENGTHS, ON_TRACK, QUALI,
+                      RACE, InjectingTelemetryManager, PlayerCar, racing_status, title)
 from .packet_helpers import (ALL_FORMATS, FIRST_MEDIUM_IDX, FIRST_SOFT_IDX,
-                             Packets, ai, car, player)
+                             CarSpec, DamageSpec, Packets, ai, car, damage,
+                             player)
 
 # ------------------------- CONSTANTS ----------------------------------------------------------------------------------
 
 UID = 100
 COLLISION_FORMATS = [2024, 2025, 2026]  # the 2023 game has no COLL event
+EVENT = PacketEventData.EventPacketType
+IN_PITS = LapData.PitStatus.PITTING.value
+PLAYER, RUSSELL, GASLY, LAWSON = range(4)  # the cars of a Grid
 
 pytestmark = allure.feature("Race control messages")
 
@@ -137,14 +142,15 @@ async def test_overtake_across_the_line(manager: InjectingTelemetryManager, pack
 
 @allure.story("Messages from event packets")
 @pytest.mark.parametrize("packet_format", COLLISION_FORMATS, indirect=True)
-@allure.title("A collision undone by a flashback keeps its frame, and the flashback's is later "
+@allure.title("A flashback has a later frame than the collision it undid "
               "({track.name}, {packet_format})")
 async def test_collision_undone_by_a_flashback(manager: InjectingTelemetryManager, packets: Packets,
                                                state: SessionState, track: TrackID) -> None:
     """Race. The player and Alpha collide on lap 2, then the player flashes back to before the collision.
 
-    Expected: the collision message stays as it was issued. The flashback message has a higher overall frame, as that
-    count never goes back, and no car laps, as it's about no car."""
+    Expected: the flashback message has a higher overall frame than the collision had, as that count never goes back,
+    and no car laps, as it's about no car. It's the only message left."""
+    # The player and Alpha collide on lap 2
     await start_race(manager, packets, track)
     await manager.inject(packets.lap(car(1, lap=2, lap_distance=1500.0), car(0, lap=2, lap_distance=1497.0),
                                      session_uid=UID))
@@ -152,16 +158,19 @@ async def test_collision_undone_by_a_flashback(manager: InjectingTelemetryManage
     collision = last_message(state, MessageType.COLLISION)
     collision_frame = last_overall_frame(manager)
 
+    # The flashback, then the landing: both cars back before the collision
     await manager.inject(packets.event(PacketEventData.EventPacketType.FLASHBACK,
                                        PacketEventData.Flashback.from_values(frame_identifier=2), session_uid=UID))
     flashback_frame = last_overall_frame(manager)
     await manager.inject(packets.lap(car(1, lap=2, lap_distance=1200.0), car(0, lap=2, lap_distance=1190.0),
                                      session_uid=UID, frame=3))
 
+    # The collision had its own frame, the flashback has a later one, and only the flashback is left
     assert (collision.frame_id, collision.car_laps) == (collision_frame, [2, 2])
     flashback = last_message(state, MessageType.FLASHBACK)
     assert flashback.frame_id == flashback_frame > collision_frame
     assert flashback.car_laps == []
+    assert state.m_race_ctrl.messages == [flashback]
 
 
 @allure.story("Messages from event packets")
@@ -318,3 +327,286 @@ async def test_frames_start_again_after_a_restart(player_car: PlayerCar, manager
     assert cleared_on == 0
     assert max(frames) < last_frame_before
     assert recorded_frames(player_car) == {1: frames}
+
+# ------------------------- FLASHBACK HELPERS --------------------------------------------------------------------------
+
+class Grid:
+    """The player and three AI cars on lap 2 of one session."""
+
+    def __init__(self, manager: InjectingTelemetryManager, packets: Packets, session: SessionType24) -> None:
+        self.manager = manager
+        self.packets = packets
+        self.session = session
+
+    @property
+    def frame(self) -> int:
+        """The frame of the last packet sent."""
+        return self.manager.injected[-1].m_header.m_frameIdentifier
+
+    async def start(self) -> None:
+        """SESSION, PARTICIPANTS, then the cars on lap 2 with no damage."""
+        with allure.step(f"{self.session}: four cars on lap 2"):
+            await self.manager.inject(self.packets.session(
+                session_uid=UID, session_type=self.session.name, track=TrackID.Silverstone, total_laps=5,
+                track_length=LAP_TRACK_LENGTHS[TrackID.Silverstone]))
+            await self.manager.inject(self.packets.participants(
+                player("Player"), ai("Russell"), ai("Gasly"), ai("Lawson"), session_uid=UID))
+            await self.damage()
+            await self.drive(1000.0)
+
+    async def drive(self, distance: float, pitting: Optional[int] = None) -> None:
+        """LAP_DATA with every car on lap 2 around distance. The pitting car, if any, is in the pits."""
+        await self.manager.inject(self.packets.lap(*self._cars(distance, pitting), session_uid=UID))
+
+    async def damage(self, *cars: DamageSpec) -> None:
+        """CAR_DAMAGE. A car not in cars has no damage."""
+        await self.manager.inject(self.packets.car_damage(*cars, session_uid=UID))
+
+    async def event(self, event: PacketEventData.EventPacketType, details: object,
+                    frame: Optional[int] = None, session_time: Optional[float] = None) -> None:
+        """An EVENT packet, on frame and at session_time (seconds) if given."""
+        await self.manager.inject(self.packets.event(event, details, session_uid=UID, frame=frame,
+                                                     session_time=session_time))
+
+    async def overtake(self, overtaking: int, overtaken: int, frame: Optional[int] = None) -> None:
+        """An OVERTAKE event."""
+        await self.event(EVENT.OVERTAKE, PacketEventData.Overtake.from_values(overtaking, overtaken), frame)
+
+    async def collision(self, car_1: int, car_2: int, frame: Optional[int] = None) -> None:
+        """A COLLISION event, of low severity."""
+        await self.event(EVENT.COLLISION, PacketEventData.Collision.from_values(
+            car_1, car_2, severity=PacketEventData.Collision.CollisionSeverity.LOW,
+            packet_format=self.packets.packet_format), frame)
+
+    async def flashback(self, landing_frame: int, distance: float, pitting: Optional[int] = None) -> None:
+        """A FLBK event, then the landing in the game's order: CAR_DAMAGE with no damage, then LAP_DATA, both back on
+        landing_frame."""
+        with allure.step(f"Flashback, landing on frame {landing_frame} at {distance} m"):
+            await self.event(EVENT.FLASHBACK, PacketEventData.Flashback.from_values(frame_identifier=landing_frame))
+            await self.manager.inject(self.packets.car_damage(session_uid=UID, frame=landing_frame))
+            await self.manager.inject(self.packets.lap(*self._cars(distance, pitting), session_uid=UID,
+                                                       frame=landing_frame))
+
+    def _cars(self, distance: float, pitting: Optional[int]) -> List[CarSpec]:
+        return [car(index, lap=2, lap_distance=distance - 20.0 * index, status=racing_status(self.session),
+                    pit_status=IN_PITS if index == pitting else LapData.PitStatus.NONE.value)
+                for index in (PLAYER, RUSSELL, GASLY, LAWSON)]
+
+
+@pytest.fixture(name="grid")
+def _grid(manager: InjectingTelemetryManager, packets: Packets, session: SessionType24) -> Grid:
+    """The four cars. Put them on track with await grid.start()."""
+    return Grid(manager, packets, session)
+
+
+def _listed(messages: List[RaceCtrlMsgBase]) -> List[Tuple[str, List[int]]]:
+    """(message type, car indices) per message."""
+    return [(str(message.message_type), message.involved_drivers) for message in messages]
+
+
+def _session_messages(state: SessionState) -> List[Tuple[str, List[int]]]:
+    return _listed(state.m_race_ctrl.messages)
+
+
+def _driver_messages(state: SessionState, index: int) -> List[Tuple[str, List[int]]]:
+    return _listed(state.m_driver_data[index].m_race_ctrl.messages)
+
+# ------------------------- UNDONE BY A FLASHBACK ----------------------------------------------------------------------
+
+@allure.story("Undone by a flashback")
+@pytest.mark.parametrize("session", [FP, QUALI, RACE])
+@pytest.mark.parametrize("packet_format", ALL_FORMATS, indirect=True)
+@allure.title("A flashback removes the race control messages it undid ({session}, {packet_format})")
+async def test_flashback_drops_the_undone_messages(grid: Grid, state: SessionState) -> None:
+    """Practice, quali or race. Russell overtakes Gasly. After that, Lawson overtakes the player, and the player goes
+    through the speed trap. A flashback lands between the two overtakes. Lawson then overtakes the player again, a few
+    frames earlier than the first time, and the player doesn't reach the speed trap.
+    Seen in every flashback recording, such as test_data/f1_26_sp_baku_flashbacks.f1pcap.
+
+    Expected: after the landing only Russell's overtake and the flashback are listed, for the session and for each
+    driver. Lawson's overtake is then listed once. The messages that stay keep their IDs, and the new one gets the next
+    ID after the last one, as the save viewer tells messages apart by ID."""
+    # An overtake that stays, as it's before the landing
+    await grid.start()
+    await grid.overtake(RUSSELL, GASLY)
+
+    # The point the flashback will land on, then driving past it
+    await grid.drive(1100.0)
+    landing_frame = grid.frame
+    for distance in (1200.0, 1300.0, 1400.0, 1500.0):
+        await grid.drive(distance)
+
+    # An overtake and a speed trap that the flashback undoes
+    await grid.overtake(LAWSON, PLAYER)
+    await grid.event(EVENT.SPEED_TRAP_TRIGGERED, PacketEventData.SpeedTrap.from_values(PLAYER, 315.0))
+
+    # After the landing, only the first overtake and the flashback are left, for the session and each driver
+    await grid.flashback(landing_frame, 1100.0)
+    assert _session_messages(state) == [("OVERTAKE", [RUSSELL, GASLY]), ("FLASHBACK", [])]
+    assert _driver_messages(state, PLAYER) == []
+    assert _driver_messages(state, LAWSON) == []
+    assert _driver_messages(state, GASLY) == [("OVERTAKE", [RUSSELL, GASLY])]
+
+    # The overtake happens again, and is listed once
+    await grid.overtake(LAWSON, PLAYER, frame=landing_frame + 2)
+    assert _session_messages(state) == [("OVERTAKE", [RUSSELL, GASLY]), ("FLASHBACK", []),
+                                        ("OVERTAKE", [LAWSON, PLAYER])]
+    assert _driver_messages(state, PLAYER) == [("OVERTAKE", [LAWSON, PLAYER])]
+
+    # IDs 1 and 2 went with the undone messages, and aren't used again
+    assert [message["id"] for message in state.m_race_ctrl.toJSON()] == [0, 3, 4]
+
+
+@allure.story("Undone by a flashback")
+@pytest.mark.parametrize("session", [FP, QUALI, RACE])
+@pytest.mark.parametrize("packet_format", COLLISION_FORMATS, indirect=True)
+@allure.title("A flashback removes the collisions it undid ({session}, {packet_format})")
+async def test_flashback_drops_the_undone_collisions(grid: Grid, state: SessionState) -> None:
+    """Practice, quali or race. Russell and Gasly collide. After that, the player hits Gasly, then Lawson. A flashback
+    lands before both hits. The player hits Gasly again, and avoids Lawson.
+    Seen in test_data/f1_26_sp_race_austria_backmarker_incidents.f1pcap at overall frame 8917, where Stroll hits Hadjar
+    again and avoids Verstappen, Hulkenberg, Lawson and Gasly.
+
+    Expected: the player has one collision, with Gasly, and Lawson has none. The session has that one and Russell's."""
+    # A collision that stays, as it's before the landing
+    await grid.start()
+    await grid.collision(RUSSELL, GASLY)
+
+    # The point the flashback will land on, then driving past it
+    await grid.drive(1100.0)
+    landing_frame = grid.frame
+    for distance in (1200.0, 1300.0, 1400.0, 1500.0):
+        await grid.drive(distance)
+
+    # Two collisions that the flashback undoes
+    await grid.collision(PLAYER, GASLY)
+    await grid.collision(PLAYER, LAWSON)
+
+    # After the landing, the player hits Gasly again and avoids Lawson
+    await grid.flashback(landing_frame, 1100.0)
+    await grid.collision(PLAYER, GASLY, frame=landing_frame + 2)
+
+    # The session has the first collision and the repeated one
+    assert _session_messages(state) == [("COLLISION", [RUSSELL, GASLY]), ("FLASHBACK", []),
+                                        ("COLLISION", [PLAYER, GASLY])]
+
+    # Each driver has only their own, and Lawson has none
+    assert _driver_messages(state, PLAYER) == [("COLLISION", [PLAYER, GASLY])]
+    assert _driver_messages(state, GASLY) == [("COLLISION", [RUSSELL, GASLY]), ("COLLISION", [PLAYER, GASLY])]
+    assert _driver_messages(state, LAWSON) == []
+
+
+@allure.story("Undone by a flashback")
+@pytest.mark.parametrize("session", [FP, QUALI, RACE])
+@pytest.mark.parametrize("packet_format", ALL_FORMATS, indirect=True)
+@allure.title("An event just before the landing's session time stays ({session}, {packet_format})")
+async def test_event_just_before_the_landing_time_stays(grid: Grid, state: SessionState) -> None:
+    """Practice, quali or race. Lawson goes through the speed trap, then a flashback lands 16 ms later than that in
+    session time, but on a frame number 2 lower: the two counters don't line up exactly across a rewind.
+    Seen in test_data/f1_24_sp_austria_flashback.f1pcap at overall frame 2843, for car 19. The game doesn't send that
+    speed trap again, though it does send the ones after the landing's session time again.
+
+    Expected: the speed trap stays listed. Dropping it would lose it, since it isn't reported again."""
+    # The point the flashback will land on
+    await grid.start()
+    await grid.drive(1100.0)
+    landing_frame = grid.frame
+
+    # A speed trap 16 ms before the landing in session time, but 2 frames after it
+    await grid.event(EVENT.SPEED_TRAP_TRIGGERED, PacketEventData.SpeedTrap.from_values(LAWSON, 315.0),
+                     frame=landing_frame + 2, session_time=landing_frame / 60.0 - 0.016)
+
+    # Driving on, then the flashback
+    for distance in (1200.0, 1300.0, 1400.0):
+        await grid.drive(distance)
+    await grid.flashback(landing_frame, 1100.0)
+
+    # The speed trap is still listed, for the session and for Lawson
+    assert _session_messages(state) == [("SPEED_TRAP_RECORD", [LAWSON]), ("FLASHBACK", [])]
+    assert _driver_messages(state, LAWSON) == [("SPEED_TRAP_RECORD", [LAWSON])]
+
+
+@allure.story("Undone by a flashback")
+@pytest.mark.parametrize("session", [FP, QUALI, RACE])
+@pytest.mark.parametrize("packet_format", ALL_FORMATS, indirect=True)
+@allure.title("A flashback past an earlier one keeps both flashbacks listed ({session}, {packet_format})")
+async def test_flashback_past_an_earlier_one_keeps_both(grid: Grid, state: SessionState) -> None:
+    """Practice, quali or race. Lawson overtakes the player, and a flashback lands before that. Lawson overtakes again,
+    and a second flashback lands before the first one's landing.
+    Seen in test_data/f1_26_sp_baku_flashbacks.f1pcap at overall frames 113617 and 114271.
+
+    Expected: both flashbacks are listed, since both were used. Neither overtake is. Both keep their IDs."""
+    # The points the two flashbacks will land on, the second one's first, then driving past them
+    await grid.start()
+    second_landing = grid.frame
+    await grid.drive(1100.0)
+    first_landing = grid.frame
+    for distance in (1200.0, 1300.0, 1400.0, 1500.0):
+        await grid.drive(distance)
+
+    # An overtake, undone by the first flashback
+    await grid.overtake(LAWSON, PLAYER)
+    await grid.flashback(first_landing, 1100.0)
+
+    # The overtake again, undone by the second flashback, which lands before the first one did
+    await grid.overtake(LAWSON, PLAYER, frame=first_landing + 2)
+    await grid.flashback(second_landing, 1000.0)
+
+    # Only the two flashbacks are left, with the IDs they were given
+    assert _session_messages(state) == [("FLASHBACK", []), ("FLASHBACK", [])]
+    assert _driver_messages(state, LAWSON) == []
+    assert [message["id"] for message in state.m_race_ctrl.toJSON()] == [1, 3]
+
+# ------------------------- CAUSED BY THE REWIND -----------------------------------------------------------------------
+
+@allure.story("Caused by the rewind")
+@pytest.mark.parametrize("session", [FP, QUALI, RACE])
+@pytest.mark.parametrize("packet_format", ALL_FORMATS, indirect=True)
+@allure.title("Wing damage undone by a flashback isn't a wing change ({session}, {packet_format})")
+async def test_undone_wing_damage_is_not_a_wing_change(grid: Grid, state: SessionState) -> None:
+    """Practice, quali or race. The player damages the rear wing, then a flashback lands before that. The landing's
+    CAR_DAMAGE, which the game sends before its LAP_DATA, has the wing at 0% again.
+    Seen in test_data/f1_26_sp_race_austria_backmarker_incidents.f1pcap at overall frame 8917, for three cars.
+
+    Expected: only the flashback is listed. Neither the damage nor a wing change is."""
+    # The point the flashback will land on, then driving past it
+    await grid.start()
+    landing_frame = grid.frame
+    for distance in (1100.0, 1200.0, 1300.0):
+        await grid.drive(distance)
+
+    # The wing gets damaged, and the flashback lands with it whole again
+    await grid.damage(damage(PLAYER, tyre_wear=0.0, rear_wing_damage=20))
+    await grid.flashback(landing_frame, 1000.0)
+
+    # No damage and no wing change, for the session or the player
+    assert _session_messages(state) == [("FLASHBACK", [])]
+    assert _driver_messages(state, PLAYER) == []
+
+
+@allure.story("Caused by the rewind")
+@pytest.mark.parametrize("session", [FP, QUALI, RACE])
+@pytest.mark.parametrize("packet_format", ALL_FORMATS, indirect=True)
+@allure.title("A flashback that puts a car back in the pits isn't a second pit entry ({session}, {packet_format})")
+async def test_landing_in_the_pits_is_not_a_second_pit_entry(grid: Grid, state: SessionState) -> None:
+    """Practice, quali or race. Russell enters the pits and leaves them. A flashback then lands while Russell was still
+    in the pits.
+    Seen in test_data/f1_25_sp_aus_5lap_1stop_flashback.f1pcap at overall frame 12095, for car 19.
+
+    Expected: Russell's pit entry is listed once, from before the landing."""
+    # Russell enters the pits. The flashback will land while they're still in there
+    await grid.start()
+    await grid.drive(1100.0, pitting=RUSSELL)
+    await grid.drive(1200.0, pitting=RUSSELL)
+    landing_frame = grid.frame
+
+    # Russell leaves the pits
+    for distance in (1300.0, 1400.0, 1500.0):
+        await grid.drive(distance)
+
+    # The landing puts Russell back in the pits
+    await grid.flashback(landing_frame, 1200.0, pitting=RUSSELL)
+
+    # Only the first pit entry is listed
+    assert _session_messages(state) == [("PITTING", [RUSSELL]), ("FLASHBACK", [])]
+    assert _driver_messages(state, RUSSELL) == [("PITTING", [RUSSELL])]

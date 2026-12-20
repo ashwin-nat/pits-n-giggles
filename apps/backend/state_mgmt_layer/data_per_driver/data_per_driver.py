@@ -599,8 +599,8 @@ class DataPerDriver:
         for lap_num in outdated_laps:
             del self.m_per_lap_snapshots[lap_num]
 
-        # Remove outdated laps from managed objects. Race control messages are deliberately not rolled back:
-        #   a redone event (a stop, an overtake) is reported again
+        # Remove outdated laps from managed objects. Race control messages aren't per lap:
+        #   SessionState has their manager remove those by session time
         self.m_tyre_info.handleFlashback(outdated_laps)
         self.m_car_info.m_fuel_rate_recommender.remove(outdated_laps)
 

@@ -208,9 +208,11 @@ class Packets:
         self._next_frame = 0
 
     def header(self, packet_type: F1PacketType, session_uid: int,
-               frame: Optional[int] = None, overall_frame: Optional[int] = None) -> PacketHeader:
+               frame: Optional[int] = None, overall_frame: Optional[int] = None,
+               session_time: Optional[float] = None) -> PacketHeader:
         """A header for packet_type. Frame and overall frame default to the next frame number. Pass frame alone
-        for a packet after a flashback: the sim's frame goes back, its overall frame keeps counting up."""
+        for a packet after a flashback: the sim's frame goes back, its overall frame keeps counting up. The session
+        time is the frame's at 60 Hz, unless given in seconds."""
         next_frame = self._next_frame
         self._next_frame += 1
         frame = next_frame if frame is None else frame
@@ -223,7 +225,7 @@ class Packets:
             packet_version=1,
             packet_type=packet_type,
             session_uid=session_uid,
-            session_time=frame / 60.0,
+            session_time=frame / 60.0 if session_time is None else session_time,
             frame_identifier=frame,
             overall_frame_identifier=overall_frame,
             player_car_index=self.player_index,
@@ -385,7 +387,7 @@ class Packets:
             [entry] * get_num_cars(self.packet_format))
 
     def event(self, event_type: PacketEventData.EventPacketType, details: Optional[object], *,
-              session_uid: int, **header_kwargs: Optional[int]) -> PacketEventData:
+              session_uid: int, **header_kwargs: Optional[float]) -> PacketEventData:
         """An EVENT packet. Build details with the event type's own from_values."""
         return PacketEventData.from_values(
             self.header(F1PacketType.EVENT, session_uid, **header_kwargs), event_type, details)
