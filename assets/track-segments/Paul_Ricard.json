@@ -37,6 +37,7 @@
       "type": "complex_corner",
       "start_m": 298,
       "end_m": 680,
+      "name": "Esses de la Verrerie",
       "corner_numbers": [
         1,
         2
@@ -69,13 +70,13 @@
           "start_m": 542,
           "end_m": 680
         }
-      ],
-      "name": "Esses de la Verrerie"
+      ]
     },
     {
       "type": "complex_corner",
       "start_m": 976,
       "end_m": 1394,
+      "name": "Virage de l'Hôtel",
       "corner_numbers": [
         3,
         4,
@@ -114,22 +115,21 @@
           "start_m": 1276,
           "end_m": 1394
         }
-      ],
-      "name": "Virage de l'Hôtel"
+      ]
     },
     {
       "type": "corner",
       "start_m": 1394,
       "end_m": 1608,
-      "corner_number": 6,
-      "name": "Sainte-Baume"
+      "name": "Sainte-Baume",
+      "corner_number": 6
     },
     {
       "type": "corner",
       "start_m": 1609,
       "end_m": 1839,
-      "corner_number": 7,
-      "name": "L'École"
+      "name": "L'École",
+      "corner_number": 7
     },
     {
       "type": "straight",
@@ -141,6 +141,7 @@
       "type": "complex_corner",
       "start_m": 2634,
       "end_m": 2990,
+      "name": "Chicane Nord",
       "corner_numbers": [
         8,
         9
@@ -173,8 +174,7 @@
           "start_m": 2846,
           "end_m": 2990
         }
-      ],
-      "name": "Chicane Nord"
+      ]
     },
     {
       "type": "straight",
@@ -186,6 +186,7 @@
       "type": "corner",
       "start_m": 3530,
       "end_m": 3904,
+      "name": "Courbe de Signes",
       "corner_number": 10,
       "brake_boards": [
         {
@@ -203,13 +204,13 @@
           "at_m": 3630.7,
           "side": "both"
         }
-      ],
-      "name": "Courbe de Signes"
+      ]
     },
     {
       "type": "corner",
       "start_m": 3923,
       "end_m": 4392,
+      "name": "Double Droite du Beausset",
       "corner_number": 11,
       "brake_boards": [
         {
@@ -227,27 +228,27 @@
           "at_m": 4023.4,
           "side": "both"
         }
-      ],
-      "name": "Double Droite du Beausset"
+      ]
     },
     {
       "type": "corner",
       "start_m": 4488,
       "end_m": 4725,
-      "corner_number": 12,
-      "name": "Virage de Bendor"
+      "name": "Virage de Bendor",
+      "corner_number": 12
     },
     {
       "type": "corner",
       "start_m": 4725,
       "end_m": 5031,
-      "corner_number": 13,
-      "name": "Le Village"
+      "name": "Le Village",
+      "corner_number": 13
     },
     {
       "type": "corner",
       "start_m": 5031,
       "end_m": 5262,
+      "name": "Virage de la Tour / Garlaban",
       "corner_number": 14,
       "brake_boards": [
         {
@@ -260,15 +261,14 @@
           "at_m": 5084.5,
           "side": "both"
         }
-      ],
-      "name": "Virage de la Tour / Garlaban"
+      ]
     },
     {
       "type": "corner",
       "start_m": 5262,
       "end_m": 5426,
-      "corner_number": 15,
-      "name": "Virage du Pont"
+      "name": "Virage du Pont",
+      "corner_number": 15
     },
     {
       "type": "straight",
