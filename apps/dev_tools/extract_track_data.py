@@ -314,9 +314,11 @@ def _walk(node: Any) -> Iterator[Any]:
 
 
 _CONTEXT = re.compile(r"context=([^&]+)")
-_SPONSOR_DIST = re.compile(r"sp_(\d{2,3})_")
+_SPONSOR_DIST = re.compile(r"(?:sp_)?(\d{2,3})[a-z]*_")
 _NAME_DIST = re.compile(r"(?:pole|_)(\d{2,3})(?=[lr]?_|$)")
 BOARD_DISTANCES = (50, 100, 150, 200, 250, 300)
+MAX_BOARD_OFFSET_M = 40
+MAX_MARKER_OFFSET_M = 75  # Portimao's dressing markers stand up to 68 m off the line
 
 
 def board_objects(layer: bytes) -> List[Dict[str, Any]]:
@@ -339,6 +341,9 @@ def board_objects(layer: bytes) -> List[Dict[str, Any]]:
                      if (m := _SPONSOR_DIST.match(c))), None)
         if dist is None and "sponsor" not in short:
             dist = next((int(m.group(1)) for m in _NAME_DIST.finditer(short) if int(m.group(1)) in BOARD_DISTANCES), None)
+        if dist is None and "brake_marker" in short:
+            dist = next((50 if c == "default" else int(c) for s in _walk(inst) if isinstance(s, str)
+                         for c in _CONTEXT.findall(s) if c == "default" or c.isdigit()), None)
         out.append({"name": short, "dist": dist, "x": mat[12], "z": mat[14]})
     return out
 
@@ -366,7 +371,7 @@ def group_boards(objects: List[Dict[str, Any]], knots: np.ndarray, track_length:
             continue
         seen.add(key)
         at, lateral = project_to_track(obj["x"], obj["z"], knots, track_length)
-        if abs(lateral) < 40:
+        if abs(lateral) < (MAX_MARKER_OFFSET_M if "brake_marker" in obj["name"] else MAX_BOARD_OFFSET_M):
             points.append((obj["dist"], at, "left" if lateral < 0 else "right"))
     groups: List[Dict[str, Any]] = []
     for dist, at, side in sorted(points):

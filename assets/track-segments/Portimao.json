@@ -1,0 +1,266 @@
+{
+  "circuit_name": "Portimao",
+  "circuit_number": 28,
+  "track_length": 4653,
+  "speed_trap_m": 450.5,
+  "drs_zones": [
+    {
+      "id": 1,
+      "detection_m": 1074.9,
+      "activation": [
+        {
+          "start_m": 1253.8,
+          "end_m": 1715.3
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "detection_m": 4084.1,
+      "activation": [
+        {
+          "start_m": 4584,
+          "end_m": 669.1
+        }
+      ]
+    }
+  ],
+  "active_aero_zones": [],
+  "segments": [
+    {
+      "type": "straight",
+      "start_m": 0,
+      "end_m": 413,
+      "name": "Pit Straight"
+    },
+    {
+      "type": "corner",
+      "start_m": 413,
+      "end_m": 765,
+      "name": "Primeira",
+      "corner_number": 1,
+      "brake_boards": [
+        {
+          "distance_m": 250,
+          "at_m": 413,
+          "side": "left"
+        },
+        {
+          "distance_m": 200,
+          "at_m": 458.6,
+          "side": "left"
+        },
+        {
+          "distance_m": 150,
+          "at_m": 509.6,
+          "side": "left"
+        },
+        {
+          "distance_m": 100,
+          "at_m": 559.3,
+          "side": "left"
+        },
+        {
+          "distance_m": 50,
+          "at_m": 609.7,
+          "side": "left"
+        }
+      ]
+    },
+    {
+      "type": "corner",
+      "start_m": 765,
+      "end_m": 872,
+      "corner_number": 2
+    },
+    {
+      "type": "corner",
+      "start_m": 876,
+      "end_m": 1085,
+      "name": "Lagos",
+      "corner_number": 3,
+      "brake_boards": [
+        {
+          "distance_m": 100,
+          "at_m": 876.7,
+          "side": "left"
+        },
+        {
+          "distance_m": 50,
+          "at_m": 926.4,
+          "side": "left"
+        }
+      ]
+    },
+    {
+      "type": "corner",
+      "start_m": 1085,
+      "end_m": 1268,
+      "corner_number": 4
+    },
+    {
+      "type": "straight",
+      "start_m": 1268,
+      "end_m": 1575,
+      "name": "Back Straight"
+    },
+    {
+      "type": "corner",
+      "start_m": 1575,
+      "end_m": 1831,
+      "name": "Torre VIP",
+      "corner_number": 5,
+      "brake_boards": [
+        {
+          "distance_m": 100,
+          "at_m": 1607.1,
+          "side": "right"
+        },
+        {
+          "distance_m": 50,
+          "at_m": 1656,
+          "side": "right"
+        }
+      ]
+    },
+    {
+      "type": "corner",
+      "start_m": 1890,
+      "end_m": 2045,
+      "corner_number": 6
+    },
+    {
+      "type": "corner",
+      "start_m": 2050,
+      "end_m": 2275,
+      "corner_number": 7,
+      "brake_boards": [
+        {
+          "distance_m": 100,
+          "at_m": 2065.7,
+          "side": "left"
+        },
+        {
+          "distance_m": 50,
+          "at_m": 2115.4,
+          "side": "left"
+        }
+      ]
+    },
+    {
+      "type": "corner",
+      "start_m": 2275,
+      "end_m": 2475,
+      "name": "Samsung",
+      "corner_number": 8
+    },
+    {
+      "type": "corner",
+      "start_m": 2566,
+      "end_m": 2846,
+      "name": "Craig Jones",
+      "corner_number": 9,
+      "brake_boards": [
+        {
+          "distance_m": 100,
+          "at_m": 2622.8,
+          "side": "right"
+        }
+      ]
+    },
+    {
+      "type": "complex_corner",
+      "start_m": 2860,
+      "end_m": 3090,
+      "name": "Portimão",
+      "corner_numbers": [
+        10,
+        11
+      ],
+      "corners": [
+        {
+          "corner_number": 10,
+          "start_m": 2860,
+          "end_m": 2980,
+          "brake_boards": [
+            {
+              "distance_m": 100,
+              "at_m": 2866.8,
+              "side": "left"
+            },
+            {
+              "distance_m": 50,
+              "at_m": 2915.2,
+              "side": "left"
+            }
+          ]
+        },
+        {
+          "corner_number": 11,
+          "start_m": 2980,
+          "end_m": 3090
+        }
+      ]
+    },
+    {
+      "type": "corner",
+      "start_m": 3198,
+      "end_m": 3331,
+      "corner_number": 12
+    },
+    {
+      "type": "corner",
+      "start_m": 3331,
+      "end_m": 3587,
+      "name": "Sagres",
+      "corner_number": 13,
+      "brake_boards": [
+        {
+          "distance_m": 100,
+          "at_m": 3331.6,
+          "side": "right"
+        },
+        {
+          "distance_m": 50,
+          "at_m": 3387.1,
+          "side": "right"
+        }
+      ]
+    },
+    {
+      "type": "corner",
+      "start_m": 3588,
+      "end_m": 3911,
+      "corner_number": 14
+    },
+    {
+      "type": "corner",
+      "start_m": 4020,
+      "end_m": 4416,
+      "name": "Galp",
+      "corner_number": 15,
+      "brake_boards": [
+        {
+          "distance_m": 100,
+          "at_m": 4094.4,
+          "side": "right"
+        },
+        {
+          "distance_m": 50,
+          "at_m": 4184.9,
+          "side": "right"
+        }
+      ]
+    },
+    {
+      "type": "straight",
+      "start_m": 4416,
+      "end_m": 4653,
+      "name": "Pit Straight"
+    }
+  ],
+  "sectors": {
+    "s1": 1443,
+    "s2": 3126
+  }
+}
