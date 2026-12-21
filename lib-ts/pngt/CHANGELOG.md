@@ -3,6 +3,11 @@
 Releases of the `@pits_n_giggles/pngt` package on npm. Changes to the file format itself are in the
 [format changelog](../../lib/pngt/CHANGELOG.md).
 
+## 0.3.1
+
+Documentation only, the code is unchanged. In version 3 files `lap.getSensor("lap_time_ms")` can go back within a lap,
+by up to a few seconds: F1 sometimes sets a car's lap timer back while it drives on.
+
 ## 0.3.0
 
 - Reads `.pngt` version 3, which 0.2.3 and older refuse with `UnsupportedVersionError`.
