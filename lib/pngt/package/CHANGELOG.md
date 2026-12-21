@@ -10,6 +10,7 @@ Releases of the `pngt` package on PyPI. Changes to the file format itself are in
   `lap_distance` and `lap_time_ms`, it isn't in `f.sensors`.
 - In version 3 files `lap.get_sensor("lap_distance")` can repeat or go back, for a car standing still or going
   backwards. To plot against distance, skip the samples that aren't past the furthest one so far.
+- In version 3 files `lap.get_sensor("lap_time_ms")` can go back too, by up to a few seconds.
 
 ## 0.3.2
 

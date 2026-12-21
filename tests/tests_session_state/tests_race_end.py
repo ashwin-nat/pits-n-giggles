@@ -21,8 +21,9 @@
 # SOFTWARE.
 
 """Lap timer going back without a lap change: at the race end, when F1 zeroes every unfinished car's timer mid-lap
-and every finished car's timer on the line, and mid-race. The lap recorder drops any sample whose lap time is
-below the last kept one. Timers are from the test_data recordings; distances are shortened to fit Monaco."""
+and every finished car's timer on the line, and mid-race. The lap recorder drops samples from a timer reset on, but
+keeps them when the game only sets the timer back. Timers are from the test_data recordings; distances are shortened
+to fit Monaco."""
 
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
 
@@ -202,14 +203,14 @@ async def test_race_end_tyre_laps_is_the_tyre_age_at_final_classification(manage
 # ------------------------- MID-RACE -----------------------------------------------------------------------------------
 
 @allure.story("Timer going back mid-race")
-@title("A step back in distance and lap time, with no flashback, is dropped")
-async def test_lap_time_going_back_with_distance_is_dropped(manager: InjectingTelemetryManager, packets: Packets,
-                                                            state: SessionState, session: SessionType24,
-                                                            track: TrackID) -> None:
+@title("A step back in distance and lap time, with no flashback, is recorded")
+async def test_lap_time_going_back_with_distance_is_recorded(manager: InjectingTelemetryManager, packets: Packets,
+                                                             state: SessionState, session: SessionType24,
+                                                             track: TrackID) -> None:
     """Race, lap 3, as in f1_26_sp_hungary_35_laps at overall frame 11385: every car steps back 1 to 2 m and a few
     ms in one LAP_DATA, with no FLBK, then carries on. Then both cars cross onto lap 4.
 
-    Expected: one sample per car is dropped, and lap 3 is recorded as it would be without it."""
+    Expected: lap 3 holds every sample of both cars, the step back included."""
     await _race(manager, packets, session, track)
     for player_sample, ai_sample in (((1000.0, 16_400), (900.0, 14_950)),
                                      ((1032.2, 16_919), (921.3, 15_304)),
@@ -219,8 +220,32 @@ async def test_lap_time_going_back_with_distance_is_dropped(manager: InjectingTe
                         car(AI, 3, ai_sample[0], lap_time_ms=ai_sample[1]))
     await _lap_data(manager, packets, car(PLAYER, 4, 1.0, lap_time_ms=20), car(AI, 4, 1.0, lap_time_ms=20))
 
-    assert _completed(state, PLAYER) == {3: [(1000.0, 16_400), (1032.2, 16_919), (1033.0, 16_935)]}
-    assert _completed(state, AI) == {3: [(900.0, 14_950), (921.3, 15_304), (922.1, 15_320)]}
+    # Dropped until the recorder kept samples whose timer was set back: it can't tell the two apart
+    assert _completed(state, PLAYER) == {3: [(1000.0, 16_400), (1032.2, 16_919), (1030.3, 16_908), (1033.0, 16_935)]}
+    assert _completed(state, AI) == {3: [(900.0, 14_950), (921.3, 15_304), (919.0, 15_301), (922.1, 15_320)]}
+
+
+@allure.story("Timer going back mid-race")
+@pytest.mark.parametrize("correction", ["large", "small"])
+@title("A car whose lap timer gets a {correction} correction is recorded throughout")
+async def test_timer_correction_is_recorded(manager: InjectingTelemetryManager, packets: Packets, state: SessionState,
+                                            session: SessionType24, track: TrackID, correction: str) -> None:
+    """Race, as in f1_26_mp_austria_race. Online, the game moves another car's lap timer back while it drives on: by
+    5.7 s (car 0 on lap 1, overall frame 9399) or by 7 ms (car 2 on lap 4, overall frame 21844). The car then drives
+    until the timer is past where it was, and crosses onto the next lap.
+
+    Expected: the lap holds every sample, in the order driven."""
+    lap, samples = {
+        "large": (1, [(1190.4, 25_577), (1191.9, 25_594), (1193.3, 19_931), (1194.8, 19_948), (1300.0, 22_600),
+                      (1416.0, 25_601), (3000.0, 60_000)]),
+        "small": (4, [(1196.9, 16_914), (1198.3, 16_930), (1199.6, 16_923), (1201.0, 16_940), (3000.0, 60_000)]),
+    }[correction]
+    await _race(manager, packets, session, track)
+    for distance, lap_time_ms in samples:
+        await _lap_data(manager, packets, car(AI, lap, distance, lap_time_ms=lap_time_ms))
+    await _lap_data(manager, packets, car(AI, lap + 1, 1.0, lap_time_ms=20))
+
+    assert [distance for distance, _ in _completed(state, AI)[lap]] == [distance for distance, _ in samples]
 
 
 @allure.story("Timer going back mid-race")
@@ -244,3 +269,32 @@ async def test_flashback_landing_just_below_an_earlier_timer(
 
     assert _in_progress(state, PLAYER) == (2, [(2000.0, 70_000), (2292.5, 76_634), (2293.4, 76_650),
                                                (2294.3, 76_667)])
+
+
+@allure.story("Timer going back mid-race")
+@pytest.mark.parametrize("landing", ["before", "after"])
+@title("A flashback landing {landing} a timer correction leaves nothing it undid")
+async def test_flashback_around_a_timer_correction(manager: InjectingTelemetryManager, packets: Packets,
+                                                   state: SessionState, session: SessionType24, track: TrackID,
+                                                   landing: str) -> None:
+    """Race, lap 1. The timer is corrected from 25594 ms to 19931 ms at 1193.3 m, as in f1_26_mp_austria_race. The car
+    drives on to 1240 m, then a FLBK lands it at 1100 m, before the correction, or at 1210 m, after it, at a
+    time the timer had also read before the correction. (Constructed: no recording has a flashback on a lap with a
+    correction this large.)
+
+    Expected: the samples past the landing are gone, and the landing and what follows are recorded. Landing after the
+    correction may drop some samples before the landing too."""
+    distance, lap_time_ms = {"before": (1100.0, 23_300), "after": (1210.0, 20_300)}[landing]
+    await _race(manager, packets, session, track)
+    for sample in ((900.0, 19_000), (1000.0, 21_000), (1191.9, 25_594), (1193.3, 19_931), (1220.0, 20_500),
+                   (1240.0, 21_000)):
+        await _lap_data(manager, packets, car(PLAYER, 1, sample[0], lap_time_ms=sample[1]))
+    with allure.step(f"Flashback, landing at {distance} m, {lap_time_ms} ms"):
+        await flashback(manager, packets, car(PLAYER, 1, distance, lap_time_ms=lap_time_ms), UID)
+    await _lap_data(manager, packets, car(PLAYER, 1, distance + 1.0, lap_time_ms=lap_time_ms + 17))
+
+    lap, samples = _in_progress(state, PLAYER)
+    distances = [sample_distance for sample_distance, _ in samples]
+    assert lap == 1
+    assert distances[-2:] == [distance, distance + 1.0]
+    assert max(distances) == distance + 1.0

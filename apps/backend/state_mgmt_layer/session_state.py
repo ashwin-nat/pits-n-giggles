@@ -58,6 +58,12 @@ from lib.subsystem import AsyncSubsystem
 from lib.track_segments_classifier import TrackSegmentsDatabase
 from lib.tyre_wear_extrapolator import TyreWearPerLap
 
+# -------------------------------------- CONSTANTS ---------------------------------------------------------------------
+
+# A lap timer reset just after the line. In recordings the late ones come within 18 m and land at 50 ms or less
+_LATE_TIMER_RESET_MAX_DISTANCE_M = 100
+_LATE_TIMER_RESET_MAX_LANDING_MS = 1000
+
 # -------------------------------------- CLASS DEFINITIONS -------------------------------------------------------------
 
 class SessionState:
@@ -434,8 +440,8 @@ class SessionState:
         return prev.m_lapDistance - lap_data.m_lapDistance <= track_len / 2
 
     def _handleLapBoundaries(self, driver_obj: DataPerDriver, lap_data: LapData) -> None:
-        """Report the lap boundaries the sim's lap number doesn't show, from driver status changes:
-        going into the garage, and out lap -> flying lap. Races have neither, so they're skipped.
+        """Report the lap boundaries the sim's lap number doesn't show: going into the garage, out lap -> flying lap,
+        and the lap timer resetting just after the line. Races don't need them, so they're skipped.
 
         Args:
             driver_obj: Driver object to check
@@ -448,13 +454,31 @@ class SessionState:
         prev = driver_obj.m_packet_copies.m_packet_lap_data  # not replaced with this packet yet
         prev_status = prev.m_driverStatus if prev else None
         status = lap_data.m_driverStatus
-        if status == prev_status:
-            return
         if status == LapData.DriverStatus.IN_GARAGE:
-            driver_obj.onGarageEntry()
+            if prev_status != LapData.DriverStatus.IN_GARAGE:
+                driver_obj.onGarageEntry()
         elif prev_status == LapData.DriverStatus.OUT_LAP and status == LapData.DriverStatus.FLYING_LAP:
             # Flips on the packet that crosses the line
             driver_obj.onLapStart()
+        elif prev and self._isLateTimerReset(prev, lap_data):
+            # Online practice and quali: another car's out lap timer runs on for a few frames into its flying lap.
+            # Without a new start here, the recorder drops the whole lap: its timer stays below the out lap's
+            driver_obj.onLapStart()
+
+    def _isLateTimerReset(self, prev: LapData, lap_data: LapData) -> bool:
+        """Whether a car's lap timer reset between these two packets, with the car already just past the line.
+
+        Args:
+            prev: The car's previous lap data
+            lap_data: Lap data for this packet
+
+        Returns:
+            bool: True if the lap starts at this packet
+        """
+        return (lap_data.m_currentLapNum == prev.m_currentLapNum
+                and lap_data.m_currentLapTimeInMS <= _LATE_TIMER_RESET_MAX_LANDING_MS < prev.m_currentLapTimeInMS
+                and 0 <= prev.m_lapDistance < _LATE_TIMER_RESET_MAX_DISTANCE_M
+                and 0 <= lap_data.m_lapDistance < _LATE_TIMER_RESET_MAX_DISTANCE_M)
 
     def _updateDriverStatus(self,
                             driver_obj: DataPerDriver,

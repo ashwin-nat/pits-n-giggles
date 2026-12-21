@@ -324,7 +324,9 @@ array in a lap has the same length, `num_points`.
 | `frame_id` | The sim's frame counter. Always present from version 3 on, absent before. See below |
 | `<sensor key>` | One per sensor the manifest lists. Always present |
 
-Samples are in the order they were driven, so `lap_time_ms` and `frame_id` never go back within a lap.
+Samples are in the order they were driven, so `frame_id` never goes back within a lap. `lap_time_ms` can: F1 sets a
+car's lap timer back by up to a few seconds, usually at a sector line and mostly online. The car drives on normally
+through it.
 `lap_distance` can repeat or go back, for a car standing still or going backwards. To plot against distance, skip
 the samples that aren't past the furthest one so far. Version 1 and 2 files hold only increasing distances.
 Every lap holds an array for every mandatory channel and every sensor the manifest lists, so the manifest is

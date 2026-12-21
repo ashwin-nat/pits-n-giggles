@@ -229,6 +229,22 @@ def test_recorder_going_backwards_keeps_every_sample():
 
 
 @allure.story("Normal path")
+@allure.title("After the lap timer goes from 90 s to {landing_ms} ms, samples are dropped until it has caught up")
+@pytest.mark.parametrize("landing_ms", [16, 40_000])
+def test_recorder_timer_reset_drops_until_caught_up(landing_ms):
+    """Lap 5 to 5800 m at 90 s. The car then drives on past the line on the same lap number, the timer going to 16 ms
+    or, as on an online in lap crossing it in the pit lane, to 40 s. It climbs back to 80 s, then passes 90 s.
+
+    Expected: nothing is kept until the timer is past 90 s, although at 80 s it is only 10 s behind."""
+    recorder = _recorder()
+    _drive(recorder, [5800.0], lap=5, t0=90_000)
+    for distance, lap_time_ms in ((1.0, landing_ms), (3000.0, 60_000), (4000.0, 80_000), (5000.0, 90_100)):
+        _drive(recorder, [distance], lap=5, t0=lap_time_ms)
+
+    assert _distances(recorder.export().in_progress_lap) == [5800.0, 5000.0]
+
+
+@allure.story("Normal path")
 @allure.title("A sample whose lap timer went back is dropped ({moved} distance)")
 @pytest.mark.parametrize(("moved", "distance"), [("higher", 41.0), ("same", 40.0), ("lower", 30.0)])
 def test_recorder_lap_time_decrease_dropped(moved, distance):

@@ -10,7 +10,9 @@ version they landed in; see the versioning policy in [README.md](README.md).
 - `mandatory_channels` lists every such column of the file, `lap_distance` and `lap_time_ms` always among them.
   Readers take the columns from it and don't assume a fixed set, so a later column needs no version bump.
 - `lap_distance` can repeat or go back within a lap: a car standing still or going backwards is recorded too. Up to
-  version 2 those samples were left out, so it always increased. `lap_time_ms` and `frame_id` never go back.
+  version 2 those samples were left out, so it always increased. `frame_id` never goes back.
+- `lap_time_ms` can go back within a lap: F1 sets a car's lap timer back by up to a few seconds, usually at a
+  sector line and mostly online. Those samples were left out before, until the timer had caught up.
 
 ## Version 2
 

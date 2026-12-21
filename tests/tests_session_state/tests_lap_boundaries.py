@@ -110,6 +110,27 @@ async def test_flying_lap_spawn_waits_for_the_line(player_car: PlayerCar, sessio
     await player_car.drive(FLYING, 2, 0.6)
     assert player_car.completed_laps() == {1: [0.6, 2900.0, 5800.0]}
 
+
+@allure.story("Out lap to flying lap")
+@pytest.mark.parametrize("session", [FP, QUALI])
+@pytest.mark.parametrize("status", [FLYING, IN_LAP])
+@title("A lap whose timer resets a few frames after the line is recorded, {status}")
+async def test_flying_lap_timer_resets_after_the_line(player_car: PlayerCar, session: SessionType24,
+                                                      status: LapData.DriverStatus) -> None:
+    """Practice or quali online, as in f1_26_mp_fp_baku_short (car 8, lap 1, overall frames 14622 to 14626). Another
+    car's lap timer runs through its out lap. The status flips to FLYING_LAP at 1.1 m with the timer at 249010 ms, and
+    the timer only resets four frames later, at 7.2 m. The car then finishes the lap. The status can also go straight
+    to IN_LAP (f1_25_mp_coop_quali_australia, car 5, lap 2, overall frame 40207).
+
+    Expected: the stored lap holds the samples from the reset on, and nothing before it."""
+    await player_car.session(session)
+    await player_car.drive_timed(OUT_LAP, 1, (-2900.0, 180_000), (-1.2, 248_990))
+    await player_car.drive_timed(status, 1, (1.1, 249_010), (5.7, 249_060))
+    await player_car.drive_timed(status, 1, (7.2, 16), (1500.0, 30_000), (3300.0, 60_000))
+    await player_car.drive_timed(status, 2, (7.5, 16))
+
+    assert player_car.completed_laps() == {1: [7.2, 1500.0, 3300.0]}
+
 # ------------------------- IN LAPS ------------------------------------------------------------------------------------
 
 @allure.story("In laps")
