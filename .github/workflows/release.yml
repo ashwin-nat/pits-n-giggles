@@ -17,6 +17,8 @@
 #
 # The workflow will:
 #   - Auto-detect the single existing draft release (fails loudly if 0 or >1).
+#   - Check that the pngt packages on PyPI and npm can read the lap telemetry files
+#     this version writes. Publish them first if they can't.
 #   - Check out the exact tagged commit.
 #   - Verify meta/meta.py version matches the release tag (safety guard).
 #   - Build Windows (.exe) and macOS (.zip of .app) artifacts in parallel.
@@ -114,11 +116,58 @@ jobs:
           echo "Targeting draft release: $TAG (id=$ID)"
 
   # ───────────────────────────────────────────────────────────────────────────
-  # 2. Build on Windows and macOS in parallel.
+  # 2. The pngt packages people install must read the .pngt files this app writes.
+  # ───────────────────────────────────────────────────────────────────────────
+  pngt-published:
+    name: Published pngt packages
+    needs: find-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.find-release.outputs.tag }}
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Python package on PyPI
+        env:
+          PNGT_MODULE: pngt
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install pngt pytest allure-pytest
+          "$RUNNER_TEMP/venv/bin/python" -m pytest tests/tests_pngt_sample_data.py \
+            --noconftest -o addopts="" -p no:cacheprovider -q \
+            || { echo "::error::The pngt on PyPI fails this version's sample data. Publish pngt-py first."; exit 1; }
+
+      # The test imports ../src, so src/ is replaced by the installed package. package.json goes too: it has
+      # the package's own name, which would resolve to this folder
+      - name: TypeScript package on npm
+        if: ${{ !cancelled() }}    # report both packages, not just the first to fail
+        working-directory: lib-ts/pngt
+        run: |
+          rm -rf src package.json pnpm-lock.yaml
+          npm init -y >/dev/null
+          npm pkg set type=module
+          npm install --no-audit --no-fund @pits_n_giggles/pngt@latest tsx fflate@^0.8
+          npm ls @pits_n_giggles/pngt
+          mkdir src
+          echo 'export * from "@pits_n_giggles/pngt";' > src/index.js
+          echo 'export * from "@pits_n_giggles/pngt/node";' > src/node.js
+          npx tsx --test tests/sampleData.test.ts \
+            || { echo "::error::The pngt on npm fails this version's sample data. Publish pngt-js first."; exit 1; }
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 3. Build on Windows and macOS in parallel.
   # ───────────────────────────────────────────────────────────────────────────
   build:
     name: Build (${{ matrix.os }})
-    needs: find-release
+    needs: [find-release, pngt-published]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false   # let both OSes finish so both smoke reports upload
@@ -241,7 +290,7 @@ jobs:
           retention-days: 1
 
   # ───────────────────────────────────────────────────────────────────────────
-  # 3. Collect artifacts, checksum, wipe old assets, upload to draft release.
+  # 4. Collect artifacts, checksum, wipe old assets, upload to draft release.
   # ───────────────────────────────────────────────────────────────────────────
   upload-assets:
     name: Upload assets to draft release
@@ -296,7 +345,7 @@ jobs:
           echo "All files uploaded to draft release $RELEASE_TAG"
 
   # ───────────────────────────────────────────────────────────────────────────
-  # 4. Scan the release binaries with VirusTotal. The binaries are downloaded and
+  # 5. Scan the release binaries with VirusTotal. The binaries are downloaded and
   #    uploaded to VT so every engine sees the actual file bytes. Fails the job
   #    (and blocks publish-release) when an engine outside KNOWN_FP_ENGINES flags
   #    a binary, or when the total reaches MAX_DETECTIONS.
@@ -553,7 +602,7 @@ jobs:
           exit "$FAILED"
 
   # ───────────────────────────────────────────────────────────────────────────
-  # 5. Publish the draft release. Runs once the VirusTotal scan job completes
+  # 6. Publish the draft release. Runs once the VirusTotal scan job completes
   #    (continue-on-error means it no longer has to pass — see that job).
   # ───────────────────────────────────────────────────────────────────────────
   publish-release:

@@ -31,7 +31,7 @@ from .base_receiver import TelemetryTransport
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
 # About 20 s of F1 packets at 60 Hz (~400 KB/s); the Windows default (64 KB) overflows in ~150 ms.
-# Windows takes it as is; 8 MB is also the macOS cap (kern.ipc.maxsockbuf), which silently clamps anything larger.
+# Windows takes it as is; macOS silently clamps to a system-dependent limit (kern.ipc.maxsockbuf).
 SOCKET_RECV_BUFFER_BYTES = 8 * 1024 * 1024
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------

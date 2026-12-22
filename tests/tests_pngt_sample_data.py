@@ -46,7 +46,7 @@ EXPECTED = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in 
 READABLE = [name for name, expected in EXPECTED.items() if "error" not in expected]
 REJECTED = [name for name, expected in EXPECTED.items() if "error" in expected]
 WITH_LAPS = [name for name in READABLE if EXPECTED[name].get("telemetry")]
-MANDATORY_KEYS = ("lap_distance", "lap_time_ms")
+COLUMNS = ("lap_distance", "lap_time_ms", "frame_id")  # What a lap holds besides sensors. frame_id from v3 on
 
 pytestmark = [allure.epic("Lap telemetry recording"), allure.feature(".pngt sample data")]
 
@@ -61,6 +61,22 @@ def _assert_same(actual, expected) -> None:
     assert json.dumps(actual, sort_keys=True, indent=1) == json.dumps(expected, sort_keys=True, indent=1)
 
 
+def _assert_fields(actual, expected) -> None:
+    """_assert_same(), where a field expected doesn't mention must be null."""
+    _assert_same(_without_new_nulls(actual, expected), expected)
+
+
+def _without_new_nulls(actual, expected):
+    """actual without the null fields expected doesn't mention: ones added to the format after a frozen case was
+    written. Any other value of such a field stays, so comparing with expected fails."""
+    if isinstance(actual, dict) and isinstance(expected, dict):
+        return {key: _without_new_nulls(value, expected.get(key)) for key, value in actual.items()
+                if value is not None or key in expected}
+    if isinstance(actual, (list, tuple)) and isinstance(expected, list) and len(actual) == len(expected):
+        return [_without_new_nulls(a, e) for a, e in zip(actual, expected)]
+    return actual
+
+
 def _session_view(session: pngt.Session) -> dict:
     view = dataclasses.asdict(session)
     view["session_uid"] = str(view["session_uid"])
@@ -72,8 +88,11 @@ def _lap_ids(case: str) -> list[tuple[int, int]]:
 
 
 def _all_arrays(f: pngt.PngtFile, lap: pngt.Lap) -> dict[str, np.ndarray]:
-    """Every array of the lap by key: the two every lap has, then the file's sensors."""
-    return {key: lap.get_sensor(key) for key in (*MANDATORY_KEYS, *f.sensors)}
+    """Every array of the lap by key: its columns, without frame_id if the file has none, then the file's sensors."""
+    arrays = {key: lap.get_sensor(key) for key in (*COLUMNS, *f.sensors)}
+    if arrays["frame_id"] is None:
+        del arrays["frame_id"]
+    return arrays
 
 
 def _row(lap: pngt.Lap) -> dict:
@@ -104,6 +123,7 @@ def _corrupt_copy(case: str, dest: Path, entry: str) -> Path:
 def _assert_arrays(decoded: dict[str, np.ndarray], expected: dict) -> None:
     assert set(decoded) == set(expected)
     for key, arrays in expected.items():
+        assert decoded[key] is not None, key
         want = np.array([np.nan if v is None else v for v in arrays["values"]], dtype=np.float32)
         assert decoded[key].dtype == np.float32, key
         np.testing.assert_array_equal(decoded[key], want, err_msg=key)
@@ -123,10 +143,11 @@ def test_reads_case(case: str) -> None:
     data, and for lap telemetry the version, session, sensors, drivers, each driver's laps and every array of every
     lap.
 
-    Expected: each matches the case's expected.json, arrays value for value after rounding to float32."""
+    Expected: each matches the case's expected.json, arrays value for value after rounding to float32. A field or
+    array expected.json doesn't mention is None."""
     expected = EXPECTED[case]
     with pngt.open(_path(case)) as f:
-        _assert_same(dataclasses.asdict(f.contents), expected["contents"])
+        _assert_fields(dataclasses.asdict(f.contents), expected["contents"])
         _assert_same(f.session_data(), expected["session_data"])
         if not f.contents.lap_telemetry:
             with pytest.raises(pngt.SectionNotPresentError):
@@ -134,15 +155,17 @@ def test_reads_case(case: str) -> None:
             return
 
         assert f.version == expected["version"]
-        _assert_same(_session_view(f.session), expected["session"])
-        _assert_same({key: {"label": s.label, "unit": s.unit, "type": s.type.value, "should_display": s.should_display,
-                            "range": s.range} for key, s in f.sensors.items()}, expected["sensors"])
-        _assert_same([dataclasses.asdict(d) for d in f.drivers], expected["drivers"])
+        _assert_fields(_session_view(f.session), expected["session"])
+        _assert_fields({key: {"label": s.label, "unit": s.unit, "type": s.type.value, "should_display": s.should_display,
+                              "range": s.range} for key, s in f.sensors.items()}, expected["sensors"])
+        _assert_fields([dataclasses.asdict(d) for d in f.drivers], expected["drivers"])
         for driver, laps in expected["laps"].items():
-            _assert_same([dataclasses.asdict(lap) for lap in f.laps(int(driver))], laps)
+            _assert_fields([dataclasses.asdict(lap) for lap in f.laps(int(driver))], laps)
         for lap_id, arrays in expected["telemetry"].items():
             driver, lap = map(int, lap_id.split("/"))
-            _assert_arrays(_all_arrays(f, f.lap(driver, lap)), arrays)
+            row = f.lap(driver, lap)
+            # A column no reader knows yet is only read when asked for, by the key expected.json names
+            _assert_arrays({**{key: row.get_sensor(key) for key in arrays}, **_all_arrays(f, row)}, arrays)
 
 
 @allure.story("Rejected files")
@@ -233,19 +256,72 @@ def test_driver_folder_without_lap_files(tmp_path: Path) -> None:
 
 
 @allure.story("Sensors")
-@allure.title("Every lap holds every sensor and the two mandatory keys, num_points long, on {case}")
+@allure.title("Every lap holds every sensor and the columns of its version, num_points long, on {case}")
 @pytest.mark.parametrize("case", WITH_LAPS)
 def test_every_lap_holds_every_sensor(case: str) -> None:
-    """Read lap_distance, lap_time_ms and each key of f.sensors from every lap.
+    """Read lap_distance, lap_time_ms, frame_id where the file has it, and each key of f.sensors from every lap.
 
-    Expected: each is a float32 array of the lap's num_points samples. f.sensors doesn't list the two mandatory
-    keys."""
+    Expected: each is a float32 array of the lap's num_points samples. f.sensors lists none of the first three."""
     with pngt.open(_path(case)) as f:
-        assert not set(MANDATORY_KEYS) & set(f.sensors)
+        assert not set(COLUMNS) & set(f.sensors)
         for driver, lap_number in _lap_ids(case):
             lap = f.lap(driver, lap_number)
             for key, values in _all_arrays(f, lap).items():
                 assert values.dtype == np.float32 and values.shape == (lap.num_points,), key
+
+
+@allure.story("Columns")
+@allure.title("frame_id on {case}: {frames}")
+@pytest.mark.parametrize(("case", "frames"), [
+    ("same_lap_v1", None),
+    ("same_lap_v2", None),
+    ("v3_without_frame_id", None),
+    ("v3_session", [1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007]),
+])
+def test_frame_id(case: str, frames: list) -> None:
+    """Read frame_id from driver 0's lap 1 of a version 1 and a version 2 file, a version 3 file without the column,
+    and an ordinary version 3 file.
+
+    Expected: None in the first three, and the recorded frames in the last, as whole numbers."""
+    with pngt.open(_path(case)) as f:
+        read = f.lap(0, 1).get_sensor("frame_id")
+    assert (None if read is None else read.tolist()) == frames
+
+
+@allure.story("Columns")
+@allure.title("frame_id lines up the samples of two drivers")
+def test_frame_id_is_shared_by_drivers() -> None:
+    """Read frame_id and lap_distance from lap 1 of drivers 0 and 1 of v3_session, who drove it in the same frames.
+
+    Expected: the same frames in both laps, at each driver's own distances."""
+    with pngt.open(_path("v3_session")) as f:
+        first, second = f.lap(0, 1), f.lap(1, 1)
+        assert first.get_sensor("frame_id").tolist() == second.get_sensor("frame_id").tolist()
+        assert first.get_sensor("lap_distance").tolist() != second.get_sensor("lap_distance").tolist()
+
+
+@allure.story("Columns")
+@allure.title("A column no reader knows yet can be read, and is not listed as a sensor")
+def test_unknown_column_is_readable() -> None:
+    """Open v3_unknown_hidden_column, whose manifest lists later_column in mandatory_channels.
+
+    Expected: the file opens, get_sensor("later_column") returns its values, and f.sensors doesn't list it."""
+    with pngt.open(_path("v3_unknown_hidden_column")) as f:
+        assert "later_column" not in f.sensors
+        assert f.lap(0, 1).get_sensor("later_column").tolist() == [20.0, 20.5, 21.0, 21.5, 22.0, 22.5, 23.0, 23.5]
+
+
+@allure.story("Sample data")
+@allure.title("A field expected.json doesn't mention must be null: {value}")
+@pytest.mark.parametrize(("value", "passes"), [(None, True), (0, False), (False, False), ("rain", False)])
+def test_unmentioned_field_must_be_null(value, passes: bool) -> None:
+    """Compare a lap with an extra `weather` field, at the top and nested in a list, with an expectation that
+    doesn't mention it.
+
+    Expected: equal only when the extra field is None. 0 and False are real values, so they fail."""
+    actual = {"lap_number": 1, "weather": value, "parts": [{"id": 2, "weather": value}]}
+    expected = {"lap_number": 1, "parts": [{"id": 2}]}
+    assert (_without_new_nulls(actual, expected) == expected) is passes
 
 
 @allure.story("Sensors")

@@ -31,10 +31,11 @@ import numpy as np
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
-# The two arrays every lap holds, defined by the format; sensor keys are the recording app's
+# The arrays every lap holds, defined by the format; sensor keys are the recording app's
 LAP_DISTANCE = "lap_distance"
 LAP_TIME_MS = "lap_time_ms"
-MANDATORY_TELEMETRY_KEYS = (LAP_DISTANCE, LAP_TIME_MS)
+FRAME_ID = "frame_id"
+MANDATORY_TELEMETRY_KEYS = (LAP_DISTANCE, LAP_TIME_MS, FRAME_ID)
 SESSION_DATA_DIR = "session_data"
 INT32_MAX = 2**31 - 1
 ENCODING_ORDERS = (0, 1, 2)
@@ -48,7 +49,7 @@ class SensorType(Enum):
 
 @dataclass(frozen=True)
 class SensorEncoding:
-    """How a v2 file stores an array: round(v / scale), differenced `order` times (0, 1 or 2), in the
+    """How a file stores an array, from v2 on: round(v / scale), differenced `order` times (0, 1 or 2), in the
     narrowest of |i1, <i2, <i4 that holds the lap. Decoded values are within scale / 2 of the original."""
     scale: float
     order: int
@@ -67,10 +68,11 @@ class SensorEncoding:
 # Read for every array of a v1 file, whose manifest has no encodings: the identity on its stored f32
 DEFAULT_ENCODING = SensorEncoding(scale=1, order=0)
 
-# How v2 stores the two mandatory columns, which are not sensors
+# How the mandatory columns, which are not sensors, are stored
 MANDATORY_TELEMETRY_ENCODINGS = {
     LAP_DISTANCE: SensorEncoding(scale=0.01, order=2),
     LAP_TIME_MS: SensorEncoding(scale=1, order=1),
+    FRAME_ID: SensorEncoding(scale=1, order=1),
 }
 
 @dataclass(frozen=True)
@@ -79,8 +81,8 @@ class Sensor:
     given, is the sensor's known-fixed (min, max) -- e.g. throttle/brake are 0-100 -- and
     is a hint for viewers (axis scaling); it is not enforced against recorded values.
 
-    `encoding` is how a v2 file stores the sensor. A v1 file stores every sensor as float32 and reads
-    back with DEFAULT_ENCODING."""
+    `encoding` is how the file stores the sensor, from v2 on. A v1 file stores every sensor as float32 and
+    reads back with DEFAULT_ENCODING."""
     key: str
     label: str
     unit: str

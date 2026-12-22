@@ -118,6 +118,7 @@ def _lap(lap_number, lap_time_ms, valid, tyre_compound, tyre_laps, pit_in_lap, p
         telemetry={
             "lap_distance": distances,
             "lap_time_ms": [i * 17.0 for i in range(len(distances))],
+            "frame_id": list(range(5000, 5000 + len(distances))),
             "widget_speed": speeds,
             "gizmo_state": states,
             "gizmo.left.temp": temps,
@@ -138,6 +139,16 @@ def sample_driver_data():
     return {
         1: DriverExportData(driver_index=1, completed_laps=[lap1, lap2], in_progress_lap=in_progress),
     }
+
+
+SAMPLE_DIR = Path(__file__).resolve().parent / "pngt_sample_data"
+
+
+def _sample_copy(case, dest):
+    """A writable copy of a sample file. The v1 and v2 ones stand in for older files, which the library no longer
+    writes."""
+    dest.write_bytes((SAMPLE_DIR / f"{case}.pngt").read_bytes())
+    return dest
 
 
 def _rebuild_zip(src_path, dst_path, patch_entry=None):
@@ -164,27 +175,20 @@ def _strip_entry(src_path, dst_path, name_to_remove):
 # Round trip
 # ----------------------------------------------------------------------------------------------------------------------
 
-def _as_v1(sensors):
-    """What a v1 file reads back for these sensors: its manifest holds no encodings."""
-    return [dataclasses.replace(sensor, encoding=DEFAULT_ENCODING) for sensor in sensors]
-
-
 @allure.story("Round trip")
-@allure.title("Everything written reads back (format version {format_version})")
-@pytest.mark.parametrize("format_version", [1, 2])
-def test_round_trip(tmp_path, format_version):
+@allure.title("Everything written reads back")
+def test_round_trip(tmp_path):
     """Write a two-driver session (one restricted) with two completed laps and an in-progress lap, then read
     the session, drivers, sensors, laps and telemetry back.
 
-    Expected: every value written comes back, NaN included. Sensors carry their encodings in v2 and
-    DEFAULT_ENCODING in v1. Pit flags are the written ones in v2 and None in v1."""
+    Expected: every value written comes back, NaN, frame_id, the sensors' encodings and the pit flags included."""
     session = sample_session()
     sensors = sample_sensors()
     drivers = sample_drivers()
     driver_data = sample_driver_data()
     dest = tmp_path / "session.pngt"
 
-    result = write_session(dest, session, sensors, drivers, driver_data, format_version=format_version)
+    result = write_session(dest, session, sensors, drivers, driver_data)
     assert result == dest
 
     parsed = read_session(dest)
@@ -199,7 +203,7 @@ def test_round_trip(tmp_path, format_version):
     assert parsed.session.track == session.track
     assert parsed.session.laps == SessionLaps(  # driver 1's 2 completed + 1 in-progress lap; driver 2 has none
         count=3, session_best=SessionBest(driver_index=1, lap_number=2, lap_time_ms=90000))
-    assert parsed.sensors == (sensors if format_version == 2 else _as_v1(sensors))
+    assert parsed.sensors == sensors
     assert [d.driver_index for d in parsed.drivers] == [1, 2]
     assert parsed.drivers[0].is_telemetry_public is True
     assert parsed.drivers[1].is_telemetry_public is False
@@ -214,11 +218,12 @@ def test_round_trip(tmp_path, format_version):
     assert laps[1].is_good is True  # fastest valid lap, auto-marked
     assert laps[2].num_points == 2  # in-progress
     assert laps[2].is_good is False
-    pit_flags = [(lap.pit_in_lap, lap.pit_out_lap) for lap in laps]
-    assert pit_flags == ([(False, True), (False, False), (False, False)] if format_version == 2 else [(None, None)] * 3)
+    assert [(lap.pit_in_lap, lap.pit_out_lap) for lap in laps] == [(False, True), (False, False), (False, False)]
 
     telemetry1 = read_lap_telemetry(dest, 1, 1)
-    assert set(telemetry1.keys()) == {"lap_distance", "lap_time_ms", "widget_speed", "gizmo_state", "gizmo.left.temp"}
+    assert set(telemetry1.keys()) == {"lap_distance", "lap_time_ms", "frame_id", "widget_speed", "gizmo_state",
+                                      "gizmo.left.temp"}
+    assert telemetry1["frame_id"].tolist() == [5000, 5001, 5002, 5003]
     assert telemetry1["lap_distance"].dtype == np.float32
     np.testing.assert_allclose(telemetry1["lap_distance"], [0.0, 100.0, 200.0, 300.0])
     assert telemetry1["widget_speed"].dtype == np.float32
@@ -265,9 +270,9 @@ def test_rejects_wrong_format(tmp_path):
 
 @allure.story("header.json validation")
 @allure.title("A header version this reader doesn't know is rejected (version {version})")
-@pytest.mark.parametrize("version", [0, 3, True, "2"])
+@pytest.mark.parametrize("version", [0, 4, True, "2"])
 def test_rejects_wrong_version(tmp_path, version):
-    """A header naming a version outside 1 and 2 (a future one, a bool, a string) is read.
+    """A header naming a version outside 1 to 3 (a future one, a bool, a string) is read.
 
     Expected: UnsupportedVersionError before anything else is parsed."""
     dest = tmp_path / "wrong_version.pngt"
@@ -323,25 +328,38 @@ def test_rejects_corrupt_zip_discovered_after_open(tmp_path, monkeypatch):
 # ----------------------------------------------------------------------------------------------------------------------
 
 @allure.story("manifest.json validation")
-@allure.title("The manifest's sensors and encodings read back (format version {format_version})")
-@pytest.mark.parametrize("format_version", [1, 2])
-def test_read_session_returns_sensor_registry(tmp_path, format_version):
+@allure.title("The manifest's sensors and encodings read back")
+def test_read_session_returns_sensor_registry(tmp_path):
     """Write sensors with non-default encodings, then read the manifest back through read_session() and
     read_manifest().
 
-    Expected: v2 returns the sensors as written, encodings included, and the mandatory columns'
-    encodings. v1 returns the same sensors with DEFAULT_ENCODING, for the mandatory columns too."""
+    Expected: the sensors as written, encodings included, and the encodings of the three mandatory columns."""
     sensors = sample_sensors()
     dest = tmp_path / "session.pngt"
-    write_session(dest, sample_session(), sensors, sample_drivers(), sample_driver_data(),
-                  format_version=format_version)
+    write_session(dest, sample_session(), sensors, sample_drivers(), sample_driver_data())
 
-    expected = sensors if format_version == 2 else _as_v1(sensors)
-    assert read_session(dest).sensors == expected
+    assert read_session(dest).sensors == sensors
     manifest = read_manifest(dest)
-    assert (manifest.version, manifest.sensors) == (format_version, {sensor.key: sensor for sensor in expected})
-    assert manifest.mandatory_encodings == (MANDATORY_TELEMETRY_ENCODINGS if format_version == 2
-                                            else dict.fromkeys(MANDATORY_TELEMETRY_ENCODINGS, DEFAULT_ENCODING))
+    assert (manifest.version, manifest.sensors) == (3, {sensor.key: sensor for sensor in sensors})
+    assert manifest.mandatory_encodings == MANDATORY_TELEMETRY_ENCODINGS
+    assert list(manifest.mandatory_encodings) == ["lap_distance", "lap_time_ms", "frame_id"]
+
+
+@allure.story("manifest.json validation")
+@allure.title("A version {version} file's manifest has no frame_id")
+@pytest.mark.parametrize("version", [1, 2])
+def test_older_manifest_has_no_frame_id(version):
+    """Read the manifest of a version 1 and a version 2 sample file.
+
+    Expected: the mandatory columns are lap_distance and lap_time_ms only. Version 1 reads DEFAULT_ENCODING for
+    them and for every sensor; version 2 reads the encodings the file holds."""
+    manifest = read_manifest(SAMPLE_DIR / f"same_lap_v{version}.pngt")
+    assert manifest.version == version
+    assert manifest.mandatory_encodings == {
+        key: DEFAULT_ENCODING if version == 1 else MANDATORY_TELEMETRY_ENCODINGS[key]
+        for key in ("lap_distance", "lap_time_ms")}
+    assert {sensor.encoding == DEFAULT_ENCODING for sensor in manifest.sensors.values()} == (
+        {True} if version == 1 else {True, False})
 
 
 @allure.story("manifest.json validation")
@@ -559,22 +577,20 @@ def test_restricted_driver_has_no_folder(tmp_path):
 # ----------------------------------------------------------------------------------------------------------------------
 
 @allure.story("Lap decoding")
-@allure.title("A lap array the manifest doesn't list is rejected (format version {format_version})")
-@pytest.mark.parametrize("format_version", [1, 2])
-def test_lap_array_without_manifest_entry_raises(tmp_path, format_version):
+@allure.title("A lap array the manifest doesn't list is rejected")
+def test_lap_array_without_manifest_entry_raises(tmp_path):
     """Add a `future_sensor` array to lap 1's .npz that manifest.json doesn't list, then read the lap.
 
-    Expected: CorruptedTelemetryError, in v1 as in v2."""
+    Expected: CorruptedTelemetryError naming it."""
     dest = tmp_path / "session.pngt"
-    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
-                  format_version=format_version)
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
 
     def patch_lap1_npz(name, data):
         if name != "drivers/01/lap_001.npz":
             return data
         with np.load(BytesIO(data)) as npz:
             arrays = {arr_name: npz[arr_name] for arr_name in npz.files}
-        arrays["future_sensor"] = np.array([1, 2, 3, 4], dtype="<i2" if format_version == 2 else "<f4")
+        arrays["future_sensor"] = np.array([1, 2, 3, 4], dtype="<i2")
         buf = BytesIO()
         np.savez(buf, **arrays)
         return buf.getvalue()
@@ -587,11 +603,11 @@ def test_lap_array_without_manifest_entry_raises(tmp_path, format_version):
 
 
 @allure.story("Lap keys")
-@allure.title("A lap holds exactly the manifest's sensors plus lap_distance and lap_time_ms")
+@allure.title("A lap holds exactly the manifest's sensors plus lap_distance, lap_time_ms and frame_id")
 def test_lap_keys_are_manifest_sensors_and_mandatory(tmp_path):
     """Write a file whose manifest lists one sensor, widget_speed, and read its one lap back.
 
-    Expected: the lap's arrays are lap_distance, lap_time_ms and widget_speed, nothing else."""
+    Expected: the lap's arrays are lap_distance, lap_time_ms, frame_id and widget_speed, nothing else."""
     sensors = [Sensor(key="widget_speed", label="Widget Speed", unit="u/s", type=SensorType.CONTINUOUS,
                       encoding=SensorEncoding(scale=0.01, order=1))]
     drivers = sample_drivers()
@@ -600,14 +616,15 @@ def test_lap_keys_are_manifest_sensors_and_mandatory(tmp_path):
             lap_number=1, lap_time_ms=95000, valid=True, tyre_compound="Medium", tyre_laps=1,
             pit_in_lap=False, pit_out_lap=True, ers_harvest_limit_j=None,
         ),
-        telemetry={"lap_distance": [0.0, 100.0], "lap_time_ms": [0.0, 17.0], "widget_speed": [100.0, 150.0]},
+        telemetry={"lap_distance": [0.0, 100.0], "lap_time_ms": [0.0, 17.0], "frame_id": [0, 1],
+                   "widget_speed": [100.0, 150.0]},
     )
     driver_data = {1: DriverExportData(driver_index=1, completed_laps=[lap], in_progress_lap=None)}
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sensors, drivers, driver_data)
 
     telemetry = read_lap_telemetry(dest, 1, 1)
-    assert set(telemetry.keys()) == {"lap_distance", "lap_time_ms", "widget_speed"}
+    assert set(telemetry.keys()) == {"lap_distance", "lap_time_ms", "frame_id", "widget_speed"}
 
 
 @allure.story("Forward compatibility")
@@ -736,9 +753,9 @@ def test_write_session_rejects_unregistered_sensor_key(tmp_path):
 
 @allure.story("Write validation")
 @allure.title("write_session() rejects a lap without the {key} array")
-@pytest.mark.parametrize("key", ["widget_speed", "gizmo.left.temp", "lap_time_ms"])
+@pytest.mark.parametrize("key", ["widget_speed", "gizmo.left.temp", "lap_time_ms", "frame_id"])
 def test_write_session_rejects_lap_missing_a_key(tmp_path, key):
-    """Write a session whose first lap lacks one array: a registered sensor, or lap_time_ms.
+    """Write a session whose first lap lacks one array: a registered sensor, lap_time_ms or frame_id.
 
     Expected: ValueError naming the key, and no file, since readers rely on every lap holding every sensor."""
     driver_data = sample_driver_data()
@@ -1101,21 +1118,21 @@ _MUTATIONS = {
 
 
 @allure.story("Archive edits")
-@allure.title("{op} keeps the manifest and every remaining lap byte for byte (format version {format_version})")
-@pytest.mark.parametrize("format_version", [1, 2])
+@allure.title("{op} keeps the version, the manifest and every remaining lap byte for byte (version {version})")
+@pytest.mark.parametrize(("version", "case"), [
+    (1, "restricted_driver"), (2, "lap_row_without_telemetry"), (3, "v3_session")])
 @pytest.mark.parametrize("op", list(_MUTATIONS))
-def test_mutation_keeps_laps_and_manifest_byte_identical(tmp_path, op, format_version):
-    """Write the sample session, then delete lap 1, mark lap 1 good or rename the session.
+def test_mutation_keeps_laps_and_manifest_byte_identical(tmp_path, op, version, case):
+    """Take a sample file of each version, then delete driver 1's lap 1, mark it good or rename the session.
 
-    Expected: the header, manifest (encodings included) and every lap .npz left in the file are
-    the bytes written; the laps still decode to what they did before."""
-    dest = tmp_path / "session.pngt"
-    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
-                  format_version=format_version)
+    Expected: the header (version included), manifest (encodings included) and every lap .npz left in the
+    file are the bytes it had; the laps still decode to what they did before."""
+    dest = _sample_copy(case, tmp_path / "session.pngt")
+    assert read_manifest(dest).version == version
     with zipfile.ZipFile(dest) as zf:
         before = {name: zf.read(name) for name in zf.namelist()
                   if name.endswith(".npz") or name in ("header.json", "manifest.json")}
-    decoded_before = {n: read_lap_telemetry(dest, 1, n) for n in (2, 3)}
+    decoded_before = read_lap_telemetry(dest, 0, 2)
 
     _MUTATIONS[op](dest)
 
@@ -1123,8 +1140,9 @@ def test_mutation_keeps_laps_and_manifest_byte_identical(tmp_path, op, format_ve
         after = {name: zf.read(name) for name in zf.namelist() if name in before}
     deleted = {"drivers/01/lap_001.npz"} if op == "delete_laps" else set()
     assert after == {name: data for name, data in before.items() if name not in deleted}
-    for n, expected in decoded_before.items():
-        assert all(np.array_equal(read_lap_telemetry(dest, 1, n)[k], v, equal_nan=True) for k, v in expected.items())
+    decoded = read_lap_telemetry(dest, 0, 2)
+    assert decoded.keys() == decoded_before.keys()
+    assert all(np.array_equal(decoded[key], values, equal_nan=True) for key, values in decoded_before.items())
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -1148,11 +1166,11 @@ def _header(path):
 def test_lap_only_header_lists_null_session_data(tmp_path):
     """Write the sample session with no session data.
 
-    Expected: a version 2 header naming the lap telemetry paths, with session_data null."""
+    Expected: a version 3 header naming the lap telemetry paths, with session_data null."""
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
     assert _header(dest) == {
-        "format": "pngt", "version": 2,
+        "format": "pngt", "version": 3,
         "contents": {"lap_telemetry": DEFAULT_PATHS, "session_data": None},
     }
 
@@ -1162,14 +1180,14 @@ def test_lap_only_header_lists_null_session_data(tmp_path):
 def test_write_session_with_session_data_lists_both_sections(tmp_path):
     """Write the sample session with session data.
 
-    Expected: a version 2 header naming both sections, the session data stored as given, and the
+    Expected: a version 3 header naming both sections, the session data stored as given, and the
     lap telemetry still readable."""
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
                   session_data=SESSION_DATA)
 
     assert _header(dest) == {
-        "format": "pngt", "version": 2,
+        "format": "pngt", "version": 3,
         "contents": {
             "lap_telemetry": DEFAULT_PATHS,
             "session_data": {"path": SESSION_DATA.entry_name},
@@ -1186,7 +1204,7 @@ def test_write_session_with_session_data_lists_both_sections(tmp_path):
 def test_session_data_only_container_has_two_entries(tmp_path):
     """Write a container with session data and no lap telemetry.
 
-    Expected: two entries, a version 2 header with lap_telemetry null, the payload stored as given."""
+    Expected: two entries, a version 3 header with lap_telemetry null, the payload stored as given."""
     dest = tmp_path / "session.pngt"
     write_session_data_only(dest, SESSION_DATA)
 
@@ -1194,7 +1212,7 @@ def test_session_data_only_container_has_two_entries(tmp_path):
         assert set(zf.namelist()) == {"header.json", SESSION_DATA.entry_name}
         assert zf.read(SESSION_DATA.entry_name) == SESSION_DATA.payload
     assert _header(dest) == {
-        "format": "pngt", "version": 2,
+        "format": "pngt", "version": 3,
         "contents": {"lap_telemetry": None, "session_data": {"path": SESSION_DATA.entry_name}},
     }
 
@@ -1486,7 +1504,7 @@ def test_write_persists_standing_start(tmp_path):
             metadata=LapMetadata(lap_number=number, lap_time_ms=95000, valid=True, tyre_compound="Soft",
                                  tyre_laps=0, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None,
                                  standing_start=standing_start),
-            telemetry={"lap_distance": distances, "lap_time_ms": times})
+            telemetry={"lap_distance": distances, "lap_time_ms": times, "frame_id": list(range(len(times)))})
 
     grid = lap(1, [160.0, 160.5, 2000.0, 4000.0, 4381.0], [0.0, 300.0, 30000.0, 60000.0, 94990.0], True)
     flying = lap(2, [0.5, 2000.0, 4000.0, 4381.0], [10.0, 30000.0, 60000.0, 94990.0], False)
@@ -1562,7 +1580,7 @@ def test_valid_is_written_as_a_bool(tmp_path, valid):
     lap = CompletedLap(
         metadata=LapMetadata(lap_number=1, lap_time_ms=95000, valid=valid, tyre_compound="Medium", tyre_laps=1,
                              pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None),
-        telemetry={"lap_distance": [0.0, 100.0], "lap_time_ms": [0.0, 1000.0]},
+        telemetry={"lap_distance": [0.0, 100.0], "lap_time_ms": [0.0, 1000.0], "frame_id": [0, 60]},
     )
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), [], sample_drivers(),
@@ -1574,7 +1592,7 @@ def test_valid_is_written_as_a_bool(tmp_path, valid):
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-# v2 encoding
+# Encoding
 # ----------------------------------------------------------------------------------------------------------------------
 
 def _sensor(key, scale, order):
@@ -1582,26 +1600,23 @@ def _sensor(key, scale, order):
                         encoding=SensorEncoding(scale=scale, order=order))
 
 
-def _write_one_lap(path, telemetry, sensors, format_version=2):
-    """A one-driver session whose only lap holds `telemetry`."""
+def _write_one_lap(path, telemetry, sensors):
+    """A one-driver session whose only lap holds `telemetry`, with a frame_id counting up from 0 if it has none."""
+    telemetry = {"frame_id": range(len(telemetry["lap_distance"])), **telemetry}
     lap = CompletedLap(
         metadata=LapMetadata(lap_number=1, lap_time_ms=90000, valid=True, tyre_compound="Soft", tyre_laps=1,
                              pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None),
         telemetry=telemetry,
     )
     return write_session(path, sample_session(), sensors, sample_drivers(),
-                         {1: DriverExportData(driver_index=1, completed_laps=[lap])}, format_version=format_version)
+                         {1: DriverExportData(driver_index=1, completed_laps=[lap])})
 
 
-def _lap_bytes(path, lap_number):
-    """Driver 1's lap_number .npz entry, as stored."""
+def _stored(path, driver_index=1):
+    """The arrays of the driver's lap 1 exactly as stored, by .npz entry name minus .npy."""
     with zipfile.ZipFile(path) as zf:
-        return zf.read(f"drivers/01/lap_{lap_number:03d}.npz")
-
-
-def _stored(path, lap_number=1):
-    """Lap lap_number's arrays exactly as stored, by .npz entry name minus .npy."""
-    with np.load(BytesIO(_lap_bytes(path, lap_number))) as npz:
+        raw = zf.read(f"drivers/{driver_index:02d}/lap_001.npz")
+    with np.load(BytesIO(raw)) as npz:
         return {name: npz[name] for name in npz.files}
 
 
@@ -1624,7 +1639,7 @@ def _encoding_of(key, sensors):
 @allure.title("Values read back within half a step at order {order}, integers exactly")
 @pytest.mark.parametrize("order", [0, 1, 2])
 def test_encoded_round_trip(tmp_path, order):
-    """Write a smooth float array at scale 0.01 and an integer array at scale 1, both at the given order, as v2.
+    """Write a smooth float array at scale 0.01 and an integer array at scale 1, both at the given order.
 
     Expected: the float array reads back within scale / 2 of what was written, and the integer array
     exactly."""
@@ -1651,7 +1666,7 @@ def test_encoded_round_trip(tmp_path, order):
     (32767, "<i2"), (32768, "<i4"), (-32768, "<i2"), (-32769, "<i4"),
 ])
 def test_narrowest_integer_width(tmp_path, value, dtype):
-    """Write an array holding 0 and `value` at scale 1, order 0, as v2.
+    """Write an array holding 0 and `value` at scale 1, order 0.
 
     Expected: it is stored in the narrowest of int8, int16 and int32 that holds both, and reads back
     exactly."""
@@ -1666,7 +1681,7 @@ def test_narrowest_integer_width(tmp_path, value, dtype):
 @allure.story("NaN samples")
 @allure.title("NaN samples read back where they were, and a lap without any has no NaN entry")
 def test_nan_indices_round_trip(tmp_path):
-    """Write a v2 lap with one array partly NaN (leading, inner and trailing), one all NaN, and the
+    """Write a lap with one array partly NaN (leading, inner and trailing), one all NaN, and the
     mandatory columns with none.
 
     Expected: NaN reads back at exactly the written indices, other values within the bound, and only
@@ -1686,71 +1701,42 @@ def test_nan_indices_round_trip(tmp_path):
     assert stored["widget_speed.nan"].tolist() == [0, 2, 3, 5]
     assert stored["gizmo.left.temp.nan"].tolist() == list(range(6))
     assert stored["widget_speed.nan"].dtype.str == "<u4"
-    assert set(stored) == {"lap_distance", "lap_time_ms", "widget_speed", "gizmo.left.temp",
+    assert set(stored) == {"lap_distance", "lap_time_ms", "frame_id", "widget_speed", "gizmo.left.temp",
                            "widget_speed.nan", "gizmo.left.temp.nan"}
     decoded = read_lap_telemetry(dest, 1, 1)
-    assert set(decoded) == {"lap_distance", "lap_time_ms", "widget_speed", "gizmo.left.temp"}
+    assert set(decoded) == {"lap_distance", "lap_time_ms", "frame_id", "widget_speed", "gizmo.left.temp"}
     _assert_within_bound(decoded["widget_speed"], telemetry["widget_speed"], 0.01)
     assert np.isnan(decoded["gizmo.left.temp"]).all()
 
 
 @allure.story("Format version")
-@allure.title("The header and manifest carry the written format version ({format_version})")
-@pytest.mark.parametrize("format_version", [1, 2])
-def test_format_version_written(tmp_path, format_version):
-    """Write the sample session at each format version.
+@allure.title("Files are written as version 3, with every array's encoding in the manifest")
+def test_written_format_version(tmp_path):
+    """Write the sample session.
 
-    Expected: header.json names the version. v1 stores float32 arrays and a manifest without encodings;
-    v2 stores integer arrays and a manifest with every sensor's and mandatory column's encoding."""
-    dest = tmp_path / "session.pngt"
-    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
-                  format_version=format_version)
-
-    with zipfile.ZipFile(dest) as zf:
-        assert json.loads(zf.read("header.json"))["version"] == format_version
-        manifest = json.loads(zf.read("manifest.json"))
-    dtypes = {array.dtype.str for array in _stored(dest).values()}
-    if format_version == 1:
-        assert "mandatory_channels" not in manifest
-        assert all("encoding" not in entry for entry in manifest["sensors"].values())
-        assert dtypes == {"<f4"}
-    else:
-        assert manifest["mandatory_channels"]["lap_distance"] == {"encoding": {"scale": 0.01, "order": 2}}
-        assert manifest["sensors"]["widget_speed"]["encoding"] == {"scale": 0.01, "order": 1}
-        assert dtypes <= {"|i1", "<i2", "<i4", "<u4"}
-
-
-@allure.story("Format version")
-@allure.title("write_session() writes v2 unless asked for v1")
-def test_default_format_version_is_2(tmp_path):
-    """Write the sample session without naming a format version.
-
-    Expected: a v2 file."""
+    Expected: header.json names version 3. The manifest holds the encodings of the three mandatory columns and of
+    each sensor, doesn't list frame_id as a sensor, and the lap's arrays are stored as integers."""
     dest = tmp_path / "session.pngt"
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
 
-    assert read_manifest(dest).version == 2
-
-
-@allure.story("Format version")
-@allure.title("write_session() refuses format version {format_version} and writes nothing")
-@pytest.mark.parametrize("format_version", [0, 3])
-def test_write_rejects_unknown_format_version(tmp_path, format_version):
-    """Ask write_session() for a format version it can't write.
-
-    Expected: ValueError, and no file at the destination."""
-    dest = tmp_path / "session.pngt"
-    with pytest.raises(ValueError, match="format version"):
-        write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
-                      format_version=format_version)
-    assert list(tmp_path.iterdir()) == []
+    with zipfile.ZipFile(dest) as zf:
+        assert json.loads(zf.read("header.json"))["version"] == 3
+        manifest = json.loads(zf.read("manifest.json"))
+    assert manifest["mandatory_channels"] == {
+        "lap_distance": {"encoding": {"scale": 0.01, "order": 2}},
+        "lap_time_ms": {"encoding": {"scale": 1, "order": 1}},
+        "frame_id": {"encoding": {"scale": 1, "order": 1}},
+    }
+    assert list(manifest["sensors"]) == ["widget_speed", "gizmo_state", "gizmo.left.temp"]
+    assert manifest["sensors"]["widget_speed"]["encoding"] == {"scale": 0.01, "order": 1}
+    assert {array.dtype.str for array in _stored(dest).values()} <= {"|i1", "<i2", "<i4", "<u4"}
 
 
 @allure.story("Unencodable samples")
 @allure.title("Unencodable samples are written as NaN and printed ({case})")
 @pytest.mark.parametrize("case", ["past int32", "past the order 1 limit", "past the order 2 limit", "+inf", "-inf"])
 def test_unencodable_samples_written_as_nan(tmp_path, capsys, case):
-    """Write a v2 lap whose array has two samples its encoding can't hold, next to a NaN and finite values.
+    """Write a lap whose array has two samples its encoding can't hold, next to a NaN and finite values.
     The limit is int32 halved per order, so a value of 3e9 fails at order 0, 1.5e9 at order 1 and 6e8 at
     order 2, and infinity at any order.
 
@@ -1776,7 +1762,7 @@ def test_unencodable_samples_written_as_nan(tmp_path, capsys, case):
 @allure.title("Values at the order {order} limit, alternating in sign, read back exactly")
 @pytest.mark.parametrize("order", [0, 1, 2])
 def test_values_at_the_limit_round_trip(tmp_path, capsys, order):
-    """Write a v2 lap alternating in sign at the largest float32 within int32 max >> order, at scale 1: the
+    """Write a lap alternating in sign at the largest float32 within int32 max >> order, at scale 1: the
     largest differences that order can produce.
 
     Expected: nothing is printed, the array is stored as int32, and it reads back exactly."""
@@ -1794,14 +1780,13 @@ def test_values_at_the_limit_round_trip(tmp_path, capsys, order):
 
 
 @allure.story("Unencodable samples")
-@allure.title("A v{format_version} write prints nothing when every value fits")
-@pytest.mark.parametrize("format_version", [1, 2])
-def test_nothing_printed_without_unencodable_samples(tmp_path, capsys, format_version):
-    """Write the sample session, whose values all fit their encodings, at each format version.
+@allure.title("A write prints nothing when every value fits")
+def test_nothing_printed_without_unencodable_samples(tmp_path, capsys):
+    """Write the sample session, whose values all fit their encodings.
 
     Expected: nothing on stdout."""
     write_session(tmp_path / "session.pngt", sample_session(), sample_sensors(), sample_drivers(),
-                  sample_driver_data(), format_version=format_version)
+                  sample_driver_data())
 
     assert capsys.readouterr().out == ""
 
@@ -1809,7 +1794,7 @@ def test_nothing_printed_without_unencodable_samples(tmp_path, capsys, format_ve
 @allure.story("Unencodable samples")
 @allure.title("The unencodable line names 10 arrays and counts the rest")
 def test_unencodable_line_capped(tmp_path, capsys):
-    """Write a v2 lap with 12 arrays, each holding one infinite sample.
+    """Write a lap with 12 arrays, each holding one infinite sample.
 
     Expected: one stdout line with a total of 12, the first 10 arrays by name, and "and 2 more"."""
     keys = [f"gizmo_{i:02}" for i in range(12)]
@@ -1822,31 +1807,32 @@ def test_unencodable_line_capped(tmp_path, capsys):
 
 
 @allure.story("Lap decoding")
-@allure.title("A v1 lap reads back exactly as stored")
-def test_v1_lap_decodes_to_stored_values(tmp_path):
-    """Write the sample session as v1, which reads with DEFAULT_ENCODING.
+@allure.title("A v1 lap reads back exactly as stored ({case})")
+@pytest.mark.parametrize("case", ["same_lap_v1", "nan_samples_v1", "negative_lap_distance"])
+def test_v1_lap_decodes_to_stored_values(case):
+    """Read driver 0's lap 1 from a version 1 sample file, whose arrays read with DEFAULT_ENCODING.
 
-    Expected: every lap's arrays equal the stored float32 arrays bit for bit, NaN included, as the
-    reader before v2 returned them."""
-    dest = tmp_path / "session.pngt"
-    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(), format_version=1)
-
-    for lap_number in (1, 2, 3):
-        decoded, stored = read_lap_telemetry(dest, 1, lap_number), _stored(dest, lap_number)
-        assert decoded.keys() == stored.keys()
-        for key, values in stored.items():
-            assert decoded[key].dtype == values.dtype == np.float32
-            assert np.array_equal(decoded[key], values, equal_nan=True)
+    Expected: the arrays equal the stored float32 arrays bit for bit, NaN included, as the reader before v2
+    returned them. There is no frame_id."""
+    path = SAMPLE_DIR / f"{case}.pngt"
+    decoded, stored = read_lap_telemetry(path, 0, 1), _stored(path, driver_index=0)
+    assert decoded.keys() == stored.keys()
+    assert "frame_id" not in decoded
+    for key, values in stored.items():
+        assert decoded[key].dtype == values.dtype == np.float32
+        assert np.array_equal(decoded[key], values, equal_nan=True)
 
 
 @allure.story("Encoding round trip")
-@allure.title("v1 and v2 files of the same lap agree within the bound (lap starts at {start_m} m)")
+@allure.title("A long lap reads back within the bound, its frames exactly (lap starts at {start_m} m)")
 @pytest.mark.parametrize("start_m", [0.0, -250.0])
-def test_v1_and_v2_agree_within_bound(tmp_path, start_m):
-    """Write one long lap (to 7004 m, Spa's length) as v1 and as v2, starting at the line or before it.
-    The lap has float, integer and NaN samples in every sample sensor.
+def test_long_lap_reads_back_within_bound(tmp_path, start_m):
+    """Write one long lap (to 7004 m, Spa's length), starting at the line or before it, with float, integer and NaN
+    samples. Its frames start at 700,000, over three hours into a session at 60 Hz, and skip 2,000 frames halfway,
+    as a flashback leaves them.
 
-    Expected: each v2 array is within its encoding's scale / 2 of the v1 array, NaN at the same indices."""
+    Expected: each array is within its encoding's scale / 2 of the float32 written, NaN at the same indices, and
+    frame_id reads back exactly."""
     rng = np.random.default_rng(7)
     n = 6000
     t = np.arange(n)
@@ -1855,32 +1841,32 @@ def test_v1_and_v2_agree_within_bound(tmp_path, start_m):
     telemetry = {
         "lap_distance": np.linspace(start_m, 7004.0, n) + rng.uniform(0, 0.3, n),
         "lap_time_ms": np.round(np.linspace(0, 105_000, n)),
+        "frame_id": 700_000 + t + np.where(t < n // 2, 0, 2000),
         "widget_speed": speed,
         "gizmo_state": np.repeat(np.arange(1, 9), n // 8).astype(float),
         "gizmo.left.temp": 85 + 10 * np.sin(t / 900) + rng.normal(0, 0.05, n),
     }
     sensors = sample_sensors()
-    v1, v2 = tmp_path / "v1.pngt", tmp_path / "v2.pngt"
-    _write_one_lap(v1, telemetry, sensors, format_version=1)
-    _write_one_lap(v2, telemetry, sensors, format_version=2)
+    dest = _write_one_lap(tmp_path / "session.pngt", telemetry, sensors)
 
-    from_v1, from_v2 = read_lap_telemetry(v1, 1, 1), read_lap_telemetry(v2, 1, 1)
-    assert from_v1.keys() == from_v2.keys() == telemetry.keys()
-    for key in telemetry:
-        _assert_within_bound(from_v2[key], from_v1[key], _encoding_of(key, sensors).scale)
+    decoded = read_lap_telemetry(dest, 1, 1)
+    assert decoded.keys() == telemetry.keys()
+    for key, written in telemetry.items():
+        _assert_within_bound(decoded[key], written, _encoding_of(key, sensors).scale)
+    assert np.array_equal(decoded["frame_id"], telemetry["frame_id"])
 
 
 @allure.story("Manifest encodings")
-@allure.title("A v2 manifest missing an encoding is rejected ({case})")
+@allure.title("A manifest missing an encoding is rejected ({case})")
 @pytest.mark.parametrize("case", ["sensor without encoding", "no mandatory_channels",
                                   "mandatory column without encoding", "invalid order", "invalid scale"])
-def test_v2_manifest_without_encoding_raises(tmp_path, case):
-    """Edit a v2 file's manifest.json: drop a sensor's encoding, the mandatory_channels section or a
+def test_manifest_without_encoding_raises(tmp_path, case):
+    """Edit a file's manifest.json: drop a sensor's encoding, the mandatory_channels section or a
     column's entry in it, or give a sensor order 3 or scale 0.
 
     Expected: InvalidManifestError from read_session()."""
     dest = tmp_path / "session.pngt"
-    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(), format_version=2)
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
 
     def patch_manifest(name, data):
         if name != "manifest.json":
@@ -1905,27 +1891,22 @@ def test_v2_manifest_without_encoding_raises(tmp_path, case):
 
 
 @allure.story("Lap decoding")
-@allure.title("A lap array stored in a way its format version doesn't allow is rejected ({case})")
-@pytest.mark.parametrize("case", ["float32 in a v2 lap", "int16 in a v1 lap", "NaN index past the end"])
+@allure.title("A lap array stored in a way the format doesn't allow is rejected ({case})")
+@pytest.mark.parametrize("case", ["float32", "NaN index past the end"])
 def test_lap_with_disallowed_storage_raises(tmp_path, case):
-    """Rewrite lap 1's widget_speed: as float32 in a v2 file, as int16 in a v1 file, or with a NaN index
-    beyond the array in a v2 file.
+    """Rewrite lap 1's widget_speed as float32, or with a NaN index beyond the array.
 
     Expected: CorruptedTelemetryError naming widget_speed."""
-    format_version = 1 if case == "int16 in a v1 lap" else 2
     dest = tmp_path / "session.pngt"
-    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
-                  format_version=format_version)
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
 
     def patch_lap1_npz(name, data):
         if name != "drivers/01/lap_001.npz":
             return data
         with np.load(BytesIO(data)) as npz:
             arrays = {arr_name: npz[arr_name] for arr_name in npz.files}
-        if case == "float32 in a v2 lap":
+        if case == "float32":
             arrays["widget_speed"] = arrays["widget_speed"].astype("<f4")
-        elif case == "int16 in a v1 lap":
-            arrays["widget_speed"] = np.nan_to_num(arrays["widget_speed"]).astype("<i2")
         else:
             arrays["widget_speed.nan"] = np.array([99], dtype="<u4")
         buf = BytesIO()

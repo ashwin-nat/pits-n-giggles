@@ -40,7 +40,7 @@ from .archive import (CONTENT_LAP_TELEMETRY, CONTENT_SESSION_DATA,
                       READABLE_VERSIONS, SENSOR_MANIFEST_ENTRY,
                       read_contents_from_zip, read_entry, read_json,
                       read_version, validate_pngt_zip)
-from .dto import (DEFAULT_ENCODING, MANDATORY_TELEMETRY_KEYS, Contents, Driver,
+from .dto import (DEFAULT_ENCODING, LAP_DISTANCE, LAP_TIME_MS, Contents, Driver,
                   LapRow, LapTelemetryPaths, Sensor, SensorEncoding,
                   SensorType, Session, SessionBest, SessionLaps, Track)
 from .exceptions import (CorruptedTelemetryError, DriverNotFoundError,
@@ -51,7 +51,9 @@ from .exceptions import (CorruptedTelemetryError, DriverNotFoundError,
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
 # The dtypes a lap array may be stored in, by format version
-_LAP_DTYPES = {1: ("<f4",), 2: ("|i1", "<i2", "<i4")}
+_LAP_DTYPES = {1: ("<f4",), 2: ("|i1", "<i2", "<i4"), 3: ("|i1", "<i2", "<i4")}
+# The columns every file has, whatever its version. A file's manifest lists any others, such as frame_id from v3
+_REQUIRED_COLUMNS = (LAP_DISTANCE, LAP_TIME_MS)
 # numpy writes 1.0, or 2.0 for a header past 64 KiB; 3.0 is only for non-ASCII field names
 _NPY_HEADER_READERS = {(1, 0): np.lib.format.read_array_header_1_0, (2, 0): np.lib.format.read_array_header_2_0}
 _PATHS = LapTelemetryPaths()
@@ -116,9 +118,9 @@ class _LapTelemetrySection:
 
 class Lap(LapRow):
     """One lap with telemetry, from PngtFile.lap() or laps(): its laps.json fields as attributes, and
-    get_sensor() for its arrays. Every lap holds every key of PngtFile.sensors, plus lap_distance and
-    lap_time_ms. Each lap() or laps() call returns new Laps, so decoded arrays live as long as the Lap does.
-    Laps compare by identity."""
+    get_sensor() for its arrays. Every lap holds every key of PngtFile.sensors, plus lap_distance,
+    lap_time_ms and, in files from version 3 on, frame_id. Each lap() or laps() call returns new Laps, so
+    decoded arrays live as long as the Lap does. Laps compare by identity."""
 
     __eq__ = object.__eq__
     __hash__ = object.__hash__
@@ -146,11 +148,11 @@ class Lap(LapRow):
         same array.
 
         Args:
-            key: A key of `PngtFile.sensors`, or `lap_distance` or `lap_time_ms`.
+            key: A key of `PngtFile.sensors`, or `lap_distance`, `lap_time_ms` or `frame_id`.
 
         Returns:
             A read-only float32 array of `num_points` samples, NaN where a sample has no value, or None
-                for a key the manifest doesn't list.
+                for a key the file doesn't hold, such as `frame_id` in a file before version 3.
 
         Raises:
             FileClosedError: If the lap hasn't been read yet and the file is closed.
@@ -221,8 +223,8 @@ class PngtFile:
 
     @property
     def sensors(self) -> dict[str, Sensor]:
-        """The file's sensors by key, in manifest order. Every lap holds all of them, plus lap_distance
-        and lap_time_ms."""
+        """The file's sensors by key, in manifest order. Every lap holds all of them, plus lap_distance,
+        lap_time_ms and, in files from version 3 on, frame_id."""
         return self._section().manifest.sensors
 
     @property
@@ -412,11 +414,11 @@ def read_driver_laps(path: Union[Path, str], driver_index: int) -> list[LapRow]:
 
 
 def read_lap_telemetry(path: Union[Path, str], driver_index: int, lap_number: int) -> dict[str, np.ndarray]:
-    """Every array of one lap by key: lap_distance, lap_time_ms and each sensor. Raises what
-    PngtFile.lap() and Lap.get_sensor() raise."""
+    """Every array of one lap by key: lap_distance, lap_time_ms, frame_id if the file has it, and each
+    sensor. Raises what PngtFile.lap() and Lap.get_sensor() raise."""
     with open(path) as f:
         lap = f.lap(driver_index, lap_number)
-        return {key: lap.get_sensor(key) for key in (*MANDATORY_TELEMETRY_KEYS, *f.sensors)}
+        return {key: lap.get_sensor(key) for key in f.manifest.encodings}
 
 
 def decode_array(stored: np.ndarray, scale: float, order: int) -> np.ndarray:
@@ -536,7 +538,8 @@ def _read_manifest(zf: zipfile.ZipFile, path, version: int) -> Manifest:
 
 
 def _parse_manifest(raw, version: int, path) -> Manifest:
-    """manifest.json, with each array's encoding: from the manifest in v2, DEFAULT_ENCODING in v1."""
+    """manifest.json, with each array's encoding: from the manifest from v2 on, DEFAULT_ENCODING
+    in v1."""
     if isinstance(version, bool) or version not in READABLE_VERSIONS:
         raise UnsupportedVersionError(path, version, READABLE_VERSIONS)
     if not isinstance(raw, dict) or not isinstance(raw.get("sensors", {}), dict):
@@ -547,9 +550,9 @@ def _parse_manifest(raw, version: int, path) -> Manifest:
     try:
         if encoded:
             channels = raw[MANIFEST_MANDATORY_CHANNELS]
-            mandatory = {key: _parse_encoding(channels[key]["encoding"]) for key in MANDATORY_TELEMETRY_KEYS}
+            mandatory = {key: _parse_encoding(channels[key]["encoding"]) for key in (*_REQUIRED_COLUMNS, *channels)}
         else:
-            mandatory = dict.fromkeys(MANDATORY_TELEMETRY_KEYS, DEFAULT_ENCODING)
+            mandatory = dict.fromkeys(_REQUIRED_COLUMNS, DEFAULT_ENCODING)
         sensors = {
             key: Sensor(
                 key=key,

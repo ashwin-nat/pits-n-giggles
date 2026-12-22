@@ -49,7 +49,8 @@ function openCase(name: string): Promise<pngt.PngtFile> {
   return pngt.open(bytesOf(name), { name });
 }
 
-const MANDATORY_KEYS = ["lap_distance", "lap_time_ms"];
+/** What a lap holds besides sensors. frame_id from version 3 on. */
+const COLUMNS = ["lap_distance", "lap_time_ms", "frame_id"];
 
 /** One archive entry as stored. */
 function entryOf(name: string, entry: string): Uint8Array {
@@ -62,14 +63,40 @@ function lapIds(name: string): [number, number][] {
   return Object.keys(EXPECTED[name]!.telemetry!).map((id) => id.split("/").map(Number) as [number, number]);
 }
 
-/** Every array of the lap by key: the two every lap has, then the file's sensors. */
+/** Every array of the lap by key: its columns, without frame_id if the file has none, then the file's sensors. */
 function allArrays(f: pngt.PngtFile, lap: pngt.Lap): Record<string, Float32Array> {
-  return Object.fromEntries([...MANDATORY_KEYS, ...Object.keys(f.sensors)].map((key) => [key, lap.getSensor(key)!]));
+  const keys = [...COLUMNS, ...Object.keys(f.sensors)].filter((key) => key !== "frame_id" || lap.getSensor(key) !== null);
+  return Object.fromEntries(keys.map((key) => [key, lap.getSensor(key)!]));
 }
 
 /** Equal as JSON text with sorted keys, so 1 and true differ. */
 function assertSame(actual: unknown, expected: unknown): void {
   assert.equal(JSON.stringify(sortKeys(actual), null, 1), JSON.stringify(sortKeys(expected), null, 1));
+}
+
+/** assertSame(), where a field `expected` doesn't mention must be null. */
+function assertFields(actual: unknown, expected: unknown): void {
+  assertSame(withoutNewNulls(actual, expected), expected);
+}
+
+/**
+ * `actual` without the null fields `expected` doesn't mention: ones added to the format after a frozen case was
+ * written. Any other value of such a field stays, so comparing with `expected` fails.
+ */
+function withoutNewNulls(actual: unknown, expected: unknown): unknown {
+  if (Array.isArray(actual) && Array.isArray(expected) && actual.length === expected.length) {
+    return actual.map((value, i) => withoutNewNulls(value, expected[i]));
+  }
+  if (isRecord(actual) && isRecord(expected)) {
+    return Object.fromEntries(Object.entries(actual)
+      .filter(([key, value]) => value !== null || Object.hasOwn(expected, key))
+      .map(([key, value]) => [key, withoutNewNulls(value, expected[key])]));
+  }
+  return actual;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function sortKeys(value: unknown): unknown {
@@ -139,7 +166,7 @@ describe("readable sample files", () => {
     test(`reads ${name} as expected`, async () => {
       const expected = EXPECTED[name]!;
       const f = await openCase(name);
-      assertSame(f.contents, expected.contents);
+      assertFields(f.contents, expected.contents);
       assertSame(f.sessionData(), expected.session_data);
       if (!f.contents.lap_telemetry) {
         assert.throws(() => f.session, isError("SectionNotPresentError"));
@@ -147,17 +174,20 @@ describe("readable sample files", () => {
       }
 
       assert.equal(f.version, expected.version);
-      assertSame(f.session, expected.session);
-      assertSame(Object.fromEntries(Object.entries(f.sensors).map(([key, s]) =>
+      assertFields(f.session, expected.session);
+      assertFields(Object.fromEntries(Object.entries(f.sensors).map(([key, s]) =>
         [key, { label: s.label, unit: s.unit, type: s.type, should_display: s.should_display, range: s.range }])),
         expected.sensors);
-      assertSame([...f.drivers], expected.drivers);
+      assertFields([...f.drivers], expected.drivers);
       for (const [driver, laps] of Object.entries(expected.laps!)) {
-        assertSame(f.laps(Number(driver)), laps);
+        assertFields(f.laps(Number(driver)), laps);
       }
       for (const [lapId, arrays] of Object.entries(expected.telemetry!)) {
         const [driver, lap] = lapId.split("/").map(Number) as [number, number];
-        assertArrays(allArrays(f, f.lap(driver, lap)), arrays);
+        const row = f.lap(driver, lap);
+        // A column no reader knows yet is only read when asked for, by the key the .json names
+        const named = Object.fromEntries(Object.keys(arrays).map((key) => [key, row.getSensor(key)!]));
+        assertArrays({ ...named, ...allArrays(f, row) }, arrays);
       }
     });
   }
@@ -228,9 +258,9 @@ describe("laps", () => {
 
 describe("sensors", () => {
   for (const name of WITH_LAPS) {
-    test(`every lap holds every sensor and the two mandatory keys, num_points long, on ${name}`, async () => {
+    test(`every lap holds every sensor and the columns of its version, num_points long, on ${name}`, async () => {
       const f = await openCase(name);
-      assert.ok(!MANDATORY_KEYS.some((key) => key in f.sensors));
+      assert.ok(!COLUMNS.some((key) => key in f.sensors));
       for (const [driver, lapNumber] of lapIds(name)) {
         const lap = f.lap(driver, lapNumber);
         for (const [key, values] of Object.entries(allArrays(f, lap))) {
@@ -251,6 +281,48 @@ describe("sensors", () => {
     const first = lap.getSensor("speed");
     assert.equal(lap.getSensor("speed"), first);
   });
+});
+
+describe("columns", () => {
+  const cases: [string, number[] | null][] = [
+    ["same_lap_v1", null],
+    ["same_lap_v2", null],
+    ["v3_without_frame_id", null],
+    ["v3_session", [1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007]],
+  ];
+  for (const [name, frames] of cases) {
+    test(`frame_id on ${name} is ${frames === null ? "null" : "the recorded frames"}`, async () => {
+      const read = (await openCase(name)).lap(0, 1).getSensor("frame_id");
+      assert.deepEqual(read === null ? null : [...read], frames);
+    });
+  }
+
+  test("frame_id lines up the samples of two drivers", async () => {
+    const f = await openCase("v3_session");
+    const [first, second] = [f.lap(0, 1), f.lap(1, 1)];
+    assert.deepEqual(first.getSensor("frame_id"), second.getSensor("frame_id"));
+    assert.notDeepEqual(first.getSensor("lap_distance"), second.getSensor("lap_distance"));
+  });
+
+  test("a column no reader knows yet can be read, and is not listed as a sensor", async () => {
+    const f = await openCase("v3_unknown_hidden_column");
+    assert.ok(!("later_column" in f.sensors));
+    assert.deepEqual([...f.lap(0, 1).getSensor("later_column")!], [20, 20.5, 21, 21.5, 22, 22.5, 23, 23.5]);
+  });
+});
+
+describe("fields the .json doesn't mention", () => {
+  for (const value of [null, 0, false, "rain"]) {
+    test(`${JSON.stringify(value)} ${value === null ? "passes" : "fails"}`, () => {
+      const actual = { lap_number: 1, weather: value, parts: [{ id: 2, weather: value }] };
+      const compare = () => assertFields(actual, { lap_number: 1, parts: [{ id: 2 }] });
+      if (value === null) {
+        compare();
+      } else {
+        assert.throws(compare, assert.AssertionError);
+      }
+    });
+  }
 });
 
 describe("missing drivers and laps", () => {

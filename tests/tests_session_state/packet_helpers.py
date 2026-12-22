@@ -23,7 +23,7 @@
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional, Union, Tuple
 
 from lib.f1_types import (ActualTyreCompound, CarDamageData, CarMotionData, CarStatusData,
                           CarTelemetry2Data, CarTelemetryData, F1PacketType,
@@ -135,11 +135,12 @@ class DamageSpec:
     """One CAR_DAMAGE entry. Build with damage()."""
     index: int
     tyre_wear: float
+    rear_wing_damage: int
 
 
-def damage(index: int, tyre_wear: float) -> DamageSpec:
-    """A car whose four tyres all carry tyre_wear percent."""
-    return DamageSpec(index=index, tyre_wear=tyre_wear)
+def damage(index: int, tyre_wear: float, rear_wing_damage: int = 0) -> DamageSpec:
+    """A car whose four tyres all carry tyre_wear percent, with rear_wing_damage percent."""
+    return DamageSpec(index=index, tyre_wear=tyre_wear, rear_wing_damage=rear_wing_damage)
 
 
 @dataclass(frozen=True)
@@ -200,15 +201,18 @@ class Packets:
         self.packet_format = packet_format
         self.player_index = player_index
         self._next_frame = 1
+        self._lap_timers: Dict[int, Tuple[int, int]] = {}  # (lap, ms) last sent, per car index
 
     def restart_frames(self) -> None:
         """The next header's frames are 0, counting up from there, as after a restart on the same session UID."""
         self._next_frame = 0
 
     def header(self, packet_type: F1PacketType, session_uid: int,
-               frame: Optional[int] = None, overall_frame: Optional[int] = None) -> PacketHeader:
+               frame: Optional[int] = None, overall_frame: Optional[int] = None,
+               session_time: Optional[float] = None) -> PacketHeader:
         """A header for packet_type. Frame and overall frame default to the next frame number. Pass frame alone
-        for a packet after a flashback: the sim's frame goes back, its overall frame keeps counting up."""
+        for a packet after a flashback: the sim's frame goes back, its overall frame keeps counting up. The session
+        time is the frame's at 60 Hz, unless given in seconds."""
         next_frame = self._next_frame
         self._next_frame += 1
         frame = next_frame if frame is None else frame
@@ -221,7 +225,7 @@ class Packets:
             packet_version=1,
             packet_type=packet_type,
             session_uid=session_uid,
-            session_time=frame / 60.0,
+            session_time=frame / 60.0 if session_time is None else session_time,
             frame_identifier=frame,
             overall_frame_identifier=overall_frame,
             player_car_index=self.player_index,
@@ -261,15 +265,30 @@ class Packets:
         """A LAP_DATA packet. Every car index not in cars is an all-zero (INVALID result status) entry,
         as the game sends for empty slots."""
         by_index: Dict[int, CarSpec] = {spec.index: spec for spec in cars}
+        self._lap_timers.update({spec.index: (spec.lap, spec.lap_time_ms) for spec in cars})
         return PacketLapData.from_values(
             self.header(F1PacketType.LAP_DATA, session_uid, **header_kwargs),
             [self._lap_data(by_index.get(index)) for index in range(get_num_cars(self.packet_format))])
 
     def drive(self, index: int, *, lap: int, distances: List[float], session_uid: int,
-              status: LapData.DriverStatus = LapData.DriverStatus.ON_TRACK) -> List[PacketLapData]:
-        """One LAP_DATA per distance, for car index on lap, frames counting up. Inject them in order."""
-        return [self.lap(car(index, lap=lap, lap_distance=distance, status=status), session_uid=session_uid)
+              status: LapData.DriverStatus = LapData.DriverStatus.ON_TRACK,
+              pit_status: int = LapData.PitStatus.NONE.value,
+              lap_time_ms: Optional[int] = None) -> List[PacketLapData]:
+        """One LAP_DATA per distance, for car index on lap, frames counting up. Inject them in order. The lap timer is
+        lap_time_ms if given. Otherwise it counts up by a second per LAP_DATA, from the car's last one on this lap. As
+        in the game, it is 0 in the garage and on an out lap from there, but runs on through a race pit stop."""
+        return [self.lap(car(index, lap=lap, lap_distance=distance, status=status, pit_status=pit_status,
+                             lap_time_ms=self._next_lap_time(index, lap, status) if lap_time_ms is None else lap_time_ms),
+                         session_uid=session_uid)
                 for distance in distances]
+
+    def _next_lap_time(self, index: int, lap: int, status: LapData.DriverStatus) -> int:
+        last_lap, last_ms = self._lap_timers.get(index, (lap, 0))
+        if last_lap != lap:
+            last_ms = 0
+        if status == LapData.DriverStatus.IN_GARAGE or (status == LapData.DriverStatus.OUT_LAP and not last_ms):
+            return 0
+        return last_ms + 1000
 
     def session_history(self, *, car_idx: int, laps: List[LapHistoryData], session_uid: int,
                         best_s1_lap: int = 0, best_s2_lap: int = 0,
@@ -299,11 +318,11 @@ class Packets:
         by_index: Dict[int, DamageSpec] = {spec.index: spec for spec in cars}
         entries = []
         for index in range(get_num_cars(self.packet_format)):
-            wear = by_index[index].tyre_wear if index in by_index else 0.0
+            spec = by_index.get(index, damage(index, tyre_wear=0.0))
             entries.append(CarDamageData.from_values(
-                self.packet_format, tyres_wear=[wear] * 4, tyres_damage=[0] * 4, brakes_damage=[0] * 4,
-                tyre_blisters=[0] * 4, fl_wing_damage=0, fr_wing_damage=0, rear_wing_damage=0, floor_damage=0,
-                diffuser_damage=0, sidepod_damage=0, drs_fault=False, ers_fault=False, gear_box_damage=0,
+                self.packet_format, tyres_wear=[spec.tyre_wear] * 4, tyres_damage=[0] * 4, brakes_damage=[0] * 4,
+                tyre_blisters=[0] * 4, fl_wing_damage=0, fr_wing_damage=0, rear_wing_damage=spec.rear_wing_damage,
+                floor_damage=0, diffuser_damage=0, sidepod_damage=0, drs_fault=False, ers_fault=False, gear_box_damage=0,
                 engine_damage=0, engine_mguh_wear=0, engine_es_wear=0, engine_ce_wear=0, engine_ice_wear=0,
                 engine_mguk_wear=0, engine_tc_wear=0, engine_blown=False, engine_seized=False))
         return PacketCarDamageData.from_values(
@@ -368,7 +387,7 @@ class Packets:
             [entry] * get_num_cars(self.packet_format))
 
     def event(self, event_type: PacketEventData.EventPacketType, details: Optional[object], *,
-              session_uid: int, **header_kwargs: Optional[int]) -> PacketEventData:
+              session_uid: int, **header_kwargs: Optional[float]) -> PacketEventData:
         """An EVENT packet. Build details with the event type's own from_values."""
         return PacketEventData.from_values(
             self.header(F1PacketType.EVENT, session_uid, **header_kwargs), event_type, details)

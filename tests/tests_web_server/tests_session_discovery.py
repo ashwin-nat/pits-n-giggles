@@ -98,7 +98,8 @@ def _lap_driver_data():
     lap = CompletedLap(
         metadata=LapMetadata(lap_number=1, lap_time_ms=90000, valid=True, tyre_compound="Soft",
                              tyre_laps=1, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None),
-        telemetry={"lap_distance": [0.0, 100.0], "lap_time_ms": [0.0, 17.0], "speed": [100.0, 110.0]})
+        telemetry={"lap_distance": [0.0, 100.0], "lap_time_ms": [0.0, 17.0], "frame_id": [0, 1],
+                   "speed": [100.0, 110.0]})
     return {1: DriverExportData(driver_index=1, completed_laps=[lap])}
 
 
@@ -324,3 +325,45 @@ async def test_corrupt_container_does_not_take_down_the_others(tmp_path):
     sessions = await _build(tmp_path)
 
     assert 'Sakhir' in [s['track'] for s in sessions]
+
+
+_FUTURE_VERSION = Path(__file__).parent.parent / "pngt_sample_data" / "reject_future_version.pngt"
+
+
+@allure.story("Unreadable container")
+async def test_build_session_list_skips_unreadable_container(tmp_path):
+    """A .pngt of a version this build can't read is scanned.
+    Expected: the file is left out of the list and the scan does not raise."""
+    (tmp_path / "Race_Sakhir_2026_08_31_01_58_46.pngt").write_bytes(_FUTURE_VERSION.read_bytes())
+    batches = [b async for b in build_session_list(tmp_path, _logger(), "1.0")]
+
+    assert not batches
+
+
+@allure.story("Unreadable container")
+async def test_api_session_unreadable_container_returns_422(tmp_path, monkeypatch):
+    """GET /save-viewer/api/sessions/<slug> for a container of an unsupported version.
+    Expected: HTTP 422 with the reason in `error`, not an unhandled exception."""
+    import asyncio
+    from http import HTTPStatus
+    from types import SimpleNamespace
+
+    import apps.web.save_viewer_routes as routes
+
+    (tmp_path / "future.pngt").write_bytes(_FUTURE_VERSION.read_bytes())
+    handlers = {}
+
+    def http_route(path, **_):
+        return lambda fn: handlers.setdefault(path, fn)
+
+    server = SimpleNamespace(http_route=http_route, m_session_dir=tmp_path, m_logger=_logger())
+    ready = asyncio.Event()
+    ready.set()
+    monkeypatch.setattr(routes, "_cache_ready", ready)
+    monkeypatch.setattr(routes, "_slug_map", {"future": "future.pngt"})
+    routes.define_save_viewer_routes(server)
+
+    body, status = await handlers["/save-viewer/api/sessions/<slug>"]("future")
+
+    assert status == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert "Unsupported pngt version" in body["error"]

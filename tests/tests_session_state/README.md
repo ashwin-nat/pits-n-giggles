@@ -42,6 +42,7 @@ poetry run pytest tests/tests_session_state/ -rx -q             # list the known
 | `tests_memory.py` | Memory: the state grows per lap, never per sample, so full garbage collections stay short |
 | `tests_sector_status.py` | Current lap sector status: a finished sector is N/A until the car's session history covers it, then gets its colour |
 | `tests_undeclared_values.py` | Undeclared wire values: a status the enums don't declare yet is treated as no special state, not a failed packet |
+| `tests_race_control.py` | Race control messages: the overall frame each was issued on, each involved car's own lap, the frames of the recorded samples, and the messages left after a flashback |
 | `tests_overlay_payload.py` | Overlay payload: the car positions in the stream overlay message, read back through the HUD's own types |
 
 ## Adding a test
@@ -158,7 +159,7 @@ await manager.inject(packets.lap(car(0, lap=1, lap_distance=1000), car(1, lap=1,
 | `fake_subsystem` | Records `fire_and_forget` names, `dealer.fire` calls and `run_in_process` calls (where unified saves land), runs nothing. `block()` / `release()` / `fail_with()` control when a `run_in_process` call finishes. `run_in_process` pickles its args as the real process pool does |
 | `user_data_dir` | Autouse. `lib.file_path.get_app_base_dir` points at `tmp_path`, so every `resolve_user_file` lands there and nothing is written under the real `data/` |
 | `track` | Both `LAP_TRACKS` (Silverstone normal, Monaco weird), so a test on `player_car` runs on each. A module can override it, as `tests_tyre_change.py` does to add an unrecognised track |
-| `player_car` | `harness.PlayerCar`, the player's car on `track`. `session()`, `baseline()`, `drive(status, lap, *distances)`, `drive_timed(status, lap, *(distance, lap_time_ms))`, `flashback(status, lap, distance)`, `car_status()`, `car_damage()`, `tyre_sets()`, `speed()` and `position()` send packets. `completed_laps()`, `in_progress_lap()`, `delta_laps()`, `stints()` and `fuel(lap)` read the lap recorder, the delta manager, the tyre set history and the per-lap snapshots |
+| `player_car` | `harness.PlayerCar`, the player's car on `track`. `session()`, `baseline()`, `drive(status, lap, *distances)`, `drive_timed(status, lap, *(distance, lap_time_ms))`, `flashback(status, lap, distance)` (its lap time is just past the last one there, or that of `after`, a given LAP_DATA), `car_status()`, `car_damage()`, `tyre_sets()`, `speed()` and `position()` send packets. `completed_laps()`, `in_progress_lap()`, `delta_laps()`, `stints()` and `fuel(lap)` read the lap recorder, the delta manager, the tyre set history and the per-lap snapshots |
 | `caplog` | Wired to the real `PngLogger` the state layer uses |
 
 `harness.py` also has the driver status aliases (`GARAGE`, `OUT_LAP`, `FLYING`, `IN_LAP`, `ON_TRACK`),

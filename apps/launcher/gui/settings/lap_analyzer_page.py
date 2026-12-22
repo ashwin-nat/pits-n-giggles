@@ -47,8 +47,8 @@ SAMPLE_RATE_HZ = 60
 SESSION_SECONDS = 45 * 60
 FULL_GRID_CARS = 22
 
-# Lap distance and lap time, in every file. A sensor is sized by its group (SENSOR_GROUP_BYTES_PER_SAMPLE)
-MANDATORY_BYTES_PER_SAMPLE = 0.8
+# Lap distance, lap time and frame ID, in every file. A sensor is sized by its group (SENSOR_GROUP_BYTES_PER_SAMPLE)
+MANDATORY_BYTES_PER_SAMPLE = 0.95
 
 PUBLIC_ONLY_TOOLTIP = ("Public only: other drivers' values read zero if their in-game telemetry is set to "
                        "Restricted. Your own car is always recorded.")

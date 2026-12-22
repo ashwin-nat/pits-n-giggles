@@ -34,8 +34,12 @@ from .dto import (MANDATORY_TELEMETRY_KEYS, CompletedLap, DriverExportData,
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
 _INITIAL_CAPACITY = 5000  # samples: over half of 9,759 saved laps fit (median 4,961). Doubles when full
-_DISTANCE_COL = MANDATORY_TELEMETRY_KEYS.index("lap_distance")
 _LAP_TIME_COL = MANDATORY_TELEMETRY_KEYS.index("lap_time_ms")
+
+# A lap timer set back while the car drives on. In F1 recordings those step back under 8 s and land above 6 s, resets
+# land at 50 ms or less, and an online in lap crossing the line in the pit lane steps back over 50 s
+_MIN_SET_BACK_LANDING_MS = 1000
+_MAX_SET_BACK_MS = 20_000
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -43,8 +47,9 @@ _LAP_TIME_COL = MANDATORY_TELEMETRY_KEYS.index("lap_time_ms")
 class BaseTelemetrySnapshot:
     """The mandatory fields every real snapshot carries, regardless of which sensors
     A real snapshot subclasses this and adds its own sensor fields -- also with `slots=True`"""
-    lap_distance: float  # metres from start line
+    lap_distance: float   # metres from start line
     lap_time_ms: int      # elapsed time this lap, milliseconds
+    frame_id: int         # the sim's frame counter, which never goes back in a session
 
 S = TypeVar("S", bound=BaseTelemetrySnapshot)
 
@@ -75,18 +80,16 @@ class _LapBuffer:
         self._data[self.n] = row
         self.n += 1
 
-    def overwrite_last(self, row: tuple) -> None:
-        """Replace the last sample. None values become NaN."""
-        self._data[self.n - 1] = row
-
     def last(self, col: int) -> float:
         """The last sample's value in column col."""
         return float(self._data[self.n - 1, col])
 
-    def bisect_left(self, col: int, value: float) -> int:
-        """Where value would go in column col, which must be ascending. Same as bisect.bisect_left, at float32."""
+    def first_at_or_past(self, col: int, value: float) -> int:
+        """The index of the first sample whose column col is at least value, or the sample count if there is none. The
+        column may go back."""
         # As float32, or numpy compares a float in float64 and keeps a stored sample equal to value
-        return int(np.searchsorted(self._data[:self.n, col], np.float32(value), side="left"))
+        reached = self._data[:self.n, col] >= np.float32(value)
+        return int(reached.argmax()) if reached.any() else self.n
 
     def truncate(self, n: int) -> None:
         """Keep the first n samples."""
@@ -102,12 +105,12 @@ class _LapBuffer:
             out[key] = values[:]
         return out
 
-    def load(self, columns: dict[str, np.ndarray], n: int) -> None:
-        """Replace the contents with the first n samples of columns, as columns() returns them."""
+    def load(self, columns: dict[str, np.ndarray]) -> None:
+        """Replace the contents with columns, as columns() returns them."""
         # No growth needed: columns were recorded in this buffer, which never shrinks
+        self.n = len(columns[self._keys[0]])
         for col, key in enumerate(self._keys):
-            self._data[:n, col] = columns[key][:n]
-        self.n = n
+            self._data[:self.n, col] = columns[key]
 
     def _reserve(self, capacity: int) -> None:
         grown = np.empty((capacity, len(self._keys)), dtype=np.float32, order="F")
@@ -116,9 +119,7 @@ class _LapBuffer:
 
 class DriverTelemetryRecorder(Generic[S]):
     """Accumulates one driver's telemetry history for a session. One instance per
-    driver; internal state is opaque. No I/O, no knowledge of the .pngt format --
-    see plans/telemetry_recording/telemetry-ingest-spec.md for the full behavioural
-    spec this implements.
+    driver; internal state is opaque. No I/O, no knowledge of the .pngt format.
 
     `_current_lap_number` is seeded from the sim's lap number by the first update(), and
     advanced by on_lap_change() (lap_number + 1). The recorder detects no lap events itself --
@@ -138,30 +139,24 @@ class DriverTelemetryRecorder(Generic[S]):
         self._read_row = attrgetter(*MANDATORY_TELEMETRY_KEYS, *(sensor.field for sensor in self._sensors))
         self._current_lap_number: Optional[int] = None
         self._buffer = _LapBuffer((*MANDATORY_TELEMETRY_KEYS, *keys))
-        # The last sample's values as the sim sent them, so update() compares them unrounded
-        self._last_distance: float = 0.0
-        self._last_lap_time_ms: float = 0.0
         self._completed_laps: list[CompletedLap] = []
         self._standing_start = False
+        self._timer_was_reset = False   # dropping samples until the lap timer is past the last one kept
 
     def update(self, snapshot: S, lap_number: int) -> None:
-        """Called on every lap data packet, with the sim's current lap number."""
-        if not self._buffer.n:
-            self._append_sample(snapshot)
-            if self._current_lap_number is None:
-                self._current_lap_number = lap_number
-            return
+        """Called on every lap data packet, with the sim's current lap number. Keeps the sample, also of a car standing
+        still or going backwards, unless the lap timer was reset: then samples are dropped until it has caught up."""
+        # F1 zeroes the timer behind the line when a car reverses over it, and those of the cars still running when
+        # the player finishes the race
+        if self._buffer.n and snapshot.lap_time_ms < self._buffer.last(_LAP_TIME_COL):
+            if self._timer_was_reset or not self._is_set_back(snapshot.lap_time_ms):
+                self._timer_was_reset = True
+                return
 
-        # Lap timer went back -- drop. F1 zeroes the AI cars' lap timers mid-lap when the player
-        # finishes the race. A flashback landing that rewinds the timer is dropped too; accepted.
-        if snapshot.lap_time_ms < self._last_lap_time_ms:
-            return
-
-        if snapshot.lap_distance > self._last_distance:
-            self._append_sample(snapshot)
-        elif snapshot.lap_distance == self._last_distance:
-            self._overwrite_last_sample(snapshot)
-        # else: lap_distance went back -- drop, a sim reporting edge case.
+        self._timer_was_reset = False
+        self._buffer.append(self._read_row(snapshot))
+        if self._current_lap_number is None:
+            self._current_lap_number = lap_number
 
     def on_start_lights(self) -> None:
         """Called on the sim's start lights and lights out: the current lap starts from the grid, a race start or a
@@ -187,15 +182,16 @@ class DriverTelemetryRecorder(Generic[S]):
         if next_lap_number is not None:
             self._current_lap_number = next_lap_number
 
-    def on_flashback(self, lap_number: int, landing_distance: float) -> None:
-        """Called when the sim rewinds, before the update() for the packet the car landed in.
-        Drops everything recorded past the landing point."""
+    def on_flashback(self, lap_number: int, landing_lap_time_ms: int) -> None:
+        """Called when the sim rewinds, before the update() for the packet the car landed in. Drops everything recorded
+        from landing_lap_time_ms into lap_number on."""
         if self._current_lap_number is None:
             return
         if lap_number < self._current_lap_number:
-            self._rollback_case_b(lap_number, landing_distance)
-        else:
-            self._rollback_case_a(landing_distance)
+            self._reopen_lap(lap_number)
+        # The first match: if the timer was set back, this may drop too much, but never keeps an undone sample. An out
+        # lap's timer stays at 0, so all of it goes, which is fine: the flying lap discards it anyway
+        self._buffer.truncate(self._buffer.first_at_or_past(_LAP_TIME_COL, landing_lap_time_ms))
 
     def export(self) -> DriverExportData:
         """May be called multiple times safely -- never mutates internal state. Each telemetry value is
@@ -228,45 +224,20 @@ class DriverTelemetryRecorder(Generic[S]):
             in_progress_lap=in_progress_lap,
         )
 
-    def _append_sample(self, snapshot: S) -> None:
-        self._buffer.append(self._read_row(snapshot))
-        self._last_distance = snapshot.lap_distance
-        self._last_lap_time_ms = snapshot.lap_time_ms
+    def _is_set_back(self, lap_time_ms: int) -> bool:
+        """Whether a lap timer below the last kept sample's was set back by the sim mid-lap, rather than reset."""
+        step_ms = self._buffer.last(_LAP_TIME_COL) - lap_time_ms
+        return lap_time_ms > _MIN_SET_BACK_LANDING_MS and step_ms <= _MAX_SET_BACK_MS
 
-    def _overwrite_last_sample(self, snapshot: S) -> None:
-        self._buffer.overwrite_last(self._read_row(snapshot))
-        self._last_lap_time_ms = snapshot.lap_time_ms
-
-    def _resync_last_sample(self) -> None:
-        """Re-read the last sample's values after the buffer was cut back or reloaded."""
-        if self._buffer.n:
-            self._last_distance = self._buffer.last(_DISTANCE_COL)
-            self._last_lap_time_ms = self._buffer.last(_LAP_TIME_COL)
-
-    def _rollback_case_a(self, landing_distance: float) -> None:
-        """Landed within the current (in-progress) lap -- truncate every buffer to the
-        samples before landing_distance. Frame IDs can't be used: the sim resumes later
-        than its own target frame."""
-        keep = self._buffer.bisect_left(_DISTANCE_COL, landing_distance)
-        self._buffer.truncate(keep)
-        self._resync_last_sample()
-
-    def _rollback_case_b(self, lap_number: int, landing_distance: float) -> None:
-        """Landed in an earlier lap -- discard the current one, unwind the last completed
-        lap back into _current_buffers, truncated to landing_distance within that
-        lap. The restored lap's metadata is discarded; it's re-finalised as a new
-        object when on_lap_change() fires again."""
+    def _reopen_lap(self, lap_number: int) -> None:
+        """Replace the in-progress lap with the last completed one. Its metadata is discarded:
+        on_lap_change() brings new metadata when it ends again."""
         if not self._completed_laps or self._completed_laps[-1].metadata.lap_number != lap_number:
             # The lap being returned to was never stored -- carry on from the landing point
-            self._buffer.truncate(0)
-            self._current_lap_number = lap_number
-            self._standing_start = False
+            self.discard_in_progress_lap(next_lap_number=lap_number)
             return
 
         restored = self._completed_laps.pop()
-        telemetry = restored.telemetry
-        keep = int(np.searchsorted(telemetry["lap_distance"], np.float32(landing_distance), side="left"))
-        self._buffer.load(telemetry, keep)
-        self._resync_last_sample()
-        self._current_lap_number = restored.metadata.lap_number
+        self._buffer.load(restored.telemetry)
+        self._current_lap_number = lap_number
         self._standing_start = restored.metadata.standing_start

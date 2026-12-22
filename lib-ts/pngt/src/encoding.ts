@@ -1,11 +1,11 @@
-// manifest.json and lap decoding, v1 and v2, as lib/pngt/reader.py does. Format: lib/pngt/SPEC.md.
+// manifest.json and lap decoding, as lib/pngt/reader.py does. Format: lib/pngt/SPEC.md.
 
 import { unzipSync } from "fflate";
 import { parse as parseNpy, type NpyArray } from "npyjs";
 import {
-  MANDATORY_TELEMETRY_KEYS,
   MAX_ENTRY_BYTES,
   READABLE_VERSIONS,
+  REQUIRED_COLUMNS,
   isObject,
   isReadableVersion,
   message,
@@ -53,7 +53,7 @@ export class LapDecodeError extends Error {}
 const ENCODINGS = new WeakMap<Manifest, Map<string, Encoding>>();
 const DEFAULT_ENCODING: Encoding = Object.freeze({ scale: 1, order: 0 });
 // npyjs drops the byte order character and throws on big-endian, so "i2" is "<i2"
-const LAP_DTYPES: Record<number, readonly string[]> = { 1: ["f4"], 2: ["i1", "i2", "i4"] };
+const LAP_DTYPES: Record<number, readonly string[]> = { 1: ["f4"], 2: ["i1", "i2", "i4"], 3: ["i1", "i2", "i4"] };
 const NAN_INDEX_DTYPE = "u4";
 const INT32_MAX = 2 ** 31 - 1;
 const MANDATORY_CHANNELS = "mandatory_channels";
@@ -66,7 +66,7 @@ export interface LapNpz {
   readonly names: ReadonlySet<string>;
 }
 
-/** Whether a lap of this file holds `key`: a manifest sensor, lap_distance or lap_time_ms. */
+/** Whether a lap of this file holds `key`: a manifest sensor, or one of the file's mandatory columns. */
 export function listsKey(manifest: Manifest, key: string): boolean {
   return ENCODINGS.get(manifest)!.has(key);
 }
@@ -127,7 +127,7 @@ export function decodeLapKey(npz: LapNpz, manifest: Manifest, key: string): Floa
   return decoded;
 }
 
-/** manifest.json, with each array's encoding: from the manifest in v2, the identity in v1. */
+/** manifest.json, with each array's encoding: from the manifest from v2 on, the identity in v1. */
 export function buildManifest(raw: unknown, version: unknown, path: string): Manifest {
   if (!isReadableVersion(version)) {
     throw new UnsupportedVersionError(path, version, READABLE_VERSIONS);
@@ -143,10 +143,13 @@ export function buildManifest(raw: unknown, version: unknown, path: string): Man
   }
 
   const encodings = new Map<string, Encoding>();
-  for (const key of MANDATORY_TELEMETRY_KEYS) {
-    const channel = isObject(channels) ? channels[key] : undefined;
-    encodings.set(key, encoded ? parseEncoding(isObject(channel) ? channel.encoding : undefined, key, path)
-      : DEFAULT_ENCODING);
+  if (encoded && isObject(channels)) {
+    for (const key of new Set([...REQUIRED_COLUMNS, ...Object.keys(channels)])) {
+      const channel = Object.hasOwn(channels, key) ? channels[key] : undefined;
+      encodings.set(key, parseEncoding(isObject(channel) ? channel.encoding : undefined, key, path));
+    }
+  } else {
+    REQUIRED_COLUMNS.forEach((key) => encodings.set(key, DEFAULT_ENCODING));
   }
   const sensors = Object.entries(sensorsRaw).map(([key, meta]) => {
     const sensor = toSensor(key, meta, path);

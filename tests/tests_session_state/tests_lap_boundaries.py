@@ -40,9 +40,9 @@ from apps.backend.state_mgmt_layer import SessionState
 from lib.f1_types import SessionType24, TrackID
 from lib.f1_types.packet_2_lap_data import LapData
 
-from .harness import (ALL_SESSIONS, FLYING, FP, GARAGE, IN_LAP,
-                      LAP_TRACK_LENGTHS, ON_TRACK, OUT_LAP, QUALI, RACE, TT,
-                      PlayerCar, leaving_garage_status, racing_status, title)
+from .harness import (ALL_SESSIONS, FLYING, FP, GARAGE, IN_LAP, LAP_TRACK_LENGTHS,
+                      ON_TRACK, OUT_LAP, QUALI, RACE, TT, PlayerCar,
+                      leaving_garage_status, racing_status, title)
 from .packet_helpers import ALL_FORMATS, FIRST_SOFT_IDX, classified
 
 # ------------------------- CONSTANTS ----------------------------------------------------------------------------------
@@ -110,21 +110,48 @@ async def test_flying_lap_spawn_waits_for_the_line(player_car: PlayerCar, sessio
     await player_car.drive(FLYING, 2, 0.6)
     assert player_car.completed_laps() == {1: [0.6, 2900.0, 5800.0]}
 
+
+@allure.story("Out lap to flying lap")
+@pytest.mark.parametrize("session", [FP, QUALI])
+@pytest.mark.parametrize("status", [FLYING, IN_LAP])
+@title("A lap whose timer resets a few frames after the line is recorded, {status}")
+async def test_flying_lap_timer_resets_after_the_line(player_car: PlayerCar, session: SessionType24,
+                                                      status: LapData.DriverStatus) -> None:
+    """Practice or quali online, as in f1_26_mp_fp_baku_short (car 8, lap 1, overall frames 14622 to 14626). Another
+    car's lap timer runs through its out lap. The status flips to FLYING_LAP at 1.1 m with the timer at 249010 ms, and
+    the timer only resets four frames later, at 7.2 m. The car then finishes the lap. The status can also go straight
+    to IN_LAP (f1_25_mp_coop_quali_australia, car 5, lap 2, overall frame 40207).
+
+    Expected: the stored lap holds the samples from the reset on, and nothing before it."""
+    await player_car.session(session)
+    await player_car.drive_timed(OUT_LAP, 1, (-2900.0, 180_000), (-1.2, 248_990))
+    await player_car.drive_timed(status, 1, (1.1, 249_010), (5.7, 249_060))
+    await player_car.drive_timed(status, 1, (7.2, 16), (1500.0, 30_000), (3300.0, 60_000))
+    await player_car.drive_timed(status, 2, (7.5, 16))
+
+    assert player_car.completed_laps() == {1: [7.2, 1500.0, 3300.0]}
+
 # ------------------------- IN LAPS ------------------------------------------------------------------------------------
 
 @allure.story("In laps")
 @pytest.mark.parametrize("session", [FP, QUALI])
-@title("An in lap crossing the line in the pit lane is not a lap start")
-async def test_in_lap_pit_lane_crossing_is_not_a_lap_start(player_car: PlayerCar, session: SessionType24) -> None:
+@pytest.mark.parametrize(("where", "timer_before", "timer_after", "kept"), [
+    ("offline", 98_565, 0, []), ("online", 18_876, 18_926, [0.1, 12.5])], ids=["offline", "online"])
+@title("An in lap crossing the line in the pit lane is not a lap start, {where}")
+async def test_in_lap_pit_lane_crossing_is_not_a_lap_start(
+        player_car: PlayerCar, session: SessionType24, where: str, timer_before: int, timer_after: int,
+        kept: List[float]) -> None:
     """Practice or quali. On an in lap, the pit lane takes the car over the line: lap distance wraps from 5809.8 m to
-    0.1 m with no lap number change.
+    0.1 m with no lap number change. Offline the lap timer goes to 0 there (f1_26_sp_quali_suzuka_multi_run, car 6),
+    online it runs on (f1_25_mp_fp_austria_full_spec, car 6).
 
-    Expected: the in-progress lap keeps its samples up to 5809.8 m. Nothing is stored as a completed lap."""
+    Expected: the in-progress lap keeps its samples up to 5809.8 m, and online the pit lane ones after the line too.
+    Nothing is stored as a completed lap."""
     await player_car.session(session)
-    await player_car.drive(IN_LAP, 2, 3000.0, 5809.8)
-    await player_car.drive(IN_LAP, 2, 0.1)                         # the pit lane crosses the line, same lap number
+    await player_car.drive(IN_LAP, 2, 3000.0, 5809.8, lap_time_ms=timer_before)
+    await player_car.drive(IN_LAP, 2, 0.1, 12.5, lap_time_ms=timer_after)     # the pit lane, same lap number
 
-    assert player_car.in_progress_lap() == (2, [3000.0, 5809.8])
+    assert player_car.in_progress_lap() == (2, [3000.0, 5809.8, *kept])
     assert player_car.completed_laps() == {}
 
 
@@ -159,7 +186,7 @@ async def test_garage_samples_are_not_recorded(player_car: PlayerCar, session: S
     assert player_car.in_progress_lap() is None
     assert player_car.completed_laps() == {}
 
-    await player_car.drive(leaving_garage_status(session), 1, -5542.9)
+    await player_car.drive(leaving_garage_status(session), 1, -5542.9, lap_time_ms=0)
     assert player_car.in_progress_lap() == (None if session == TT else (1, [-5542.9]))
 
     await player_car.drive(FLYING, 1, 0.6)
@@ -336,17 +363,57 @@ async def test_race_pit_stop_is_not_a_lap_start(player_car: PlayerCar, session: 
 @pytest.mark.parametrize("session", [RACE])
 @title("The cool-down lap and garage after the flag keep the last racing lap")
 async def test_race_cool_down_lap_wrap_is_left_alone(player_car: PlayerCar, session: SessionType24) -> None:
-    """Race. After the flag on lap 5, the cool-down lap wraps from 5809.9 m to 1.2 m with no lap change, then the car is
-    put in the garage.
+    """Race. After the flag on lap 5, the cool-down lap wraps from 5809.9 m to 1.2 m with no lap change, the lap timer
+    going to 0, then the car is put in the garage.
 
     Expected: neither the wrap nor the garage drops lap 5's samples. Races skip both lap boundary checks."""
     await player_car.session(session)
-    await player_car.drive(ON_TRACK, 5, 3000.0, 5809.9)
-    await player_car.drive(ON_TRACK, 5, 1.2, 300.0)                # after the flag: wraps without a lap change
+    await player_car.drive(ON_TRACK, 5, 3000.0, 5809.9, lap_time_ms=82_531)
+    await player_car.drive(ON_TRACK, 5, 1.2, 300.0, lap_time_ms=0)  # after the flag: wraps without a lap change
     assert player_car.in_progress_lap() == (5, [3000.0, 5809.9])
 
     await player_car.drive(GARAGE, 5, 228.7)
     assert player_car.in_progress_lap() == (5, [3000.0, 5809.9]), "the garage doesn't discard a race lap"
+
+# ------------------------- SPINS --------------------------------------------------------------------------------------
+
+@allure.story("Spins")
+@pytest.mark.parametrize("session", [FP, QUALI, RACE, TT])
+@title("A car standing still or going backwards is recorded")
+async def test_spin_is_recorded(player_car: PlayerCar, session: SessionType24) -> None:
+    """Practice, quali, race or time trial. On lap 1 the car stops at 1500 m, rolls back to 1450.5 m and drives on to the
+    line, as in f1_26_sp_race_austria_spin_backwards_flashback at Turn 3.
+
+    Expected: lap 1 holds every sample, in the order driven."""
+    await player_car.session(session)
+    status = racing_status(session)
+    distances = [0.6, 1500.0, 1500.0, 1480.2, 1450.5, 1450.5, 1490.0, 1510.0, 3000.0]
+    await player_car.drive(status, 1, *distances)
+    await player_car.drive(status, 2, 0.6)
+
+    assert player_car.completed_laps() == {1: distances}
+
+
+@allure.story("Spins")
+@pytest.mark.parametrize("session", [RACE])
+@title("A car reversing back over the line leaves no samples from behind it")
+async def test_reversing_over_the_line(player_car: PlayerCar, session: SessionType24) -> None:
+    """Race, as in f1_26_sp_race_austria_spin_backwards_flashback at the start of lap 3. The car crosses onto lap 3,
+    stops at 20 m and reverses over the line. Behind it the sim keeps lap 3, but the distance reads the end of the lap
+    and the lap timer 0. The car then drives over the line again, where the timer carries on as if it never stopped.
+
+    Expected: lap 2 is stored once. Lap 3 holds the samples from past the line, the reversing included, and none from
+    behind it."""
+    await player_car.session(session)
+    length = LAP_TRACK_LENGTHS[player_car.track]
+    await player_car.drive(ON_TRACK, 2, 0.6, 3000.0, lap_time_ms=70_000)
+    await player_car.drive(ON_TRACK, 3, 1.0, 20.0, lap_time_ms=2_000)
+    await player_car.drive(ON_TRACK, 3, 20.0, 5.0, lap_time_ms=6_000)
+    await player_car.drive(ON_TRACK, 3, length - 1.0, length - 97.0, length - 2.0, lap_time_ms=0)   # behind the line
+    await player_car.drive(ON_TRACK, 3, 2.0, 25.0, 3000.0, lap_time_ms=18_000)
+
+    assert player_car.completed_laps() == {2: [0.6, 3000.0]}
+    assert player_car.in_progress_lap() == (3, [1.0, 20.0, 20.0, 5.0, 2.0, 25.0, 3000.0])
 
 # ------------------------- TIME TRIAL RESTARTS ------------------------------------------------------------------------
 

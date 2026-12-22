@@ -599,8 +599,8 @@ class DataPerDriver:
         for lap_num in outdated_laps:
             del self.m_per_lap_snapshots[lap_num]
 
-        # Remove outdated laps from managed objects. Race control messages are deliberately not rolled back:
-        #   a redone event (a stop, an overtake) is reported again
+        # Remove outdated laps from managed objects. Race control messages aren't per lap:
+        #   SessionState has their manager remove those by session time
         self.m_tyre_info.handleFlashback(outdated_laps)
         self.m_car_info.m_fuel_rate_recommender.remove(outdated_laps)
 
@@ -614,12 +614,14 @@ class DataPerDriver:
 
         self.m_logger.debug("Driver %s - detected flashback. outdated_laps: %s", str(self), outdated_laps)
 
-    def onFlashback(self, lap_number: int, lap_distance: float, session_type: Optional[SessionType]) -> None:
+    def onFlashback(self, lap_number: int, lap_distance: float, lap_time_ms: int,
+                    session_type: Optional[SessionType]) -> None:
         """The sim rewound, and this packet is where the car landed. Drops everything recorded past that point.
 
         Args:
             lap_number (int): Lap the car landed in
             lap_distance (float): Raw lap distance the car landed at
+            lap_time_ms (int): Lap timer the car landed at
             session_type (Optional[SessionType]): The current session type
         """
         if lap_number < self.m_lap_info.m_current_lap:
@@ -627,7 +629,7 @@ class DataPerDriver:
             self._handleFlashBack(lap_number)
         if session_type and not session_type.isTimeTrialTypeSession():
             self.m_delta_mgr.handle_flashback(lap_number, lap_distance)
-        self.m_tel_rec.on_flashback(lap_number, lap_distance)
+        self.m_tel_rec.on_flashback(lap_number, lap_time_ms)
 
     def onLapStart(self) -> None:
         """The car crossed the line onto a new lap without the sim changing the lap number (out lap -> flying lap).
@@ -1016,7 +1018,9 @@ class DataPerDriver:
                         old_tyre_compound=str(prev_set.m_visualTyreCompound),
                         old_tyre_index=prev_index,
                         new_tyre_compound=str(curr_set.m_visualTyreCompound),
-                        new_tyre_index=curr_index))
+                        new_tyre_index=curr_index,
+                        frame_id=self.m_state_ref.m_overall_frame,
+                        car_laps=[lap_number]))
 
     def processPittingStatus(self, lap_data: LapData) -> None:
         """Process the pit status data
@@ -1032,7 +1036,9 @@ class DataPerDriver:
             self.m_race_ctrl.add_message(DriverPittingRaceCtrlMsg(
                 timestamp=time.time(),
                 driver_index=self.m_index,
-                lap_number=lap_data.m_currentLapNum))
+                lap_number=lap_data.m_currentLapNum,
+                frame_id=self.m_state_ref.m_overall_frame,
+                car_laps=[lap_data.m_currentLapNum]))
         elif self.m_lap_info.m_is_pitting and not curr_is_pitting:
             # leaving pits
             self.m_logger.debug("Driver %s - leaving pits.", str(self))
@@ -1556,7 +1562,9 @@ class DataPerDriver:
                     lap_number=self.m_lap_info.m_current_lap,
                     damaged_part=field,
                     old_value=old,
-                    new_value=new
+                    new_value=new,
+                    frame_id=self.m_state_ref.m_overall_frame,
+                    car_laps=[self.m_lap_info.m_current_lap]
                 )
                 if self.m_packet_copies.m_packet_lap_data:
                     _lap_data = self.m_packet_copies.m_packet_lap_data
@@ -1579,7 +1587,9 @@ class DataPerDriver:
                     msg = WingChangeRaceCtrlMsg(
                         timestamp=time.time(),
                         driver_index=self.m_index,
-                        lap_number=self.m_lap_info.m_current_lap
+                        lap_number=self.m_lap_info.m_current_lap,
+                        frame_id=self.m_state_ref.m_overall_frame,
+                        car_laps=[self.m_lap_info.m_current_lap]
                     )
                     self.m_race_ctrl.add_message(msg)
                     wing_change_emitted = True
@@ -1653,10 +1663,11 @@ class DataPerDriver:
         raw_lap_distance = self.m_lap_info.m_lap_dist_raw
 
         snapshot = TelemetrySnapshot(
-            # Raw, not wrapped: the recorder and flashback rollback need distance rising through
-            # the lap, and pngt treats negative samples as before the line (out lap).
+            # Raw, not wrapped: pngt treats negative samples as before the line (out lap)
             lap_distance=raw_lap_distance,
             lap_time_ms=self.m_lap_info.m_curr_lap_ms,
+            # Not the frame_id argument, which goes back in a flashback
+            frame_id=self.m_state_ref.m_overall_frame,
 
             throttle=(car_telemetry_pkt.m_throttle*100.0 if car_telemetry_pkt else None),
             brake=(car_telemetry_pkt.m_brake*100.0 if car_telemetry_pkt else None),

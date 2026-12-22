@@ -36,6 +36,10 @@ export interface Session {
   sessionSlug?: string | null;
   // Driver index of the recording player's car; absent/null for older recordings.
   playerIndex?: number | null;
+  // Metres; 0 or absent when unknown.
+  trackLengthM?: number;
+  // [sector 2 start, sector 3 start], metres; null or absent when unknown.
+  sectorStartsM?: [number, number] | null;
   sensorManifest: SensorDefinition[];
 }
 
@@ -61,6 +65,10 @@ export interface Lap {
   pitOutLap: boolean | null;
   ersHarvestLimitJ: number | null; // null in recordings made before this field existed
   isGood: boolean;
+  // Started from rest on the grid; null or absent in files written before it existed.
+  standingStart?: boolean | null;
+  // Official elapsed time at the ends of sectors 1 and 2, ms; null or absent when unknown.
+  sectorEndsMs?: [number, number] | null;
   // Whether the recording covers the lap start to finish; absent for local files.
   complete?: boolean;
   incompleteReason?: string | null;

@@ -22,10 +22,10 @@ poetry run python -m apps.dev_tools.pngt_sensor_encoding <pngt-files-dirs-or-glo
 Suggests a `.pngt` v2 encoding (scale and order) for each array in one or more recordings, and shows what it
 would cost and save. Use it when adding a sensor, or to re-check the encodings against new recordings.
 
-- One row per array, including `lap_distance` and `lap_time_ms`: whether the values are whole numbers, the
-  typical non-zero change between samples, the suggested scale and order, today's size (float32, deflate 6),
-  the encoded size (int32, deflate 1, the writer's level), the worst decoded error, and that error as a share
-  of a typical change
+- One row per array, including `lap_distance`, `lap_time_ms` and `frame_id`: whether the values are whole
+  numbers, the typical non-zero change between samples, the suggested scale and order, today's size (float32,
+  deflate 6), the encoded size (int32, deflate 1, the writer's level), the worst decoded error, and that error
+  as a share of a typical change
 - **Scale:** 1 for whole-number data (lossless). Otherwise the power of ten that splits a typical change into
   `--steps-per-change` steps (default 20, so the error is at most 2.5% of a typical change), never finer than
   float32 holds and coarsened until the data fits in int32. It is a starting point: a sensor that consumers

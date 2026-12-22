@@ -22,7 +22,7 @@
 
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 import allure
@@ -50,6 +50,7 @@ class _FakeSnapshot(BaseTelemetrySnapshot):
     TelemetrySnapshot), just with two fake sensor fields instead of ~40 real ones. This
     suite tests the generic recorder, so it has no reason to depend on apps/backend's
     own (F1-specific) TelemetrySnapshot itself."""
+    frame_id: int = 0  # Mandatory in the base; only the frame tests set it
     speed: Optional[float] = None
     gear: Optional[int] = None
 
@@ -85,8 +86,6 @@ def _recorder() -> DriverTelemetryRecorder:
     return DriverTelemetryRecorder(driver_index=0, sensors=_sensors())
 
 
-
-
 def _drive(recorder: DriverTelemetryRecorder, distances, *, lap: int, t0: int = 0, step_ms: int = 100) -> None:
     """Feed one sample per distance, the lap timer counting up from t0."""
     for i, distance in enumerate(distances):
@@ -94,10 +93,10 @@ def _drive(recorder: DriverTelemetryRecorder, distances, *, lap: int, t0: int = 
                         lap_number=lap)
 
 
-def _land(recorder: DriverTelemetryRecorder, distance: float, *, lap: int, t: int = 0) -> None:
-    """A flashback, then the packet the car landed in."""
-    recorder.on_flashback(lap, distance)
-    recorder.update(_FakeSnapshot(lap_distance=distance, lap_time_ms=t, speed=1.0, gear=1), lap_number=lap)
+def _land(recorder: DriverTelemetryRecorder, distance: float, *, lap: int, t: int) -> None:
+    """A flashback, then the packet the car landed in, at lap time t."""
+    recorder.on_flashback(lap, t)
+    _drive(recorder, [distance], lap=lap, t0=t)
 
 
 def _lists(telemetry) -> dict:
@@ -154,6 +153,7 @@ def test_recorder_normal_accumulation():
     assert _lists(export.in_progress_lap.telemetry) == {
         "lap_distance": [0.0, 10.0, 20.0],
         "lap_time_ms": [0, 0, 0],
+        "frame_id": [0, 0, 0],
         "speed": [100.0, 150.0, 200.0],
         "gear": [3, 4, 5],
     }
@@ -169,46 +169,97 @@ def test_recorder_first_update_seeds_lap_number():
 
 
 @allure.story("Normal path")
-def test_recorder_stationary_update_in_place():
+@allure.title("A car standing still keeps every sample")
+def test_recorder_standing_still_keeps_every_sample():
+    """Three samples at 10 m, the speed and the lap timer changing, then one at 11 m.
+
+    Expected: all four are kept, in order."""
     recorder = _recorder()
+    for i, (distance, speed) in enumerate(((10.0, 100.0), (10.0, 0.0), (10.0, 5.0), (11.0, 20.0))):
+        recorder.update(_FakeSnapshot(lap_distance=distance, lap_time_ms=i * 100, frame_id=i + 1, speed=speed, gear=1),
+                        lap_number=1)
 
-    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=100.0, gear=3), lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=105.0, gear=3), lap_number=1)  # car stationary
-
-    export = recorder.export()
-
-    assert _lists(export.in_progress_lap.telemetry) == {
-        "lap_distance": [10.0], "lap_time_ms": [0], "speed": [105.0], "gear": [3],
+    assert _lists(recorder.export().in_progress_lap.telemetry) == {
+        "lap_distance": [10.0, 10.0, 10.0, 11.0], "lap_time_ms": [0, 100, 200, 300], "frame_id": [1, 2, 3, 4],
+        "speed": [100.0, 0.0, 5.0, 20.0], "gear": [1, 1, 1, 1],
     }
 
 
-@allure.story("Normal path")
-def test_recorder_lap_distance_decrease_dropped():
+@allure.story("Frames")
+@allure.title("Each sample keeps its frame, through a flashback into the {lap_landed_in} lap")
+@pytest.mark.parametrize("lap_landed_in", ["in-progress", "completed"])
+def test_recorder_frame_per_sample(lap_landed_in):
+    """Samples at 10, 20 and 30 m in frames 100 to 102, then the car stands at 30 m for frames 103 and 104. For the
+    completed case, the lap ends and the next starts. A flashback then lands in lap 1 at 20 m, in frame 900, at
+    the lap time frame 101 had, and the car drives on to 25 m in frame 901.
+
+    Expected: before the flashback the frames are 100 to 104. After it they are 100, 900 and 901: the undone frames
+    are gone, and the ones after the landing are higher."""
     recorder = _recorder()
 
-    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=100.0, gear=3), lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=5.0, lap_time_ms=0, speed=999.0, gear=9), lap_number=1)  # dropped
+    def sample(distance, frame_id, lap_time_ms):
+        recorder.update(_FakeSnapshot(lap_distance=distance, lap_time_ms=lap_time_ms, frame_id=frame_id), lap_number=1)
 
+    for i, distance in enumerate((10.0, 20.0, 30.0, 30.0, 30.0)):
+        sample(distance, 100 + i, i * 16)
+    assert _lists(recorder.export().in_progress_lap.telemetry)["frame_id"] == [100, 101, 102, 103, 104]
+    if lap_landed_in == "completed":
+        recorder.on_lap_change(sample_lap_metadata(lap_number=1))
+        recorder.update(_FakeSnapshot(lap_distance=1.0, lap_time_ms=16, frame_id=105), lap_number=2)
+
+    recorder.on_flashback(1, 16)
+    sample(20.0, 900, 16)
+    sample(25.0, 901, 32)
     export = recorder.export()
-
-    assert _lists(export.in_progress_lap.telemetry) == {
-        "lap_distance": [10.0], "lap_time_ms": [0], "speed": [100.0], "gear": [3],
-    }
+    assert export.completed_laps == []
+    assert _lists(export.in_progress_lap.telemetry)["frame_id"] == [100, 900, 901]
 
 
 @allure.story("Normal path")
-@pytest.mark.parametrize("distance", [41.0, 40.0], ids=["moving", "stationary"])
-def test_recorder_lap_time_decrease_dropped(distance):
-    # The race end zeroes the AI cars' lap timers while lap_distance still creeps forward
+@allure.title("A car going backwards keeps every sample")
+def test_recorder_going_backwards_keeps_every_sample():
+    """The car drives to 30 m, goes back to 10 m and drives on to 40 m, the lap timer rising throughout.
+
+    Expected: every sample is kept, in the order driven."""
+    recorder = _recorder()
+    distances = [10.0, 30.0, 20.0, 10.0, 20.0, 40.0]
+    _drive(recorder, distances, lap=1)
+
+    assert _distances(recorder.export().in_progress_lap) == distances
+
+
+@allure.story("Normal path")
+@allure.title("After the lap timer goes from 90 s to {landing_ms} ms, samples are dropped until it has caught up")
+@pytest.mark.parametrize("landing_ms", [16, 40_000])
+def test_recorder_timer_reset_drops_until_caught_up(landing_ms):
+    """Lap 5 to 5800 m at 90 s. The car then drives on past the line on the same lap number, the timer going to 16 ms
+    or, as on an online in lap crossing it in the pit lane, to 40 s. It climbs back to 80 s, then passes 90 s.
+
+    Expected: nothing is kept until the timer is past 90 s, although at 80 s it is only 10 s behind."""
+    recorder = _recorder()
+    _drive(recorder, [5800.0], lap=5, t0=90_000)
+    for distance, lap_time_ms in ((1.0, landing_ms), (3000.0, 60_000), (4000.0, 80_000), (5000.0, 90_100)):
+        _drive(recorder, [distance], lap=5, t0=lap_time_ms)
+
+    assert _distances(recorder.export().in_progress_lap) == [5800.0, 5000.0]
+
+
+@allure.story("Normal path")
+@allure.title("A sample whose lap timer went back is dropped ({moved} distance)")
+@pytest.mark.parametrize(("moved", "distance"), [("higher", 41.0), ("same", 40.0), ("lower", 30.0)])
+def test_recorder_lap_time_decrease_dropped(moved, distance):
+    """Lap 5 to 40 m at 1200 ms. The lap timer then drops to 16 ms, as for the AI cars when the player finishes the
+    race, with the distance higher, the same or lower. The timer then carries on from 1300 ms at 50 m.
+
+    Expected: only the 16 ms sample is dropped."""
     recorder = _recorder()
     _drive(recorder, [0.0, 20.0, 40.0], lap=5, t0=1000)
-    recorder.update(_FakeSnapshot(lap_distance=distance, lap_time_ms=16, speed=999.0, gear=9),
-                    lap_number=5)
+    _drive(recorder, [distance], lap=5, t0=16)
+    _drive(recorder, [50.0], lap=5, t0=1300)
 
     telemetry = _lists(recorder.export().in_progress_lap.telemetry)
-
-    assert telemetry["lap_distance"] == [0.0, 20.0, 40.0]
-    assert telemetry["lap_time_ms"] == [1000, 1100, 1200]
+    assert telemetry["lap_distance"] == [0.0, 20.0, 40.0, 50.0]
+    assert telemetry["lap_time_ms"] == [1000, 1100, 1200, 1300]
 
 
 @allure.story("Normal path")
@@ -257,12 +308,13 @@ def test_recorder_multi_lap():
     assert _lists(export.completed_laps[0].telemetry) == {
         "lap_distance": [0.0, 10.0],
         "lap_time_ms": [0, 0],
+        "frame_id": [0, 0],
         "speed": [100.0, 150.0],
         "gear": [3, 4],
     }
     assert export.in_progress_lap.metadata.lap_number == 2  # lap_1_metadata.lap_number + 1
     assert _lists(export.in_progress_lap.telemetry) == {
-        "lap_distance": [0.0], "lap_time_ms": [0], "speed": [200.0], "gear": [5],
+        "lap_distance": [0.0], "lap_time_ms": [0], "frame_id": [0], "speed": [200.0], "gear": [5],
     }
 
 
@@ -283,58 +335,96 @@ def test_recorder_export_is_non_mutating():
 # ----------------------------------------------------------------------------------------------------------------------
 
 @allure.story("Flashback rollback")
+@allure.title("A flashback before any sample is ignored")
 def test_recorder_flashback_before_any_update_is_ignored():
+    """A flashback on a recorder that has had no sample.
+
+    Expected: nothing is recorded, and the lap number comes from the first sample after it."""
     recorder = _recorder()
-
-    recorder.on_flashback(1, 100.0)
-
+    recorder.on_flashback(1, 100)
     assert recorder.export().in_progress_lap is None
+
+    _drive(recorder, [5.0], lap=3)
+    assert recorder.export().in_progress_lap.metadata.lap_number == 3
 
 
 @allure.story("Flashback rollback")
+@allure.title("A flashback within the lap drops every column's samples from the landing's lap time on")
 def test_recorder_flashback_case_a_truncates_within_current_lap():
-    """Landed at 25 within the current lap -- truncate to the samples before it, then
-    process the landing packet itself as a normal append against the now-truncated last sample."""
-    recorder = _recorder()
-    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=100.0, gear=1), lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=110.0, gear=2), lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=20.0, lap_time_ms=0, speed=120.0, gear=3), lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=30.0, lap_time_ms=0, speed=130.0, gear=4), lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=40.0, lap_time_ms=0, speed=140.0, gear=5), lap_number=1)
+    """Five samples on lap 1 in frames 1 to 5, 100 ms apart, then a flashback landing at 25 m and 250 ms, in
+    frame 6.
 
-    # Flashback landing at 25: buffers truncate to [0, 10, 20], then this packet appends.
-    recorder.on_flashback(1, 25.0)
-    recorder.update(_FakeSnapshot(lap_distance=25.0, lap_time_ms=0, speed=999.0, gear=9), lap_number=1)
+    Expected: the first three samples, then the landing one, in every column."""
+    recorder = _recorder()
+    for i in range(5):
+        recorder.update(_FakeSnapshot(lap_distance=i * 10.0, lap_time_ms=i * 100, frame_id=i + 1, speed=100.0 + i,
+                                      gear=i), lap_number=1)
+
+    recorder.on_flashback(1, 250)
+    recorder.update(_FakeSnapshot(lap_distance=25.0, lap_time_ms=250, frame_id=6, speed=999.0, gear=9), lap_number=1)
 
     export = recorder.export()
-
     assert _lists(export.in_progress_lap.telemetry) == {
         "lap_distance": [0.0, 10.0, 20.0, 25.0],
-        "lap_time_ms": [0, 0, 0, 0],
-        "speed": [100.0, 110.0, 120.0, 999.0],
-        "gear": [1, 2, 3, 9],
+        "lap_time_ms": [0, 100, 200, 250],
+        "frame_id": [1, 2, 3, 6],
+        "speed": [100.0, 101.0, 102.0, 999.0],
+        "gear": [0, 1, 2, 9],
     }
     assert export.completed_laps == []
 
 
 @allure.story("Flashback rollback")
-def test_recorder_flashback_keeps_everything_before_the_landing_point():
-    """The sim can resume a rewind well past its own target frame (seen: 154 m later).
-    Truncating at the landing distance leaves no hole."""
+@pytest.mark.parametrize("lap_landed_in", ["in-progress", "completed"])
+@pytest.mark.parametrize(("landed", "kept", "landing"), [
+    ("before the spin", 2, 250.0), ("into the reversing", 4, 240.0), ("into the drive forwards", 6, 230.0),
+    ("after it", 8, 320.0)])
+@allure.title("A flashback {landed} keeps what was driven before that moment ({lap_landed_in} lap)")
+def test_recorder_flashback_around_a_spin(landed, kept, landing, lap_landed_in):
+    """The car drives to 300 m, goes back to 200 m and drives on to 400 m, so it is at most distances three times. For
+    the completed case the lap ends there and the next one starts. A flashback then lands at one of those times, and
+    the car drives on to 500 m.
+
+    Expected: the samples driven before the landing, whatever their distance, then the landing one and 500 m."""
     recorder = _recorder()
-    _drive(recorder, [3900.0, 4000.7, 4100.0, 4154.0, 4300.0, 4511.0], lap=1)
+    driven = [100.0, 200.0, 300.0, 250.0, 200.0, 220.0, 280.0, 310.0, 400.0]
+    _drive(recorder, driven, lap=1)
+    if lap_landed_in == "completed":
+        recorder.on_lap_change(sample_lap_metadata(lap_number=1))
+        _drive(recorder, [1.0], lap=2)
 
-    _land(recorder, 4154.3, lap=1, t=70494)
-
-    assert _distances(recorder.export().in_progress_lap) == [3900.0, 4000.7, 4100.0, 4154.0, 4154.3]
+    _land(recorder, landing, lap=1, t=(kept - 1) * 100 + 50)
+    _drive(recorder, [500.0], lap=1, t0=2000)
+    assert _distances(recorder.export().in_progress_lap) == [*driven[:kept], landing, 500.0]
 
 
 @allure.story("Flashback rollback")
+@allure.title("A flashback landing after the completed lap's last sample keeps all of it")
+def test_recorder_flashback_past_the_last_sample_keeps_the_whole_lap():
+    """Lap 1 ends and lap 2 starts. A flashback lands on lap 1 past its last sample.
+
+    Expected: lap 1 is in progress again with all its samples, then the landing one."""
+    recorder = _recorder()
+    _drive(recorder, [1.0, 5000.0, 5800.0], lap=1)
+    recorder.on_lap_change(sample_lap_metadata(lap_number=1))
+    _drive(recorder, [1.0, 50.0], lap=2)
+
+    _land(recorder, 5800.5, lap=1, t=90_000)
+    export = recorder.export()
+    assert export.completed_laps == []
+    assert _distances(export.in_progress_lap) == [1.0, 5000.0, 5800.0, 5800.5]
+
+
+@allure.story("Flashback rollback")
+@allure.title("Three flashbacks to the same spot leave one trace")
 def test_recorder_repeated_rewinds_to_just_after_the_line():
+    """Lap 1 to 545 m, then three flashbacks to 42.2 m, each followed by driving on to 450 m.
+
+    Expected: the samples before 42.2 m, one landing sample, and the last drive."""
     recorder = _recorder()
     _drive(recorder, [1.1, 20.0, 39.0, 300.0, 545.0], lap=1)
     for _ in range(3):
-        _land(recorder, 42.2, lap=1, t=609)
+        _land(recorder, 42.2, lap=1, t=250)
         _drive(recorder, [200.0, 450.0], lap=1, t0=700)
 
     assert _distances(recorder.export().in_progress_lap) == [1.1, 20.0, 39.0, 42.2, 200.0, 450.0]
@@ -343,57 +433,55 @@ def test_recorder_repeated_rewinds_to_just_after_the_line():
 @allure.story("Flashback rollback")
 @allure.title("A flashback into the last completed lap restores it, and it can be finalised again")
 def test_recorder_flashback_case_b_restores_completed_lap_then_reallows_finalising_it():
-    """Landed in lap 1 from the current (second) lap -- pop the last completed lap,
-    truncate it to the landing distance, restore it as the new current buffer, then
-    process the landing packet itself as a normal append. Once re-finalised via a
-    second on_lap_change(), it becomes a genuinely new completed lap -- the original
-    LapMetadata object is gone, discarded by the rollback."""
+    """Two samples on lap 1 and two on lap 2, then a flashback landing on lap 1 between its samples. Lap 1 then ends
+    again.
+
+    Expected: lap 1 is in progress again with its first sample and the landing one, in every column, and lap 2 is
+    gone. Ending it stores it with the new metadata."""
     recorder = _recorder()
-    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=100.0, gear=1), lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=110.0, gear=2), lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, frame_id=1, speed=100.0, gear=1), lap_number=1)
+    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=100, frame_id=2, speed=110.0, gear=2), lap_number=1)
     original_lap_1 = sample_lap_metadata(lap_number=1)
-    recorder.on_lap_change(original_lap_1)  # current_lap_number becomes 2
+    recorder.on_lap_change(original_lap_1)
+    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, frame_id=3, speed=200.0, gear=3), lap_number=2)
+    recorder.update(_FakeSnapshot(lap_distance=5.0, lap_time_ms=50, frame_id=4, speed=210.0, gear=4), lap_number=2)
 
-    recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0, speed=200.0, gear=3), lap_number=2)
-    recorder.update(_FakeSnapshot(lap_distance=5.0, lap_time_ms=0, speed=210.0, gear=4), lap_number=2)
-
-    # Flashback landing at 5 in lap 1: lap 1 is popped and truncated to [0], restored as
-    # the current buffer, then this packet appends.
-    recorder.on_flashback(1, 5.0)
-    recorder.update(_FakeSnapshot(lap_distance=5.0, lap_time_ms=0, speed=999.0, gear=9), lap_number=1)
+    recorder.on_flashback(1, 50)
+    recorder.update(_FakeSnapshot(lap_distance=5.0, lap_time_ms=50, frame_id=5, speed=999.0, gear=9), lap_number=1)
 
     export = recorder.export()
-    assert export.completed_laps == []  # lap 1 was popped, not restored to completed_laps
-    assert export.in_progress_lap.metadata.lap_number == 1  # the restored lap's own number, not 2
+    assert export.completed_laps == []
+    assert export.in_progress_lap.metadata.lap_number == 1
     assert _lists(export.in_progress_lap.telemetry) == {
         "lap_distance": [0.0, 5.0],
-        "lap_time_ms": [0, 0],
+        "lap_time_ms": [0, 50],
+        "frame_id": [1, 5],
         "speed": [100.0, 999.0],
         "gear": [1, 9],
     }
 
-    # Re-finalising with a fresh LapMetadata proves the restored data is treated as a
-    # genuinely new lap, independent of the original (discarded) object.
-    redone_lap_1 = sample_lap_metadata(lap_number=1)
+    redone_lap_1 = replace(original_lap_1, lap_time_ms=91_000)
     recorder.on_lap_change(redone_lap_1)
     final_export = recorder.export()
-
-    assert redone_lap_1 is not original_lap_1
-    assert len(final_export.completed_laps) == 1
-    assert final_export.completed_laps[0].metadata == redone_lap_1
-    assert final_export.in_progress_lap is None  # nothing buffered yet for lap 2
+    assert [lap.metadata for lap in final_export.completed_laps] == [redone_lap_1]
+    assert final_export.in_progress_lap is None
 
 
 @allure.story("Flashback rollback")
+@allure.title("A flashback into a lap that was never stored records it from the landing")
 def test_recorder_flashback_case_b_into_unstored_lap_carries_on_from_landing():
+    """Lap 1 is discarded before it ends, so only lap 2 has samples. A flashback lands on lap 1 at 5750 m, and it ends
+    again.
+
+    Expected: lap 1 is stored with the samples from the landing on, and none of lap 2's."""
     recorder = _recorder()
     _drive(recorder, [3000.0, 5800.0], lap=1)
     recorder.discard_in_progress_lap()
-    recorder.on_lap_change(sample_lap_metadata(lap_number=1))  # lap 1 not stored
+    recorder.on_lap_change(sample_lap_metadata(lap_number=1))
     _drive(recorder, [1.0, 80.0], lap=2)
 
-    _land(recorder, 5750.0, lap=1, t=94000)
-    _drive(recorder, [5800.0], lap=1, t0=95000)
+    _land(recorder, 5750.0, lap=1, t=94_000)
+    _drive(recorder, [5800.0], lap=1, t0=95_000)
     recorder.on_lap_change(sample_lap_metadata(lap_number=1))
 
     export = recorder.export()
@@ -402,33 +490,32 @@ def test_recorder_flashback_case_b_into_unstored_lap_carries_on_from_landing():
 
 
 @allure.story("Flashback rollback")
+@allure.title("A flashback to before the lap's first sample starts it over")
 def test_recorder_flashback_before_first_sample_restarts_lap():
-    """Landed before even the first sample recorded -- buffers are cleared, not crashed,
-    and recording continues normally from the landing packet itself."""
-    recorder = _recorder()
-    recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=0, speed=1.0, gear=1), lap_number=1)
+    """One sample on lap 1, then a flashback that undid it, landing at 3 m.
 
-    recorder.on_flashback(1, 3.0)
-    recorder.update(_FakeSnapshot(lap_distance=3.0, lap_time_ms=0, speed=2.0, gear=2), lap_number=1)
+    Expected: lap 1 holds only the landing sample."""
+    recorder = _recorder()
+    _drive(recorder, [10.0], lap=1, t0=500)
+    _land(recorder, 3.0, lap=1, t=100)
 
     export = recorder.export()
-
-    assert _lists(export.in_progress_lap.telemetry) == {
-        "lap_distance": [3.0], "lap_time_ms": [0], "speed": [2.0], "gear": [2],
-    }
     assert export.in_progress_lap.metadata.lap_number == 1
+    assert _distances(export.in_progress_lap) == [3.0]
 
 # ----------------------------------------------------------------------------------------------------------------------
 # DriverTelemetryRecorder -- laps that end without a lap change, and partial laps
 # ----------------------------------------------------------------------------------------------------------------------
 
 @allure.story("Laps that end without a lap change")
+@allure.title("A discard at the line drops the out lap and records the flying lap")
 def test_recorder_discard_at_the_line_drops_out_lap_and_records_flying_lap():
-    """A later quali run: the out lap has positive distances and the flying lap keeps its
-    lap number, so without a discard at the line every flying-lap sample would be below the
-    out lap's last distance and get dropped."""
+    """A later quali run: an out lap on lap 2 with positive distances, a discard at the line, then the flying lap on
+    the same lap number, up to the lap change.
+
+    Expected: lap 2 holds the flying lap only."""
     recorder = _recorder()
-    _drive(recorder, [222.0, 3000.0, 5809.7], lap=2)  # out lap, timer stopped
+    _drive(recorder, [222.0, 3000.0, 5809.7], lap=2)
     recorder.discard_in_progress_lap()
     _drive(recorder, [1.0, 2900.0, 5809.8], lap=2)
     recorder.on_lap_change(sample_lap_metadata(lap_number=2))
@@ -471,7 +558,7 @@ def test_recorder_discard_in_progress_lap_keeps_completed_laps_and_restarts_clea
     recorder.update(_FakeSnapshot(lap_distance=50.0, lap_time_ms=500, speed=9.0, gear=4), lap_number=2)
     export = recorder.export()
     assert _lists(export.in_progress_lap.telemetry) == {
-        "lap_distance": [50.0], "lap_time_ms": [500], "speed": [9.0], "gear": [4],
+        "lap_distance": [50.0], "lap_time_ms": [500], "frame_id": [0], "speed": [9.0], "gear": [4],
     }
     assert export.in_progress_lap.metadata.lap_number == 2
 
@@ -592,7 +679,7 @@ def test_recorder_flashback_into_a_standing_start_keeps_it():
     recorder.on_lap_change(sample_lap_metadata(lap_number=1))
     _drive(recorder, [0.5, 100.0], lap=2)
 
-    _land(recorder, 4000.0, lap=1, t=50000)
+    _land(recorder, 4000.0, lap=1, t=150)
     assert _standing_starts(recorder) == {1: True}
 
     _drive(recorder, [5800.0], lap=1, t0=90000)
@@ -661,25 +748,6 @@ def test_recorder_flashback_restores_a_lap_longer_than_the_initial_capacity():
 
 
 @allure.story("Lap buffer")
-@pytest.mark.parametrize("lap_landed_in", ["in-progress", "completed"])
-@allure.title("A flashback landing on a stored distance float32 rounds down drops that sample ({lap_landed_in} lap)")
-def test_recorder_flashback_onto_a_rounded_down_distance_drops_it(lap_landed_in):
-    """Lap 1 samples at 0.5, 0.7 and 0.9 m. float32 stores 0.7 as 0.69999999, below what was sent. For the completed
-    case, lap 1 ends and lap 2 starts. A flashback then lands in lap 1 at exactly 0.7 m.
-
-    Expected: lap 1 is 0.5 m then the landing sample. The stored 0.7 m sample is dropped as at or past the landing
-    point, not kept next to the landing sample at the same stored distance."""
-    recorder = _recorder()
-    _drive(recorder, [0.5, 0.7, 0.9], lap=1)
-    if lap_landed_in == "completed":
-        recorder.on_lap_change(sample_lap_metadata(lap_number=1))
-        _drive(recorder, [1.0], lap=2)
-
-    _land(recorder, 0.7, lap=1, t=100)
-    assert _distances(recorder.export().in_progress_lap) == [0.5, 0.7]
-
-
-@allure.story("Lap buffer")
 @allure.title("Exported telemetry is read-only float32")
 def test_recorder_exports_read_only_float32_arrays():
     """A completed lap and an in-progress lap, then an export.
@@ -720,65 +788,3 @@ def test_recorder_exports_compare_by_value():
     changed = CompletedLap(metadata=lap.metadata,
                            telemetry={**lap.telemetry, "speed": np.array([101.0, np.nan], dtype=np.float32)})
     assert changed != lap
-
-
-@allure.story("Lap buffer")
-@pytest.mark.parametrize("lap_landed_in", ["in-progress", "completed"])
-@allure.title("After a flashback, samples follow kept distances that float32 rounds up ({lap_landed_in} lap)")
-def test_recorder_flashback_after_rounded_up_distances_keeps_what_follows(lap_landed_in):
-    """Lap 1 samples at 0.1, 0.3, 0.7 and 0.9 m. float32 stores 0.1 and 0.3 above what was sent. For the completed
-    case, lap 1 ends and lap 2 starts. A flashback lands in lap 1 at 0.6 m, which also rounds up, and the car
-    drives on to 0.65 and 0.8 m.
-
-    Expected: lap 1 is 0.1, 0.3, then the landing sample and the two after it. None is dropped as going back
-    against the rounded-up distance the rollback leaves as the last sample."""
-    recorder = _recorder()
-    _drive(recorder, [0.1, 0.3, 0.7, 0.9], lap=1)
-    if lap_landed_in == "completed":
-        recorder.on_lap_change(sample_lap_metadata(lap_number=1))
-        _drive(recorder, [1.0], lap=2)
-
-    _land(recorder, 0.6, lap=1, t=150)
-    _drive(recorder, [0.65, 0.8], lap=1, t0=200)
-    assert _distances(recorder.export().in_progress_lap) == [0.1, 0.3, 0.6, 0.65, 0.8]
-
-
-@allure.story("Lap buffer")
-@pytest.mark.parametrize("lap_landed_in", ["in-progress", "completed"])
-@allure.title("A flashback landing just past a kept rounded-up distance is recorded ({lap_landed_in} lap)")
-def test_recorder_flashback_landing_just_past_a_rounded_up_distance_is_kept(lap_landed_in):
-    """Lap 1 samples at 0.05, 0.1 and 0.5 m; float32 stores 0.1 above what was sent. A flashback lands in lap 1 the
-    least distance past 0.1 m that still keeps the 0.1 m sample: just above halfway from its float32 value to the
-    next float32 value. Then the car drives on to 0.6 m.
-
-    Expected: the landing sample is recorded after the 0.1 m sample. It is above the float32 value the rollback
-    leaves as the last distance, by just under half a float32 step, the closest the two can get."""
-    stored = np.float32(0.1)
-    next_up = np.nextafter(stored, np.float32(1.0))
-    landing = float(np.nextafter((float(stored) + float(next_up)) / 2, 1.0))  # rounds to next_up in float32
-    recorder = _recorder()
-    _drive(recorder, [0.05, 0.1, 0.5], lap=1)
-    if lap_landed_in == "completed":
-        recorder.on_lap_change(sample_lap_metadata(lap_number=1))
-        _drive(recorder, [1.0], lap=2)
-
-    _land(recorder, landing, lap=1, t=150)
-    _drive(recorder, [0.6], lap=1, t0=200)
-    distances = recorder.export().in_progress_lap.telemetry["lap_distance"].tolist()
-    assert distances == [float(np.float32(d)) for d in (0.05, 0.1, landing, 0.6)]
-
-
-@allure.story("Lap buffer")
-@allure.title("A repeated distance is compared as the sim sent it, not as stored")
-def test_recorder_stationary_check_uses_the_distance_the_sim_sent():
-    """Two samples at 0.1 m, which float32 can't hold exactly: it stores 0.10000000149.
-
-    Expected: the second sample overwrites the first, as for any repeated distance. Compared against the stored
-    float32 value, 0.1 would read as the car going back and be dropped."""
-    recorder = _recorder()
-    recorder.update(_FakeSnapshot(lap_distance=0.1, lap_time_ms=0, speed=100.0, gear=3), lap_number=1)
-    recorder.update(_FakeSnapshot(lap_distance=0.1, lap_time_ms=16, speed=105.0, gear=3), lap_number=1)
-
-    assert _lists(recorder.export().in_progress_lap.telemetry) == {
-        "lap_distance": [0.1], "lap_time_ms": [16], "speed": [105.0], "gear": [3],
-    }

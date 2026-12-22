@@ -58,6 +58,12 @@ from lib.subsystem import AsyncSubsystem
 from lib.track_segments_classifier import TrackSegmentsDatabase
 from lib.tyre_wear_extrapolator import TyreWearPerLap
 
+# -------------------------------------- CONSTANTS ---------------------------------------------------------------------
+
+# A lap timer reset just after the line. In recordings the late ones come within 18 m and land at 50 ms or less
+_LATE_TIMER_RESET_MAX_DISTANCE_M = 100
+_LATE_TIMER_RESET_MAX_LANDING_MS = 1000
+
 # -------------------------------------- CLASS DEFINITIONS -------------------------------------------------------------
 
 class SessionState:
@@ -79,6 +85,7 @@ class SessionState:
     __slots__ = (
         'm_logger',
         'm_pkt_count',
+        'm_overall_frame',
         'm_driver_data',
         'm_player_index',
         'm_fastest_index',
@@ -124,6 +131,7 @@ class SessionState:
 
         self.m_logger = ctx.logger
         self.m_pkt_count: int = 0
+        self.m_overall_frame: Optional[int] = None  # Of the packet being processed
         self.m_driver_data: List[Optional[DataPerDriver]] = [None] * MAX_DRIVERS
         self.m_player_index: Optional[int] = None
         self.m_fastest_index: Optional[int] = None
@@ -276,6 +284,14 @@ class SessionState:
             self.m_logger.debug("In-menu status: [%s]->[%s]", self.m_in_menu, in_menu)
             self.m_in_menu = in_menu
 
+    def setSessionTime(self, session_time: float) -> None:
+        """Set the session time. Call for every packet, before it's processed.
+
+        Args:
+            session_time (float): The packet's session time (seconds)
+        """
+        self.m_race_ctrl.session_time = session_time
+
     def setConnectedToSim(self, connected: bool) -> None:
         """Set whether the client is connected to the simulator. Based on WDT
 
@@ -339,6 +355,9 @@ class SessionState:
                 should_recompute_fastest_lap = self._shouldRecomputeFastestLap(driver_obj)
 
         self.m_num_active_cars = num_active_cars
+        if self.m_flashback_occurred:
+            # After the cars are processed: landing back in the pits reads as a pit entry, and that goes too
+            self.m_race_ctrl.on_flashback(packet.m_header.m_sessionTime)
         self.m_flashback_occurred = False # Reset flashback flag since it must've been processed by now
 
         if should_recompute_fastest_lap:
@@ -375,7 +394,8 @@ class SessionState:
         rewound = False
         if self.m_flashback_occurred:
             # This packet is where the rewind landed, possibly back across the line
-            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, self.m_session_info.m_session_type)
+            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, lap_data.m_currentLapTimeInMS,
+                                   self.m_session_info.m_session_type)
             rewound = True
         elif new_lap > current_lap:
             if self._isSessionSkip(driver_obj, lap_data):
@@ -385,10 +405,11 @@ class SessionState:
             else:
                 driver_obj.onLapChange(old_lap_number=current_lap)
         elif new_lap == current_lap - 1 and new_lap >= 1:
-            # The sim put this car back on its own after a flashback (AI cars, seconds after the landing)
+            # The sim can rewind the session without a FLBK (practice, f1_26_sp_career_fp_singapore)
             self.m_logger.debug('Driver %s. Lap count went back without a FLBK (lap %d -> %d). Handling as a flashback',
                                 driver_obj, current_lap, new_lap)
-            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, self.m_session_info.m_session_type)
+            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, lap_data.m_currentLapTimeInMS,
+                                   self.m_session_info.m_session_type)
             rewound = True
         elif new_lap < current_lap:
             # A flashback goes back one lap at most, so this isn't one. Its history is kept
@@ -419,8 +440,8 @@ class SessionState:
         return prev.m_lapDistance - lap_data.m_lapDistance <= track_len / 2
 
     def _handleLapBoundaries(self, driver_obj: DataPerDriver, lap_data: LapData) -> None:
-        """Report the lap boundaries the sim's lap number doesn't show, from driver status changes:
-        going into the garage, and out lap -> flying lap. Races have neither, so they're skipped.
+        """Report the lap boundaries the sim's lap number doesn't show: going into the garage, out lap -> flying lap,
+        and the lap timer resetting just after the line. Races don't need them, so they're skipped.
 
         Args:
             driver_obj: Driver object to check
@@ -433,13 +454,31 @@ class SessionState:
         prev = driver_obj.m_packet_copies.m_packet_lap_data  # not replaced with this packet yet
         prev_status = prev.m_driverStatus if prev else None
         status = lap_data.m_driverStatus
-        if status == prev_status:
-            return
         if status == LapData.DriverStatus.IN_GARAGE:
-            driver_obj.onGarageEntry()
+            if prev_status != LapData.DriverStatus.IN_GARAGE:
+                driver_obj.onGarageEntry()
         elif prev_status == LapData.DriverStatus.OUT_LAP and status == LapData.DriverStatus.FLYING_LAP:
             # Flips on the packet that crosses the line
             driver_obj.onLapStart()
+        elif prev and self._isLateTimerReset(prev, lap_data):
+            # Online practice and quali: another car's out lap timer runs on for a few frames into its flying lap.
+            # Without a new start here, the recorder drops the whole lap: its timer stays below the out lap's
+            driver_obj.onLapStart()
+
+    def _isLateTimerReset(self, prev: LapData, lap_data: LapData) -> bool:
+        """Whether a car's lap timer reset between these two packets, with the car already just past the line.
+
+        Args:
+            prev: The car's previous lap data
+            lap_data: Lap data for this packet
+
+        Returns:
+            bool: True if the lap starts at this packet
+        """
+        return (lap_data.m_currentLapNum == prev.m_currentLapNum
+                and lap_data.m_currentLapTimeInMS <= _LATE_TIMER_RESET_MAX_LANDING_MS < prev.m_currentLapTimeInMS
+                and 0 <= prev.m_lapDistance < _LATE_TIMER_RESET_MAX_DISTANCE_M
+                and 0 <= lap_data.m_lapDistance < _LATE_TIMER_RESET_MAX_DISTANCE_M)
 
     def _updateDriverStatus(self,
                             driver_obj: DataPerDriver,
@@ -541,6 +580,8 @@ class SessionState:
                         lap_number=obj_to_be_updated.m_lap_info.m_current_lap,
                         old_state=old_ai,
                         new_state=new_ai,
+                        frame_id=self.m_overall_frame,
+                        car_laps=[obj_to_be_updated.m_lap_info.m_current_lap],
                     )
                     if obj_to_be_updated.m_packet_copies.m_packet_lap_data:
                         _lap_data = obj_to_be_updated.m_packet_copies.m_packet_lap_data
@@ -1044,6 +1085,10 @@ class SessionState:
                 otk_msg.overtaker_pitting,
                 otk_msg.overtaken_pitting,
             )
+
+        msg.frame_id = self.m_overall_frame
+        involved_cars = [self._getObjectByIndex(index, create=False) for index in msg.involved_drivers]
+        msg.car_laps = [car.m_lap_info.m_current_lap if car else None for car in involved_cars]
 
         if msg.involved_drivers:
             driver = self._getObjectByIndex(msg.involved_drivers[0], create=False)

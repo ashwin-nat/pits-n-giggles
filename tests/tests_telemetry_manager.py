@@ -452,7 +452,8 @@ def test_transport_factory_picks_tcp_for_replay_and_udp_for_live(monkeypatch, re
 @allure.feature("Transport")
 @allure.story("UDP receive buffer")
 @allure.title("The UDP transport's socket receive buffer is 8 MB")
-@pytest.mark.skipif(sys.platform not in ("win32", "darwin"), reason="Windows and macOS only")
+# Windows only: macOS silently clamps SO_RCVBUF to a system-dependent limit (6 MB on CI runners), so the value read back varies.
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only; macOS clamps the buffer to a system-dependent limit")
 async def test_udp_transport_enlarges_the_socket_receive_buffer():
     """Binds a real UdpTransport on a free localhost port and reads SO_RCVBUF back.
 

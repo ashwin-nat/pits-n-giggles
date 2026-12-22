@@ -33,6 +33,8 @@ interface Expected {
     timestamp: string;
     track: { id: number; name: string };
     player_index: number | null;
+    track_length_m: number | null;
+    sector_starts_m: [number, number] | null;
     laps: { session_best: { driver_index: number; lap_number: number; lap_time_ms: number } | null };
   };
   sensors?: Record<string, ExpectedSensor>;
@@ -140,6 +142,8 @@ describe("LocalFileProvider", () => {
         gameVersion: s.game_version,
         sessionBest: best && { driverIndex: best.driver_index, lapNumber: best.lap_number, lapTimeMs: best.lap_time_ms },
         playerIndex: s.player_index,
+        trackLengthM: s.track_length_m ?? 0,
+        sectorStartsM: s.sector_starts_m,
         sensorManifest: Object.entries(expected.sensors!)
           .filter(([, d]) => d.should_display)
           .map(([key, d]) => ({ key, label: d.label, unit: d.unit, type: d.type, range: d.range ?? undefined })),
@@ -170,6 +174,8 @@ describe("LocalFileProvider", () => {
           pitOutLap: l.pit_out_lap,
           ersHarvestLimitJ: l.ers_harvest_limit_j,
           isGood: l.is_good,
+          standingStart: l.standing_start,
+          sectorEndsMs: l.sector_ends_ms,
         })));
       }
     });
@@ -180,7 +186,8 @@ describe("LocalFileProvider", () => {
         const arrays = expected.telemetry![`${driver}/${lap}`];
         const points = await provider.getTelemetry(SESSION_ID, driver, lap, sensorKeys(name));
         assert.deepEqual(column(points, "lapDistance"), asFloat32(arrays.lap_distance.values));
-        for (const key of Object.keys(arrays).filter((k) => k !== "lap_distance")) {
+        // Only what was asked for: hidden columns such as frame_id are in the file but don't come back
+        for (const key of ["lap_time_ms", ...sensorKeys(name).filter((k) => arrays[k] !== undefined)]) {
           assert.deepEqual(column(points, key), asFloat32(arrays[key].values), `${driver}/${lap} ${key}`);
         }
         // A sensor the lap doesn't hold is left out of every point

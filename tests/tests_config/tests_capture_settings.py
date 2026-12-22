@@ -48,7 +48,7 @@ def test_default_values():
     assert settings.post_quali_data_autosave is True
     assert settings.post_fp_data_autosave is False
     assert settings.post_tt_data_autosave is False
-    assert settings.save_race_ctrl_msg is False
+    assert settings.save_race_ctrl_msg is True
     assert settings.just_in_case_autosave is True
     assert settings.unified_save_format is False
     assert settings.session_dir == "data"
