@@ -39,7 +39,7 @@ The last section covers what a flashback over the line does to the tyre set hist
 
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
 
-from typing import List, Optional, Tuple
+from typing import List, Optional, Tuple, cast
 
 import allure
 import pytest
@@ -48,6 +48,8 @@ from apps.backend.state_mgmt_layer import SessionState
 from apps.backend.state_mgmt_layer.data_per_driver import TyreSetHistoryEntry
 from apps.backend.state_mgmt_layer.data_per_driver.data_per_driver import DataPerDriver
 from lib.f1_types import PacketEventData, TelemetrySetting, TrackID
+from lib.race_ctrl import MessageType
+from lib.race_ctrl.messages.driver_status_messages import TyreChangeRaceControlMessage
 
 from .harness import InjectingTelemetryManager, track_param
 from .packet_helpers import (FIRST_HARD_IDX, FIRST_MEDIUM_IDX, FIRST_SOFT_IDX,
@@ -391,6 +393,21 @@ async def test_damage_packet_before_detection_does_not_satisfy_the_wait(race: Ra
     with allure.step("The awaited packets arrive"):
         await race.all_signals()
     assert race.stint_count() == 2
+
+@allure.story("Completion")
+@allure.title("The race control message names the set the car left as old and the one it fitted as new "
+              "({race.track.name})")
+async def test_tyre_change_message_old_and_new_sets(race: Race) -> None:
+    """Race on the soft set, on lap 10. A pit stop onto the medium set completes. Same mechanism as the Imola,
+    Australia and Qatar recordings, where the game reports the stop as set 8 -> 13 and the message read 13 -> 8.
+
+    Expected: one tyre change message, old being the soft set the car came in on and new the medium set it left on."""
+    await race.change_tyres(NEW_SET_IDX)
+
+    messages = [msg for msg in race.driver.m_race_ctrl.messages if msg.message_type == MessageType.TYRE_CHANGE]
+    assert len(messages) == 1
+    message = cast(TyreChangeRaceControlMessage, messages[0])
+    assert (message.old_tyre_index, message.new_tyre_index) == (OLD_SET_IDX, NEW_SET_IDX)
 
 # ------------------------- NORMAL TRACK ORDERINGS ---------------------------------------------------------------------
 
