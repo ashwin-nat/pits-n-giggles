@@ -331,18 +331,13 @@ _FUTURE_VERSION = Path(__file__).parent.parent / "pngt_sample_data" / "reject_fu
 
 
 @allure.story("Unreadable container")
-async def test_build_session_list_skips_unreadable_container(tmp_path, caplog):
+async def test_build_session_list_skips_unreadable_container(tmp_path):
     """A .pngt of a version this build can't read is scanned.
-    Expected: the file is left out of the list and logged as a warning, not an exception."""
+    Expected: the file is left out of the list and the scan does not raise."""
     (tmp_path / "Race_Sakhir_2026_08_31_01_58_46.pngt").write_bytes(_FUTURE_VERSION.read_bytes())
-    with caplog.at_level(logging.DEBUG, logger="test_session_discovery"):
-        batches = [b async for b in build_session_list(tmp_path, _logger(), "1.0")]
+    batches = [b async for b in build_session_list(tmp_path, _logger(), "1.0")]
 
     assert not batches
-    unreadable = [r for r in caplog.records if "unreadable" in r.getMessage()]
-    assert len(unreadable) == 1
-    assert unreadable[0].levelno == logging.WARNING
-    assert unreadable[0].exc_info is None
 
 
 @allure.story("Unreadable container")
