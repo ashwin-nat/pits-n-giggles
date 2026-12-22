@@ -206,8 +206,9 @@ class HudSettings(ConfigDiffMixin, BaseModel):
         description="Custom logo for MY_TEAM",
         json_schema_extra={
             "ui": {
-                "type": "text_box",
+                "type": "file_picker",
                 "visible": True,
+                "file_filter": "Images (*.svg *.png)",
                 "ext_info": [
                     "Absolute path to an SVG or PNG file, shown for custom teams in the timing tower and MFD rivals page"
                 ]
