@@ -41,6 +41,8 @@ from ..hf_types import (HudOverlayData, InputTelemetryData,
 from ..overlays import (BaseOverlay, CircuitInfoOverlay, HudOverlay,
                         InputTelemetryOverlay, LapTimerOverlay, MfdOverlay,
                         PuOverlay, TimingTowerOverlay, TrackRadarOverlay)
+from ..overlays.base.overlay_ctx import OverlayCtx
+from ..overlays.base.overlays_icons import OverlaysIcons
 from ..overlays.mfd.pages import (FuelInfoPage, LapTimesPage,
                                   LastCornerStatsPage, MfdPageBase,
                                   PaceCompPage, PitRejoinPredictionPage,
@@ -102,6 +104,7 @@ class OverlaysMgr:
 
         assert settings.HUD.enabled, "HUD must be enabled to run overlays manager"
         self.window_manager = WindowManager(logger, settings, on_ready)
+        ctx = OverlayCtx(settings, logger, OverlaysIcons(settings))
         load_fonts(debug_log_printer=self.logger.debug, error_log_printer=self.logger.error)
 
         enabled = settings.HUD.enabled_overlays_by_id()
@@ -109,15 +112,15 @@ class OverlaysMgr:
         for cls in self.OVERLAY_CLASSES:
             assert cls.OVERLAY_ID is not None, f"{cls.__name__} must define OVERLAY_ID"
             if cls.OVERLAY_ID in enabled:
-                self.window_manager.register_overlay(cls.OVERLAY_ID, cls(settings, self.logger))
+                self.window_manager.register_overlay(cls.OVERLAY_ID, cls(ctx))
             else:
                 self.logger.debug("%s overlay is disabled", cls.OVERLAY_ID)
 
         for page_cls in self.STANDALONE_PAGE_CLASSES:
             assert page_cls.OVERLAY_ID is not None, f"{page_cls.__name__} must define OVERLAY_ID"
             if page_cls.OVERLAY_ID in enabled:
-                page = page_cls.from_settings(settings, self.logger)
-                host = StandalonePageHost(page, settings, self.logger)
+                page = page_cls.from_ctx(ctx)
+                host = StandalonePageHost(page, ctx)
                 self.window_manager.register_overlay(page_cls.OVERLAY_ID, host)
             else:
                 self.logger.debug("%s overlay is disabled", page_cls.OVERLAY_ID)

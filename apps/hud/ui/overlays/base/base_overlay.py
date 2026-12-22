@@ -42,6 +42,7 @@ from meta.meta import APP_NAME_SNAKE
 
 from ...hf_types import HighFreqBase
 from .overlay_settings import Divider, OverlaySetting, Slider, Toggle
+from .overlay_ctx import OverlayCtx
 from .qml_bridge import QmlBridge
 
 if TYPE_CHECKING:
@@ -122,18 +123,18 @@ class BaseOverlay(QmlBridge, QObject):
 
     def __init__(
         self,
-        settings: PngSettings,
-        logger: PngLogger,
+        ctx: OverlayCtx,
     ):
         """Initialize QML overlay.
 
         Args:
-            settings (PngSettings): App settings. Common construction params (config,
+            ctx (OverlayCtx): Settings, logger and shared icons. Common construction params (config,
                     opacity, scale_factor, windowed_overlay, refresh interval) are derived
-                    from this. Derived classes read their own domain fields from settings
-                    before calling this.
-            logger (PngLogger): Logger object
+                    from its settings. Derived classes read their own domain fields from
+                    ctx.settings before calling this.
         """
+        settings, logger = ctx.settings, ctx.logger
+
         assert self.QML_FILE, "Derived classes must define QML_FILE"
         assert isinstance(self.QML_FILE, Path), "QML_FILE must be a pathlib.Path"
         assert self.QML_FILE.is_file(), f"QML_FILE does not exist or is not a file: {self.QML_FILE}"
@@ -146,6 +147,8 @@ class BaseOverlay(QmlBridge, QObject):
 
         QmlBridge.__init__(self)
         QObject.__init__(self)
+        self.ctx = ctx
+        self.icons = ctx.icons
 
         self._engine = QQmlApplicationEngine()
         self._root: Optional[QQuickWindow] = None

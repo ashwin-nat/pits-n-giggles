@@ -25,10 +25,10 @@
 from pathlib import Path
 from typing import Any, Dict, Optional, final
 
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
 from lib.config import (OverlayId, OverlaysFuelEstimationMode,
-                        OverlaysSpeedUnit, PngSettings)
+                        OverlaysSpeedUnit)
 from lib.f1_types.packet_7_car_status_data import CarStatusData
-from lib.logger import PngLogger
 
 from ....common import (get_ers_mode_color, get_ref_row,
                         is_race_type_session)
@@ -50,17 +50,17 @@ class HudOverlay(BaseOverlay):
     OVERLAY_ID = OverlayId.HUD
     ANIMATION_DRIVEN = True
 
-    def __init__(self, settings: PngSettings, logger: PngLogger) -> None:
-        super().__init__(settings, logger)
+    def __init__(self, ctx: OverlayCtx) -> None:
+        super().__init__(ctx)
 
-        self._speed_unit = settings.HUD.overlays_speed_unit
+        self._speed_unit = ctx.settings.HUD.overlays_speed_unit
         self.subscribe_hf(HudOverlayData)
 
         self._surplus_fuel: Optional[float] = None
         self._surplus_fuel_key: str = {
             OverlaysFuelEstimationMode.LINEAR_REGRESSION: "surplus-laps-png",
             OverlaysFuelEstimationMode.GAME_BUILT_IN: "surplus-laps-game",
-        }.get(settings.HUD.overlays_fuel_estimation_mode)
+        }.get(ctx.settings.HUD.overlays_fuel_estimation_mode)
         self._register_event_handlers()
 
     ## For high frequency data, register HF types in ctor and render periodically in render_frame.

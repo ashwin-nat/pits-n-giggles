@@ -25,8 +25,7 @@
 from pathlib import Path
 from typing import final
 
-from lib.config import PngSettings
-from lib.logger import PngLogger
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
 
 from ...hf_types import DummyHFType
 from ..base.base_overlay import BaseOverlay
@@ -47,9 +46,9 @@ class TemplateOverlay(BaseOverlay):
     OVERLAY_ID = None
     ANIMATION_DRIVEN = False  # Set True for a fixed-rate render_frame() tick; False for event-driven rendering
 
-    def __init__(self, settings: PngSettings, logger: PngLogger) -> None:
-        # Read any overlay-specific fields off settings here, before calling super().__init__.
-        super().__init__(settings, logger)
+    def __init__(self, ctx: OverlayCtx) -> None:
+        # Read any overlay-specific fields off ctx.settings here, before calling super().__init__.
+        super().__init__(ctx)
 
         # For low frequency/low refresh rate overlays, register event handlers here and update window in the handlers.
         self._register_event_handlers()

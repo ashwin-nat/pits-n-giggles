@@ -18,6 +18,19 @@ poetry run python -m apps.dev_tools.router_request <topic> [--data '<json>'] [--
 poetry run python -m apps.dev_tools.pngt_sensor_encoding <pngt-files-dirs-or-globs> [--sensor KEY ...] [--scale KEY=VALUE ...] [--max-laps N] [--candidates]
 ```
 
+## Telemetry Replayer
+
+Plays an `.f1pcap` recording back to the app as if the game were running, so you can develop and debug
+without launching F1.
+
+- `--file-name <path>` (required) - the capture file to replay
+- `--ip-addr` (default `127.0.0.1`) and `--port` (default `20777`) - destination server
+- Sends over TCP by default, as fast as the backend accepts it. Pass `--udp-mode` to send as UDP datagrams paced
+  by the recorded timestamps, closer to what the game does
+- `--speed-multiplier <float>` (default 1.0) - replay speed, UDP mode only
+- `--packet-loss <percent>` - simulates that percentage of dropped packets
+- `--no-nagle` - disables Nagle's algorithm, TCP mode only
+
 ## pngt Sensor Encoding Estimator
 
 Suggests a `.pngt` v2 encoding (scale and order) for each array in one or more recordings, and shows what it

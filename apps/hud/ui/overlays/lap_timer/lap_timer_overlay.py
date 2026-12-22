@@ -34,9 +34,9 @@ from apps.hud.common import (DELTA_DEFAULT_COLOR, DELTA_DEFAULT_TEXT,
 from apps.hud.ui.overlays.base.base_overlay import BaseOverlay
 from apps.hud.ui.overlays.base.overlay_settings import (OverlaySetting,
                                                     Toggle)
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
 from lib.config import OverlayId, PngSettings
 from lib.f1_types import F1Utils
-from lib.logger import PngLogger
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -50,13 +50,13 @@ class LapTimerOverlay(BaseOverlay):
     DEFAULT_TIME = "--:--.---"
     DEFAULT_SECTOR_STATUS = [F1Utils.SECTOR_STATUS_NA] * 3
 
-    def __init__(self, settings: PngSettings, logger: PngLogger):
+    def __init__(self, ctx: OverlayCtx):
         """Initialize lap timer overlay.
 
         Args:
-            settings (PngSettings): App settings
-            logger (PngLogger): Logger object
+            ctx (OverlayCtx): Settings, logger and shared icons
         """
+        settings = ctx.settings
         # Session state
         self.curr_session_uid = None
         self.last_lap_num: Optional[int] = None
@@ -68,7 +68,7 @@ class LapTimerOverlay(BaseOverlay):
         self.last_sector_display_timer.setSingleShot(True)
         self.last_sector_display_timer.timeout.connect(self._timer_clear_cb)
 
-        super().__init__(settings, logger)
+        super().__init__(ctx)
 
         self.set_qml_property("minOverlayStyle", self.min_overlay_style)
         self._init_event_handlers()

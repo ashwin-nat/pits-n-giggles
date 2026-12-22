@@ -29,8 +29,8 @@ from PySide6.QtQuick import QQuickItem
 
 from apps.hud.ui.overlays.base.overlay_settings import OverlaySetting
 from apps.hud.ui.overlays.base.qml_bridge import QmlBridge
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
 from lib.config import OverlayId, PngSettings
-from lib.logger import PngLogger
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -51,24 +51,25 @@ class MfdPageBase(QmlBridge):
     STANDALONE_TITLE_FIELD: str = ""  # HUD field toggling the standalone title bar; required to run standalone
 
     @classmethod
-    def from_settings(cls, settings: PngSettings, logger: PngLogger) -> "MfdPageBase":  # pylint: disable=unused-argument
+    def from_ctx(cls, ctx: OverlayCtx) -> "MfdPageBase":
         """Construct this page from app settings.
 
-        Default: no page-specific config, just cls(logger). Pages whose __init__
+        Default: no page-specific config, just cls(ctx). Pages whose __init__
         takes settings-derived kwargs override this, so MfdOverlay and
         OverlaysMgr both build the page the same way instead of each
         duplicating "which settings does this page need" separately.
         """
-        return cls(logger)
+        return cls(ctx)
 
-    def __init__(self, logger: PngLogger):
+    def __init__(self, ctx: OverlayCtx):
         assert self.KEY, "KEY must be set in subclass"
         assert self.PAGE_QML_FILE, "PAGE_QML_FILE must be set in subclass"
         assert Path(self.PAGE_QML_FILE).exists(), f"PAGE_QML_FILE does not exist: {self.PAGE_QML_FILE}"
 
         QmlBridge.__init__(self)
         self._page_item = None
-        self.logger = logger
+        self.logger = ctx.logger
+        self.icons = ctx.icons
 
         self.setup_page()
 

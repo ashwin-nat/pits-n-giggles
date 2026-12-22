@@ -999,28 +999,32 @@ class DataPerDriver:
         self.m_tyre_info.m_tyre_wear_extrapolator.clear()
         self.m_tyre_info.m_tyre_wear_extrapolator.add(initial_tyre_wear)
 
-        # Add race control message - there needs to be atleast 2 tyre set history entries (one prev and one current)
-        if self.m_tyre_info.m_tyre_set_history_manager.length >= 2:
-            prev_entry = self.m_tyre_info.m_tyre_set_history_manager.getLastEntry()
-            curr_entry = self.m_tyre_info.m_tyre_set_history_manager.getEntry(index=-2)
-            if prev_entry and curr_entry and self.m_packet_copies.m_packet_tyre_sets:
-                prev_index = prev_entry.m_fitted_index
-                curr_index = curr_entry.m_fitted_index
-                prev_set = self.m_packet_copies.m_packet_tyre_sets.getTyreSet(prev_index)
-                curr_set = self.m_packet_copies.m_packet_tyre_sets.getTyreSet(curr_index)
-                if prev_set and curr_set:
-                    self.m_logger.debug("Driver %s - tyre set change detected. prev tyre set: %s, curr tyre set: %s",
-                                        str(self), str(prev_set), str(curr_set))
-                    self.m_race_ctrl.add_message(TyreChangeRaceControlMessage(
-                        timestamp=time.time(),
-                        driver_index=self.m_index,
-                        lap_number=lap_number,
-                        old_tyre_compound=str(prev_set.m_visualTyreCompound),
-                        old_tyre_index=prev_index,
-                        new_tyre_compound=str(curr_set.m_visualTyreCompound),
-                        new_tyre_index=curr_index,
-                        frame_id=self.m_state_ref.m_overall_frame,
-                        car_laps=[lap_number]))
+        # Race control message - needs an old set to change from, so at least 2 history entries
+        history = self.m_tyre_info.m_tyre_set_history_manager
+        tyre_sets_packet = self.m_packet_copies.m_packet_tyre_sets
+        if history.length < 2 or not tyre_sets_packet:
+            return
+
+        # The new set was just added, so it is the last entry and the old set the one before it
+        new_index = history.getLastEntry().m_fitted_index
+        old_index = history.getEntry(index=-2).m_fitted_index
+        new_set = tyre_sets_packet.getTyreSet(new_index)
+        old_set = tyre_sets_packet.getTyreSet(old_index)
+        if not (new_set and old_set):
+            return
+
+        self.m_logger.debug("Driver %s - tyre set change detected. old tyre set: %s, new tyre set: %s",
+                            str(self), str(old_set), str(new_set))
+        self.m_race_ctrl.add_message(TyreChangeRaceControlMessage(
+            timestamp=time.time(),
+            driver_index=self.m_index,
+            lap_number=lap_number,
+            old_tyre_compound=str(old_set.m_visualTyreCompound),
+            old_tyre_index=old_index,
+            new_tyre_compound=str(new_set.m_visualTyreCompound),
+            new_tyre_index=new_index,
+            frame_id=self.m_state_ref.m_overall_frame,
+            car_laps=[lap_number]))
 
     def processPittingStatus(self, lap_data: LapData) -> None:
         """Process the pit status data

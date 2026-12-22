@@ -29,10 +29,10 @@ from PySide6.QtCore import QObject, QUrl
 
 from apps.hud.ui.overlays.base.base_overlay import BaseOverlay
 from apps.hud.ui.overlays.base.overlay_settings import OverlaySetting, Toggle
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
 from apps.hud.ui.overlays.mfd.page_host import register_page_event_handlers
 from apps.hud.ui.overlays.mfd.pages.base_page import MfdPageBase
 from lib.config import PngSettings
-from lib.logger import PngLogger
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -57,16 +57,15 @@ class StandalonePageHost(BaseOverlay):
     def __init__(
         self,
         page: MfdPageBase,
-        settings: PngSettings,
-        logger: PngLogger,
+        ctx: OverlayCtx,
     ):
         assert page.STANDALONE_TITLE_FIELD, f"{page.KEY} | STANDALONE_TITLE_FIELD must be set to run standalone"
         self._page = page
-        self._show_title_bar: bool = getattr(settings.HUD, page.STANDALONE_TITLE_FIELD)
+        self._show_title_bar: bool = getattr(ctx.settings.HUD, page.STANDALONE_TITLE_FIELD)
         # Identity comes from the hosted page (instance attribute shadows the
         # unset class attribute; set before super().__init__ asserts on it).
         self.OVERLAY_ID = page.OVERLAY_ID
-        super().__init__(settings, logger)
+        super().__init__(ctx)
 
     @final
     def custom_popover_settings(self) -> List[OverlaySetting]:

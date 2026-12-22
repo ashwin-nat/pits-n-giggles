@@ -22,7 +22,6 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
-from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, final
 
@@ -32,16 +31,14 @@ from apps.hud.common import (format_tyre_wear, get_ers_cell_fields,
                              insert_relative_deltas_race, is_race_type_session,
                              is_tt_session)
 from apps.hud.ui.overlays.base.base_overlay import BaseOverlay
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
 from apps.hud.ui.overlays.base.overlay_settings import (Choice, Divider,
                                                     OverlaySetting, Text,
                                                     Toggle)
-from lib.assets_loader import (load_team_logos_uri_dict,
-                               load_tyre_icons_uri_dict)
 from lib.config import (OverlayId, OverlaysFuelEstimationMode,
                         OverlaysSpeedUnit, PngSettings,
                         TimingTowerTyreInfoMode)
 from lib.f1_types import F1Utils
-from lib.logger import PngLogger
 from lib.table_differ import TableDiffer
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
@@ -55,13 +52,13 @@ class TimingTowerOverlay(BaseOverlay):
     MAX_SUPPORTED_CARS = 24
     MAX_ROWS_PRESETS = (3, 5, 7, 11, MAX_SUPPORTED_CARS)
 
-    def __init__(self, settings: PngSettings, logger: PngLogger):
+    def __init__(self, ctx: OverlayCtx):
         """Initialize timing tower overlay.
 
         Args:
-            settings (PngSettings): App settings
-            logger (PngLogger): Logger object
+            ctx (OverlayCtx): Settings, logger and shared icons
         """
+        settings = ctx.settings
         tt_col_options = settings.HUD.timing_tower_col_options
 
         self._read_row_settings(settings)
@@ -78,12 +75,9 @@ class TimingTowerOverlay(BaseOverlay):
         ]
         self.fuel_est_mode = settings.HUD.overlays_fuel_estimation_mode
 
-        self.team_logo_uris: defaultdict[str, str] = defaultdict(str)
-        self.tyre_icon_uris: defaultdict[str, str] = defaultdict(str)
 
-        super().__init__(settings, logger)
+        super().__init__(ctx)
 
-        self._init_icons()
         self._init_event_handlers()
 
     @final
@@ -117,11 +111,6 @@ class TimingTowerOverlay(BaseOverlay):
         self.max_rows = settings.HUD.timing_tower_max_rows
         self.num_adjacent_cars = settings.HUD.timing_tower_num_adjacent_cars
         self.total_rows = min(((self.num_adjacent_cars * 2) + 1), self.MAX_SUPPORTED_CARS)
-
-    def _init_icons(self):
-        """Initialize tyre and team icons URI's"""
-        self.team_logo_uris = load_team_logos_uri_dict()
-        self.tyre_icon_uris = load_tyre_icons_uri_dict()
 
     @final
     def pre_setup(self):
@@ -329,13 +318,11 @@ class TimingTowerOverlay(BaseOverlay):
 
         return {
             "position": driver_info.get("position", 0),
-            "teamIcon": self.team_logo_uris[driver_info.get("team", "UNKNOWN")],
+            "teamIcon": self.icons.team_logo(driver_info.get("team", "UNKNOWN")),
             "name": driver_info.get("name", "UNKNOWN"),
             "delta": self._format_delta(driver_info, delta_info, driver_idx, ref_index, session_type),
             "deltaToLeader": self._format_delta_to_leader(driver_info, delta_info, driver_idx, 0, session_type),
-            # Subscript, not .get(): the defaultdict's fallback icon only fires via __missing__,
-            # so an unmapped compound (e.g. "Unknown") would otherwise render a blank cell.
-            "tyreIcon": self.tyre_icon_uris[tyre_info.get("visual-tyre-compound", "UNKNOWN")],
+            "tyreIcon": self.icons.tyre_icon(tyre_info.get("visual-tyre-compound", "UNKNOWN")),
             "tyreWear": self._format_tyre_wear(tyre_info, telemetry_public),
             **get_ers_cell_fields(row_data, telemetry_public),
             "penalties": self._format_penalties(warns_pens_info),

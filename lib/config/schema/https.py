@@ -52,8 +52,9 @@ class HttpsSettings(ConfigDiffMixin, BaseModel):
         description="Path to SSL private key file",
         json_schema_extra={
             "ui": {
-                "type" : "text_box",
-                "visible": True
+                "type" : "file_picker",
+                "visible": True,
+                "file_filter": "Certificate / key files (*.pem *.crt *.cer *.key);;All files (*)"
             }
         }
     )
@@ -62,8 +63,9 @@ class HttpsSettings(ConfigDiffMixin, BaseModel):
         description="Path to SSL certificate file",
         json_schema_extra={
             "ui": {
-                "type" : "text_box",
-                "visible": True
+                "type" : "file_picker",
+                "visible": True,
+                "file_filter": "Certificate / key files (*.pem *.crt *.cer *.key);;All files (*)"
             }
         }
     )

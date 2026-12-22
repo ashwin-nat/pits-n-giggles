@@ -520,6 +520,7 @@ class HudAppMgr(PngAppMgrBase):
                 "show_last_corner_stats",
                 "show_rivals_status",
                 "show_tyres_status",
+                "my_team_logo_path",
                 # Popover fields. Lock saves bypass this check, so only Reset to Defaults lands here: e.g. a reset
                 # radar range must restart the HUD, or its next lock writes the old range back.
                 "track_radar_idle_opacity",
