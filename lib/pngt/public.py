@@ -20,7 +20,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Reads .pngt lap telemetry files recorded by Pits n' Giggles, versions 1 and 2.
+"""Reads .pngt lap telemetry files recorded by Pits n' Giggles, versions 1 to 3.
 
     import pngt
 

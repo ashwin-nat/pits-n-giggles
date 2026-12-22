@@ -36,11 +36,13 @@ class SessionRaceControlManager:
     Attributes:
         messages (List[RaceControlMessage]): All messages in this session.
         drivers (Dict[int, DriverRaceControlManager]): Per-driver managers.
+        session_time (float): Current session time (seconds), given to each message as it's added. Keep it updated.
     """
 
     def __init__(self) -> None:
         self.messages: List[RaceCtrlMsgBase] = []
         self.drivers: Dict[int, DriverRaceControlManager] = {}
+        self.session_time: float = 0.0
 
     def register_driver(self, driver_index: int, driver_mgr: DriverRaceControlManager) -> None:
         """Register a driver manager with this session."""
@@ -57,9 +59,11 @@ class SessionRaceControlManager:
                                   will not be added to the driver manager (given that the message came from the driver).
 
         Returns:
-            int: The message ID (its index in the session list).
+            int: The message ID, unique in the session list. IDs go up, with gaps where a flashback removed messages.
         """
-        message._id = len(self.messages)
+        # Not the list length: that goes down after a flashback, and would repeat an ID
+        message._id = self.messages[-1]._id + 1 if self.messages else 0
+        message.session_time = self.session_time
         self.messages.append(message)
         if is_propagated:
             return message._id
@@ -70,6 +74,17 @@ class SessionRaceControlManager:
 
         return message._id
 
+    def on_flashback(self, landing_time: float) -> None:
+        """Remove every message a flashback undid, from the session and from every driver. Flashback messages stay.
+        Call once the landing packets are processed.
+
+        Args:
+            landing_time (float): Session time the flashback landed at (seconds)
+        """
+        self.messages = [msg for msg in self.messages if not msg.is_undone_by_flashback(landing_time)]
+        for driver_mgr in self.drivers.values():
+            driver_mgr.on_flashback(landing_time)
+
     def clear(self) -> None:
         """Clear all session and driver messages. All registered drivers are automatically un-registered"""
         self.messages.clear()
@@ -78,7 +93,7 @@ class SessionRaceControlManager:
         self.drivers.clear()
 
     def toJSON(self, driver_info_dict: Optional[Dict[int, dict]] = None) -> List[dict]:
-        """Export all session messages as JSON-ready dicts with implicit IDs.
+        """Export all session messages as JSON-ready dicts.
 
         Args:
             driver_info_dict (Optional[Dict[int, dict]]): Optional driver info dict.

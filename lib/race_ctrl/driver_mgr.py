@@ -62,10 +62,18 @@ class DriverRaceControlManager:
         """Clear all stored messages for this driver."""
         self.messages.clear()
 
+    def on_flashback(self, landing_time: float) -> None:
+        """Remove this driver's messages that a flashback undid. Called by the session manager's on_flashback().
+
+        Args:
+            landing_time (float): Session time the flashback landed at (seconds)
+        """
+        self.messages = [msg for msg in self.messages if not msg.is_undone_by_flashback(landing_time)]
+
     def register_session_manager(self, manager: "SessionRaceControlManager") -> None:
         """Register a session manager with this driver manager."""
         self.session_mgr = manager
 
     def toJSON(self, driver_info: Optional[dict] = None) -> Dict[str, Any]:
-        """Export all driver messages as JSON-ready dicts with implicit IDs."""
+        """Export all driver messages as JSON-ready dicts."""
         return [msg.toJSON(driver_info) for msg in self.messages]

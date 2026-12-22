@@ -236,27 +236,32 @@ export function clampZoom(vb: Box, whole: Box): Box {
 export interface DrivenLine {
   pts: Pt[];
   dist: number[];
+  // Recorded yaw per point, radians; NaN where the lap has none.
+  yaw: number[];
 }
 
 export const POSITION_KEYS = ["motion.position.x", "motion.position.z"] as const;
+const YAW_KEY = "motion.yaw";
 
 // The car's path from its recorded position; samples without a position are skipped.
 export function drivenLine(telemetry: readonly TelemetryPoint[] | undefined): DrivenLine {
   const pts: Pt[] = [];
   const dist: number[] = [];
+  const yaw: number[] = [];
   for (const p of telemetry ?? []) {
     const x = p[POSITION_KEYS[0]];
     const z = p[POSITION_KEYS[1]];
     if (x !== undefined && z !== undefined && !Number.isNaN(x) && !Number.isNaN(z)) {
       pts.push([x, z]);
       dist.push(p.lapDistance);
+      yaw.push(p[YAW_KEY] ?? NaN);
     }
   }
-  return { pts, dist };
+  return { pts, dist, yaw };
 }
 
-// The car's position at lap distance d; null outside what was recorded.
-export function pointAt(line: DrivenLine, d: number | null): Pt | null {
+// The first sample at or past lap distance d; null outside what was recorded.
+function indexAt(line: DrivenLine, d: number | null): number | null {
   if (d === null || line.dist.length === 0 || d < line.dist[0] || d > line.dist[line.dist.length - 1]) {
     return null;
   }
@@ -270,7 +275,39 @@ export function pointAt(line: DrivenLine, d: number | null): Pt | null {
       hi = mid;
     }
   }
-  return line.pts[lo];
+  return lo;
+}
+
+// The car's position at lap distance d; null outside what was recorded.
+export function pointAt(line: DrivenLine, d: number | null): Pt | null {
+  const i = indexAt(line, d);
+  return i === null ? null : line.pts[i];
+}
+
+// Which way the car points at lap distance d, radians from +x towards +y. At yaw ψ a car faces
+// world (x, z) = (sin ψ, cos ψ); without a yaw the arrow follows the driven line.
+export function headingAt(line: DrivenLine, d: number | null): number | null {
+  const i = indexAt(line, d);
+  if (i === null) {
+    return null;
+  }
+  const psi = line.yaw[i];
+  if (!Number.isNaN(psi)) {
+    return Math.atan2(Math.cos(psi), Math.sin(psi));
+  }
+  const a = line.pts[Math.max(0, i - 1)];
+  const b = line.pts[Math.min(line.pts.length - 1, i + 1)];
+  return Math.atan2(b[1] - a[1], b[0] - a[0]);
+}
+
+// A car seen from above as an SVG path: nose along +x, centred on the origin.
+export function carPath(length: number, width: number): string {
+  const back = -length / 2;
+  const shoulder = length * 0.2;
+  const nose = length / 2;
+  const half = width / 2;
+  const tip = half * 0.35;
+  return `M${back} ${-half}L${shoulder} ${-half}L${nose} ${-tip}L${nose} ${tip}L${shoulder} ${half}L${back} ${half}Z`;
 }
 
 export function toPath(points: readonly Pt[], close: boolean): string {

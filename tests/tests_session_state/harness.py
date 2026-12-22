@@ -27,7 +27,7 @@ import gc
 import inspect
 import json
 import pickle
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from logging import Logger
 from pathlib import Path
 from types import (BuiltinFunctionType, CodeType, FunctionType, MethodType,
@@ -43,7 +43,8 @@ from apps.backend.state_mgmt_layer.data_per_driver.data_per_driver import DataPe
 from apps.backend.state_mgmt_layer.intf import ManualSaveRsp
 from apps.backend.state_mgmt_layer.save_request import SaveReason, SaveRequest
 from apps.backend.telemetry_layer.telemetry_handler import F1TelemetryHandler
-from lib.f1_types import F1PacketBase, PacketEventData, SessionType24, TrackID
+from lib.f1_types import (F1PacketBase, PacketEventData, PacketLapData,
+                          SessionType24, TrackID)
 from lib.f1_types.packet_2_lap_data import LapData
 from lib.subsystem import AsyncSubsystem
 from lib.telemetry_manager import F1TelemetryManagerBase
@@ -344,15 +345,43 @@ GARAGE, OUT_LAP, FLYING, IN_LAP, ON_TRACK = (LapData.DriverStatus.IN_GARAGE, Lap
                                              LapData.DriverStatus.ON_TRACK)
 
 
+def _landed_after(manager: InjectingTelemetryManager, landing: CarSpec) -> PacketLapData:
+    """The last LAP_DATA with the landing car on its landing lap, at or before its landing distance."""
+    for packet in reversed(manager.injected):
+        if isinstance(packet, PacketLapData):
+            lap_data = packet.m_lapData[landing.index]
+            if lap_data.m_currentLapNum == landing.lap and lap_data.m_lapDistance <= landing.lap_distance:
+                return packet
+    raise AssertionError(f"A flashback can't land at {landing.lap_distance} on lap {landing.lap}: not driven yet")
+
+
+def _landing(manager: InjectingTelemetryManager, landing: CarSpec, after: Optional[PacketLapData] = None) -> CarSpec:
+    """landing with its lap timer half a second past that of after, the LAP_DATA it lands behind. Unchanged if it has a
+    lap time of its own, or if the timer stood at 0 there."""
+    after = after or _landed_after(manager, landing)
+    lap_time_ms = after.m_lapData[landing.index].m_currentLapTimeInMS
+    return landing if landing.lap_time_ms or not lap_time_ms else replace(landing, lap_time_ms=lap_time_ms + 500)
+
+
 async def flashback(manager: InjectingTelemetryManager, packets: Packets, landing: CarSpec, session_uid: int,
-                    overall_frame: Optional[int] = None) -> None:
+                    overall_frame: Optional[int] = None, after: Optional[PacketLapData] = None) -> None:
     """A FLBK event, on overall_frame if given, then a LAP_DATA with the landing car. The landing's frame goes back to
-    just after the flashback's target frame (half the last injected one). Its overall frame keeps counting up."""
+    just after the flashback's target frame (half the last injected one). Its overall frame keeps counting up. Unless
+    landing has one, its lap time is just past that of after, the LAP_DATA it lands behind. By default that's the last
+    one with the car at or before the landing distance on that lap, so pass it when the car was there more than once."""
+    landing = _landing(manager, landing, after)
     target_frame = manager.injected[-1].m_header.m_frameIdentifier // 2
     await manager.inject(packets.event(
         PacketEventData.EventPacketType.FLASHBACK, PacketEventData.Flashback.from_values(frame_identifier=target_frame),
         session_uid=session_uid, overall_frame=overall_frame))
     await manager.inject(packets.lap(landing, session_uid=session_uid, frame=target_frame + 1))
+
+
+async def unannounced_rewind(manager: InjectingTelemetryManager, packets: Packets, landing: CarSpec,
+                             session_uid: int) -> None:
+    """A LAP_DATA with the landing car put back to where it was before, its lap time as in flashback(). There is no FLBK
+    event, and the frames keep counting up."""
+    await manager.inject(packets.lap(_landing(manager, landing), session_uid=session_uid))
 
 
 async def button_events(manager: InjectingTelemetryManager, packets: Packets, count: int, session_uid: int,
@@ -409,17 +438,21 @@ class PlayerCar:
         assert 0 in self.driver.m_per_lap_snapshots
         assert self.stints() == [(fitted_idx, [(0, wear)])]
 
-    async def car_status(self, *, fuel: float, mguk_mj: float = 0.0, ers_store_mj: float = 0.0) -> None:
-        """CAR_STATUS: fuel in kg, MGU-K harvested this lap and the ERS store in MJ."""
-        with allure.step(f"Car status: fuel {fuel} kg, MGU-K {mguk_mj} MJ, ERS store {ers_store_mj} MJ"):
+    async def car_status(self, *, fuel: float, mguk_mj: float = 0.0, ers_store_mj: float = 0.0,
+                         mguh_mj: float = 0.0, deployed_mj: float = 0.0) -> None:
+        """CAR_STATUS: fuel in kg, the ERS store, and the MGU-K and MGU-H harvest and deployment this lap in MJ."""
+        with allure.step(f"Car status: fuel {fuel} kg, MGU-K {mguk_mj} MJ, MGU-H {mguh_mj} MJ, "
+                         f"deployed {deployed_mj} MJ, ERS store {ers_store_mj} MJ"):
             await self.manager.inject(self.packets.car_status(
                 fuel_and_ers(0, fuel_in_tank=fuel, ers_harvested_mguk=mguk_mj * 1e6,
-                             ers_store_energy=ers_store_mj * 1e6), session_uid=self.session_uid))
+                             ers_store_energy=ers_store_mj * 1e6, ers_harvested_mguh=mguh_mj * 1e6,
+                             ers_deployed=deployed_mj * 1e6), session_uid=self.session_uid))
 
-    async def car_damage(self, wear: float) -> None:
-        """CAR_DAMAGE with all four tyres at wear percent."""
-        with allure.step(f"Car damage: tyre wear {wear}%"):
-            await self.manager.inject(self.packets.car_damage(damage(0, tyre_wear=wear), session_uid=self.session_uid))
+    async def car_damage(self, wear: float, rear_wing: int = 0) -> None:
+        """CAR_DAMAGE with all four tyres at wear percent, and the rear wing's damage at rear_wing percent."""
+        with allure.step(f"Car damage: tyre wear {wear}%, rear wing {rear_wing}%"):
+            await self.manager.inject(self.packets.car_damage(damage(0, tyre_wear=wear, rear_wing_damage=rear_wing),
+                                                              session_uid=self.session_uid))
 
     async def tyre_sets(self, fitted_idx: int) -> None:
         """TYRE_SETS with fitted_idx fitted."""
@@ -452,25 +485,39 @@ class PlayerCar:
             session_uid=self.session_uid, session_type=self.session_type, track=self.track, total_laps=5,
             track_length=LAP_TRACK_LENGTHS[self.track]))
 
-    async def drive(self, status: LapData.DriverStatus, lap: int, *distances: float, in_pits: bool = False) -> None:
-        """One LAP_DATA per distance, in status on lap. in_pits sends the PITTING pit status."""
+    async def drive(self, status: LapData.DriverStatus, lap: int, *distances: float, in_pits: bool = False,
+                    lap_time_ms: Optional[int] = None) -> None:
+        """One LAP_DATA per distance, in status on lap. in_pits sends the PITTING pit status. The lap timer counts up
+        unless lap_time_ms is given: see Packets.drive()."""
         where = " in the pits" if in_pits else ""
         pit_status = (LapData.PitStatus.PITTING if in_pits else LapData.PitStatus.NONE).value
         with allure.step(f"{status.name} lap {lap}{where}: {', '.join(str(d) for d in distances)}"):
             for packet in self.packets.drive(0, lap=lap, distances=list(distances), session_uid=self.session_uid,
-                                             status=status, pit_status=pit_status):
+                                             status=status, pit_status=pit_status, lap_time_ms=lap_time_ms):
                 await self.manager.inject(packet)
 
+    async def drive_timed(self, status: LapData.DriverStatus, lap: int, *samples: Tuple[float, int]) -> None:
+        """One LAP_DATA per (distance, lap time in ms), in status on lap."""
+        with allure.step(f"{status.name} lap {lap}: {', '.join(f'{d} m at {ms} ms' for d, ms in samples)}"):
+            for distance, lap_time_ms in samples:
+                await self.manager.inject(self.packets.lap(
+                    car(0, lap=lap, lap_distance=distance, status=status, lap_time_ms=lap_time_ms),
+                    session_uid=self.session_uid))
+
     async def flashback(self, status: LapData.DriverStatus, lap: int, distance: float,
-                        overall_frame: Optional[int] = None, in_pits: bool = False) -> None:
+                        overall_frame: Optional[int] = None, in_pits: bool = False,
+                        after: Optional[PacketLapData] = None) -> None:
         """A FLBK event, on overall_frame if given, then the LAP_DATA the car lands in: status, on lap, at distance.
-        The landing's frame goes back to just after the flashback's target frame. Its overall frame keeps counting
-        up."""
+        It lands just past after, by default the last LAP_DATA at or before distance on that lap. See flashback()."""
         with allure.step(f"Flashback, landing {status.name} lap {lap} at {distance}"):
             pit_status = (LapData.PitStatus.PITTING if in_pits else LapData.PitStatus.NONE).value
             await flashback(self.manager, self.packets,
                             car(0, lap=lap, lap_distance=distance, status=status, pit_status=pit_status),
-                            self.session_uid, overall_frame)
+                            self.session_uid, overall_frame, after)
+
+    def lap_data(self) -> List[PacketLapData]:
+        """Every LAP_DATA sent so far, oldest first, e.g. for flashback()'s after."""
+        return [packet for packet in self.manager.injected if isinstance(packet, PacketLapData)]
 
     def completed_laps(self) -> Dict[int, List[float]]:
         """The lap recorder's completed laps, as lap number -> lap distances."""

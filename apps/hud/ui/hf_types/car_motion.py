@@ -29,88 +29,22 @@ from .base import HighFreqBase
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
 @dataclass(slots=True, frozen=True)
-class Vec3f:
-    x: float
-    y: float
-    z: float
-
-    @classmethod
-    def from_json(cls, json_data):
-        return cls(
-            x = json_data["x"],
-            y = json_data["y"],
-            z = json_data["z"],
-        )
-
-@dataclass(slots=True, frozen=True)
-class Orientation:
-    yaw: float
-    pitch: float
-    roll: float
-
-    @classmethod
-    def from_json(cls, json_data):
-        return cls(
-            yaw = json_data["yaw"],
-            pitch = json_data["pitch"],
-            roll = json_data["roll"],
-        )
-
-@dataclass(slots=True, frozen=True)
-class GForce:
-    lateral: float
-    longitudinal: float
-    vertical: float
-
-    @classmethod
-    def from_json(cls, json_data):
-        return cls(
-            lateral = json_data["lateral"],
-            longitudinal = json_data["longitudinal"],
-            vertical = json_data["vertical"],
-        )
-
-@dataclass(slots=True, frozen=True)
-class CarMotion:
-    world_position: Vec3f
-    world_velocity: Vec3f
-    world_forward_dir: Vec3f
-    world_right_dir: Vec3f
-    g_force: GForce
-    orientation: Orientation
-
-    @classmethod
-    def from_json(cls, json_data):
-        # Can be none if the motion packet has not arrived by then
-        if not json_data:
-            return None
-        return cls(
-            world_position = Vec3f.from_json(json_data["world-position"]),
-            world_velocity = Vec3f.from_json(json_data["world-velocity"]),
-            world_forward_dir = Vec3f.from_json(json_data["world-forward-dir"]),
-            world_right_dir = Vec3f.from_json(json_data["world-right-dir"]),
-            g_force = GForce.from_json(json_data["g-force"]),
-            orientation = Orientation.from_json(json_data["orientation"])
-        )
-
-@dataclass(slots=True, frozen=True)
 class DriverMotionInfo:
-    name: str
-    team: str
-    track_position: float
+    """One car's world position (metres) and heading (radians)."""
     index: int
     is_ref: bool
-    car_motion: CarMotion
+    x: float
+    z: float
+    yaw: float
 
     @classmethod
     def from_json(cls, json_data: dict, ref_index: int):
         return cls(
-            name=json_data["name"],
-            team=json_data["team"],
-            track_position=json_data["track-position"],
             index=json_data["index"],
             is_ref=(json_data["index"] == ref_index),
-            car_motion=CarMotion.from_json(json_data["motion"]),
+            x=json_data["x"],
+            z=json_data["z"],
+            yaw=json_data["yaw"],
         )
 
 @dataclass(slots=True, frozen=True)

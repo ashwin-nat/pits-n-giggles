@@ -285,7 +285,7 @@ def define_lap_analyzer_routes(server: "WebServer") -> None:
         if entry is None:
             return api_error('SESSION_NOT_FOUND',
                              f'Unknown session id: {session_id}'), HTTPStatus.NOT_FOUND
-        return server.jsonify([driver_to_api(d) for d in entry.drivers]), HTTPStatus.OK
+        return server.jsonify([driver_to_api(d, entry.positions.get(d.driver_index)) for d in entry.drivers]), HTTPStatus.OK
 
     @server.http_route('/lap-analyzer/api/v1/sessions/<session_id>/drivers/<int:driver_index>/laps')
     async def apiLapAnalyzerLaps(session_id: str, driver_index: int):

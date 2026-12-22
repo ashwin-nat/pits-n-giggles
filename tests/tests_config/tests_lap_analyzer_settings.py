@@ -27,8 +27,8 @@ keys. Accepted and rejected values of every flag, sensors included, are in tests
 import allure
 import pytest
 
-from lib.config import (SENSOR_GROUP_INFO, LapAnalyzerSensorSettings, LapAnalyzerSettings, PngSettings,
-                        SensorGroup)
+from lib.config import (SENSOR_GROUP_BYTES_PER_SAMPLE, SENSOR_GROUP_INFO, LapAnalyzerSensorSettings,
+                        LapAnalyzerSettings, PngSettings, SensorGroup)
 
 pytestmark = allure.feature("Lap analyzer settings")
 
@@ -84,6 +84,18 @@ def test_group_info_keys_are_known_groups():
     Expected: every tooltip belongs to a group that exists.
     """
     assert set(SENSOR_GROUP_INFO) <= set(SensorGroup)
+
+
+@allure.story("Sensors")
+@allure.title("Every sensor group has a size per sample")
+def test_every_group_has_a_size_per_sample():
+    """
+    Compares the keys of SENSOR_GROUP_BYTES_PER_SAMPLE with SensorGroup.
+
+    Expected: every group has a positive size, so the launcher's size estimate covers any sensor.
+    """
+    assert set(SENSOR_GROUP_BYTES_PER_SAMPLE) == set(SensorGroup)
+    assert all(size > 0 for size in SENSOR_GROUP_BYTES_PER_SAMPLE.values())
 
 
 @allure.story("Sensors")

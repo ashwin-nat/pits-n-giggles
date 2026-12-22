@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
   boundsOf,
+  carPath,
   centreOn,
   clampZoom,
+  headingAt,
   padBox,
   pixelsPerUnit,
   pointAt,
@@ -33,6 +35,13 @@ const WHEEL_ZOOM = 0.85;
 const DOUBLE_CLICK_ZOOM = 0.4;
 // View width Follow jumps to from the whole-track view: enough to read a corner entry.
 const FOLLOW_VIEW_M = 300;
+// The car is drawn to scale, but never smaller than this on screen.
+const CAR_LENGTH_M = 5.6;
+const CAR_WIDTH_M = 2;
+const CAR_MIN_LENGTH_PX = 18;
+const CAR_MIN_WIDTH_PX = 9;
+// Comparison laps' cars, beside lap A's.
+const CAR_COMPARE_SCALE = 0.85;
 
 interface MapSvgProps {
   geometry: MapGeometry;
@@ -53,7 +62,7 @@ interface MapSvgProps {
 const BUTTON = "rounded-md bg-tone-800/80 px-2 py-1 text-2xs text-tone-300 hover:bg-tone-700 hover:text-white";
 
 // Top-down map: road, white lines, segment and sector ticks, one driven line
-// and cursor dot per lap. The view box is state (null = the whole track).
+// and cursor car per lap. The view box is state (null = the whole track).
 export function MapSvg({ geometry, meta, formula, lines, lapPresent, labels, crosshairPosition, activeSection, hoverSection }: MapSvgProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ width: 400, height: 320 });
@@ -177,7 +186,6 @@ export function MapSvg({ geometry, meta, formula, lines, lapPresent, labels, cro
   }
 
   const sc = pixelsPerUnit(size, vb);
-  const dotRadius = (px: number) => px / sc;
 
   const road =
     toPath(geometry.L, true) + toPath(geometry.R, true);
@@ -272,18 +280,30 @@ export function MapSvg({ geometry, meta, formula, lines, lapPresent, labels, cro
             />
           )
         )}
-        {dots.map((dot, slot) =>
-          dot === null ? null : (
-            <circle
-              key={`dot-${slot}`}
-              cx={dot[0]} cy={dot[1]}
-              r={dotRadius(slot === 0 ? 6 : 4.5)}
-              fill={LAP_SLOT_COLORS[slot]}
-              stroke="white" strokeWidth={slot === 0 ? 2 : 1.5}
-              vectorEffect="non-scaling-stroke"
-            />
-          )
-        )}
+        {dots
+          .map((dot, slot) => {
+            const heading = headingAt(lines[slot], crosshairPosition);
+            if (dot === null || heading === null) {
+              return null;
+            }
+            const scale = slot === 0 ? 1 : CAR_COMPARE_SCALE;
+            // Screen pixels, turned back into metres by the transform's scale.
+            const length = Math.max(CAR_MIN_LENGTH_PX * scale, CAR_LENGTH_M * sc);
+            const width = Math.max(CAR_MIN_WIDTH_PX * scale, CAR_WIDTH_M * sc);
+            return (
+              <path
+                key={`car-${slot}`}
+                d={carPath(length, width)}
+                transform={`translate(${dot[0]} ${dot[1]}) rotate(${(heading * 180) / Math.PI}) scale(${1 / sc})`}
+                fill={LAP_SLOT_COLORS[slot]}
+                stroke="white" strokeWidth={slot === 0 ? 1.5 : 1}
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            );
+          })
+          // A is drawn last, so it sits on top.
+          .reverse()}
       </svg>
       {cornerHover !== null && <CornerTooltip corner={cornerHover.corner} anchor={cornerHover.anchor} />}
 

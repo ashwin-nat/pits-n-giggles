@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { arraysToTelemetryPoints } from "./telemetryPoints";
 import { buildDeltas, buildLapSeries, sensorAvailability, type LoadedLap } from "./lapSeries";
 import type { SensorDefinition, TelemetryPoint } from "../types/api";
 
@@ -16,6 +17,25 @@ function lap(manifest: SensorDefinition[], speedValue: number, offsetMs = 0): Lo
   }));
   return { points, manifest };
 }
+
+test("a car standing still or going backwards adds no points until it passes its furthest distance again", () => {
+  const points = arraysToTelemetryPoints(
+    {
+      lap_distance: [-5, 10, 20, 20, 12, 18, 20, 21, 30],
+      lap_time_ms: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+      speed: [10, 11, 12, 13, 14, 15, 16, 17, 18],
+    },
+    ["speed"],
+    "lap"
+  );
+  assert.deepEqual(points, [
+    { lapDistance: -5, lap_time_ms: 0, speed: 10 },
+    { lapDistance: 10, lap_time_ms: 1, speed: 11 },
+    { lapDistance: 20, lap_time_ms: 2, speed: 12 },
+    { lapDistance: 21, lap_time_ms: 7, speed: 17 },
+    { lapDistance: 30, lap_time_ms: 8, speed: 18 },
+  ]);
+});
 
 test("buildLapSeries returns null until A is loaded", () => {
   assert.equal(buildLapSeries([undefined, lap([speed], 100)], ["speed"]), null);

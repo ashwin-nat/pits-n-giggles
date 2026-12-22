@@ -388,8 +388,9 @@ class AsyncSubsystem(PngSubsystem[ArgsT], Generic[ArgsT]):
 
         if not self._data_plane_enabled or self.PUBSUB is not PubSubRole.PUBLISHER:
             return None
+        # The default of 3 drops the third of three back-to-back sends
         return IpcPublisherAsync(
-            logger=self.logger, port=self.settings.Network.broker_xsub_port)
+            logger=self.logger, port=self.settings.Network.broker_xsub_port, sndhwm=16)
 
     def _build_subscriber(self) -> Optional[IpcSubscriberAsync]:
         """Returns:

@@ -294,6 +294,30 @@ async def test_session_saved_token_only_with_session_data(manager: InjectingTele
     assert (auto.holds, manual.holds) == ((True, False), (True, True))
     assert _tokens(tokens, SAVED) == [str(manual.dest_path)]
 
+@allure.story("Hot swap")
+@pytest.mark.parametrize("unified_save", [False, True], indirect=True, ids=["off to on", "on to off"])
+@pytest.mark.parametrize("session", ALL_SESSIONS)
+@allure.title("Flipping unified_save_format mid-session applies to the next save (unified before: {unified_save}, "
+              "{session})")
+async def test_unified_save_format_hot_swaps(manager: InjectingTelemetryManager, packets: Packets,
+                                             handler: F1TelemetryHandler, settings: PngSettings,
+                                             fake_subsystem: FakeSubsystem, unified_save: bool,
+                                             session: SessionType24) -> None:
+    """Any session type started in one save format, then Capture.unified_save_format is flipped through
+    updateCaptureSettings before FINAL_CLASSIFICATION.
+
+    Expected: the final classification save follows the new setting. Flipped on, one container is written. Flipped
+    off, no container is written."""
+    await _session(manager, packets, session)
+    handler.updateCaptureSettings(settings.Capture.model_copy(update={"unified_save_format": not unified_save}))
+    assert handler.unified_save_enabled is (not unified_save)
+
+    await _final_classification(manager, packets)
+    await _writes_finish(handler)
+
+    assert len(_writes(fake_subsystem)) == (0 if unified_save else 1)
+
+
 # ------------------------- JUST IN CASE -------------------------------------------------------------------------------
 
 @allure.story("Just-in-case")

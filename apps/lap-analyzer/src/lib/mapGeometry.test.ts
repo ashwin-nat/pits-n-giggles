@@ -7,6 +7,7 @@ import {
   clampZoom,
   drivenLine,
   edgeAt,
+  headingAt,
   lineAlong,
   pointAt,
   sectionBox,
@@ -191,5 +192,21 @@ test("drivenLine skips samples with no position, and pointAt is null outside the
   assert.deepEqual(pointAt(line, 20), [5, 6]);
   assert.equal(pointAt(line, 25), null);
   assert.equal(pointAt(line, null), null);
-  assert.deepEqual(drivenLine(undefined), { pts: [], dist: [] });
+  assert.deepEqual(drivenLine(undefined), { pts: [], dist: [], yaw: [] });
+});
+
+test("headingAt turns yaw into a map angle, and follows the line without one", () => {
+  const at = (lapDistance: number, x: number, yaw?: number): TelemetryPoint => ({
+    lapDistance,
+    "motion.position.x": x,
+    "motion.position.z": 0,
+    ...(yaw === undefined ? {} : { "motion.yaw": yaw }),
+  });
+  // Yaw 0 faces +z (down the map), yaw pi/2 faces +x.
+  const turned = drivenLine([at(0, 0, 0), at(10, 10, Math.PI / 2)]);
+  assert.ok(Math.abs(headingAt(turned, 0)! - Math.PI / 2) < 1e-9);
+  assert.ok(Math.abs(headingAt(turned, 10)! - 0) < 1e-9);
+  assert.equal(headingAt(turned, 20), null);
+  const bare = drivenLine([at(0, 10), at(10, 0)]);
+  assert.ok(Math.abs(headingAt(bare, 10)! - Math.PI) < 1e-9);
 });

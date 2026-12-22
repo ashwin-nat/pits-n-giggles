@@ -599,8 +599,8 @@ class DataPerDriver:
         for lap_num in outdated_laps:
             del self.m_per_lap_snapshots[lap_num]
 
-        # Remove outdated laps from managed objects. Race control messages are deliberately not rolled back:
-        #   a redone event (a stop, an overtake) is reported again
+        # Remove outdated laps from managed objects. Race control messages aren't per lap:
+        #   SessionState has their manager remove those by session time
         self.m_tyre_info.handleFlashback(outdated_laps)
         self.m_car_info.m_fuel_rate_recommender.remove(outdated_laps)
 
@@ -614,12 +614,14 @@ class DataPerDriver:
 
         self.m_logger.debug("Driver %s - detected flashback. outdated_laps: %s", str(self), outdated_laps)
 
-    def onFlashback(self, lap_number: int, lap_distance: float, session_type: Optional[SessionType]) -> None:
+    def onFlashback(self, lap_number: int, lap_distance: float, lap_time_ms: int,
+                    session_type: Optional[SessionType]) -> None:
         """The sim rewound, and this packet is where the car landed. Drops everything recorded past that point.
 
         Args:
             lap_number (int): Lap the car landed in
             lap_distance (float): Raw lap distance the car landed at
+            lap_time_ms (int): Lap timer the car landed at
             session_type (Optional[SessionType]): The current session type
         """
         if lap_number < self.m_lap_info.m_current_lap:
@@ -627,7 +629,7 @@ class DataPerDriver:
             self._handleFlashBack(lap_number)
         if session_type and not session_type.isTimeTrialTypeSession():
             self.m_delta_mgr.handle_flashback(lap_number, lap_distance)
-        self.m_tel_rec.on_flashback(lap_number, lap_distance)
+        self.m_tel_rec.on_flashback(lap_number, lap_time_ms)
 
     def onLapStart(self) -> None:
         """The car crossed the line onto a new lap without the sim changing the lap number (out lap -> flying lap).
@@ -1016,7 +1018,9 @@ class DataPerDriver:
                         old_tyre_compound=str(prev_set.m_visualTyreCompound),
                         old_tyre_index=prev_index,
                         new_tyre_compound=str(curr_set.m_visualTyreCompound),
-                        new_tyre_index=curr_index))
+                        new_tyre_index=curr_index,
+                        frame_id=self.m_state_ref.m_overall_frame,
+                        car_laps=[lap_number]))
 
     def processPittingStatus(self, lap_data: LapData) -> None:
         """Process the pit status data
@@ -1032,19 +1036,18 @@ class DataPerDriver:
             self.m_race_ctrl.add_message(DriverPittingRaceCtrlMsg(
                 timestamp=time.time(),
                 driver_index=self.m_index,
-                lap_number=lap_data.m_currentLapNum))
+                lap_number=lap_data.m_currentLapNum,
+                frame_id=self.m_state_ref.m_overall_frame,
+                car_laps=[lap_data.m_currentLapNum]))
         elif self.m_lap_info.m_is_pitting and not curr_is_pitting:
             # leaving pits
             self.m_logger.debug("Driver %s - leaving pits.", str(self))
 
         self.m_lap_info.m_is_pitting = curr_is_pitting
         self.m_pit_info.m_num_stops = lap_data.m_numPitStops
-        self.m_pit_info.m_pit_status = lap_data.m_pitStatus
 
         self.m_pit_info.m_pit_lane_timer_active = lap_data.m_pitLaneTimerActive
         self.m_pit_info.m_pit_lane_timer_ms = lap_data.m_pitLaneTimeInLaneInMS
-        self.m_pit_info.m_pit_stop_timer_ms = lap_data.m_pitStopTimerInMS
-        self.m_pit_info.m_pit_stop_should_serve_pen = lap_data.m_pitStopShouldServePen
 
     def _getDelayedTyreChangeDataWeird(self) -> Optional[TyreWearPerLap]:
         """Get the initial tyre wear data for the delayed tyre set change handling"""
@@ -1428,6 +1431,7 @@ class DataPerDriver:
         Note:
             - Sector 3 is not considered because once it's finished, the lap becomes
             the last lap, not the current lap. Hence, its status is always N/A.
+            - A finished sector is N/A until this car's session history has its time.
 
         Args:
             s1_best_ms: Best sector 1 time in milliseconds
@@ -1445,27 +1449,43 @@ class DataPerDriver:
                 F1Utils.SECTOR_STATUS_NA,
             ]
 
+        # The bests come from the session history too, so before it arrives a new best would look like a slow sector
+        history_s1_ms, history_s2_ms = self._getCurrLapHistorySectorTimes()
+
         # Calculate S1 status (needed for both SECTOR2 and SECTOR3)
-        s1_status = self._get_sector_status(
-            sector_time=self.m_lap_info.m_curr_lap_s1_ms,
-            sector_best_ms=s1_best_ms,
-            is_personal_best_sector_lap=(self.m_lap_info.m_curr_lap_s1_ms == self.m_lap_info.m_pb_s1_ms),
-            sector_valid_flag=not self.m_lap_info.m_curr_lap_invalid
-        )
+        s1_status = F1Utils.SECTOR_STATUS_NA
+        if self.m_lap_info.m_curr_lap_s1_ms and self.m_lap_info.m_curr_lap_s1_ms == history_s1_ms:
+            s1_status = self._get_sector_status(
+                sector_time=self.m_lap_info.m_curr_lap_s1_ms,
+                sector_best_ms=s1_best_ms,
+                is_personal_best_sector_lap=(self.m_lap_info.m_curr_lap_s1_ms == self.m_lap_info.m_pb_s1_ms),
+                sector_valid_flag=not self.m_lap_info.m_curr_lap_invalid
+            )
 
         # Sector 2 is ongoing
         if self.m_lap_info.m_curr_sector == LapData.Sector.SECTOR2:
             return [s1_status, F1Utils.SECTOR_STATUS_NA, F1Utils.SECTOR_STATUS_NA]
 
         # Sector 3 (final sector) is ongoing
-        s2_status = self._get_sector_status(
-            sector_time=self.m_lap_info.m_curr_lap_s2_ms,
-            sector_best_ms=s2_best_ms,
-            is_personal_best_sector_lap=(self.m_lap_info.m_curr_lap_s2_ms == self.m_lap_info.m_pb_s2_ms),
-            sector_valid_flag=not self.m_lap_info.m_curr_lap_invalid
-        )
+        s2_status = F1Utils.SECTOR_STATUS_NA
+        if self.m_lap_info.m_curr_lap_s2_ms and self.m_lap_info.m_curr_lap_s2_ms == history_s2_ms:
+            s2_status = self._get_sector_status(
+                sector_time=self.m_lap_info.m_curr_lap_s2_ms,
+                sector_best_ms=s2_best_ms,
+                is_personal_best_sector_lap=(self.m_lap_info.m_curr_lap_s2_ms == self.m_lap_info.m_pb_s2_ms),
+                sector_valid_flag=not self.m_lap_info.m_curr_lap_invalid
+            )
         return [s1_status, s2_status, F1Utils.SECTOR_STATUS_NA]
 
+    def _getCurrLapHistorySectorTimes(self) -> Tuple[Optional[int], Optional[int]]:
+        """The current lap's S1 and S2 times in ms from the latest session history. 0 for a sector it has as
+        unfinished, None if it doesn't have the lap."""
+        history = self.m_packet_copies.m_packet_session_history
+        lap_num = self.m_lap_info.m_current_lap
+        if not history or not lap_num or lap_num > len(history.m_lapHistoryData):
+            return None, None
+        lap = history.m_lapHistoryData[lap_num - 1]
+        return lap.s1TimeMS, lap.s2TimeMS
 
     def _get_sector_status(
         self,
@@ -1542,7 +1562,9 @@ class DataPerDriver:
                     lap_number=self.m_lap_info.m_current_lap,
                     damaged_part=field,
                     old_value=old,
-                    new_value=new
+                    new_value=new,
+                    frame_id=self.m_state_ref.m_overall_frame,
+                    car_laps=[self.m_lap_info.m_current_lap]
                 )
                 if self.m_packet_copies.m_packet_lap_data:
                     _lap_data = self.m_packet_copies.m_packet_lap_data
@@ -1565,7 +1587,9 @@ class DataPerDriver:
                     msg = WingChangeRaceCtrlMsg(
                         timestamp=time.time(),
                         driver_index=self.m_index,
-                        lap_number=self.m_lap_info.m_current_lap
+                        lap_number=self.m_lap_info.m_current_lap,
+                        frame_id=self.m_state_ref.m_overall_frame,
+                        car_laps=[self.m_lap_info.m_current_lap]
                     )
                     self.m_race_ctrl.add_message(msg)
                     wing_change_emitted = True
@@ -1614,6 +1638,12 @@ class DataPerDriver:
         if self.m_lap_info.m_curr_status == LapData.DriverStatus.IN_GARAGE:
             # No driving here, and the lap distance is the garage spot (positive on frame 0, negative after)
             return
+        session_type = self.m_state_ref.m_session_info.m_session_type
+        if session_type and session_type.isTimeTrialTypeSession() and not self.m_lap_info.m_curr_lap_ms:
+            # A restart sends no event: it zeroes the timer and puts the car back before the line, on the same lap.
+            # Not for races, where the game zeroes the AI cars' timers at the end of their last lap
+            self.m_tel_rec.discard_in_progress_lap()
+            return
 
         car_status_pkt = self.m_packet_copies.m_packet_car_status
         car_telemetry_pkt = self.m_packet_copies.m_packet_car_telemetry
@@ -1633,10 +1663,11 @@ class DataPerDriver:
         raw_lap_distance = self.m_lap_info.m_lap_dist_raw
 
         snapshot = TelemetrySnapshot(
-            # Raw, not wrapped: the recorder and flashback rollback need distance rising through
-            # the lap, and pngt treats negative samples as before the line (out lap).
+            # Raw, not wrapped: pngt treats negative samples as before the line (out lap)
             lap_distance=raw_lap_distance,
             lap_time_ms=self.m_lap_info.m_curr_lap_ms,
+            # Not the frame_id argument, which goes back in a flashback
+            frame_id=self.m_state_ref.m_overall_frame,
 
             throttle=(car_telemetry_pkt.m_throttle*100.0 if car_telemetry_pkt else None),
             brake=(car_telemetry_pkt.m_brake*100.0 if car_telemetry_pkt else None),
@@ -1650,6 +1681,9 @@ class DataPerDriver:
             ers_store_energy_j=ers_store_energy_j,
             ers_store_energy_perc=((ers_store_energy_j / CarStatusData.MAX_ERS_STORE_ENERGY) * 100.0) \
                 if ers_store_energy_j is not None else None,
+            ers_deployed_j=(car_status_pkt.m_ersDeployedThisLap if car_status_pkt else None),
+            ers_harvested_mguk_j=(car_status_pkt.m_ersHarvestedThisLapMGUK if car_status_pkt else None),
+            ers_harvested_mguh_j=(car_status_pkt.m_ersHarvestedThisLapMGUH if car_status_pkt else None),
 
             tyre_wear_fl=tyre_wear.fl_tyre_wear if tyre_wear else None,
             tyre_wear_fr=tyre_wear.fr_tyre_wear if tyre_wear else None,

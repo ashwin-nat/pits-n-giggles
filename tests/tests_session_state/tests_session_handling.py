@@ -239,7 +239,7 @@ async def test_same_uid_race_restart_clears_and_saves_the_aborted_start(
     await player_car.car_status(fuel=46.529)
     await player_car.drive(ON_TRACK, 3, 0.4)
 
-    assert player_car.completed_laps() == {1: [-20.4, 2600.0], 2: [0.8, 2600.0]}
+    assert player_car.completed_laps() == {1: [-20.4, -20.4, 2600.0], 2: [0.8, 2600.0]}    # twice on the grid
     assert (player_car.fuel(1), player_car.fuel(2)) == (48.254, 46.529)
     assert saves.requests == JUST_IN_CASE_SAVES
 

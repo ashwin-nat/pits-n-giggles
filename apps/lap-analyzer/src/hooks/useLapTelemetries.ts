@@ -1,11 +1,12 @@
 import { useMemo, useRef } from "react";
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useLapAnalyzerProvider } from "../providers/ProviderContext";
 import { isCompleteLap, type LapSelection } from "../types/store";
 import type { TelemetryPoint } from "../types/api";
 import { useSessions } from "./useSessions";
 import type { LoadedLap } from "../lib/lapSeries";
 import { POSITION_KEYS } from "../lib/mapGeometry";
+import { rebuildLapTime } from "../lib/lapClock";
 
 // One telemetry query per lap slot, keyed by lap alone and carrying every
 // sensor its session recorded. The charts, the section table and the map all
@@ -15,25 +16,54 @@ import { POSITION_KEYS } from "../lib/mapGeometry";
 export function useLapTelemetries(laps: readonly LapSelection[]) {
   const active = useLapAnalyzerProvider();
   const { data: sessions } = useSessions();
+  const queryClient = useQueryClient();
   // Last loaded points per slot. keepPreviousData can't do this here: useQueries gives a new lap key a
   // new observer, which has no previous data.
   const lastData = useRef<(TelemetryPoint[] | undefined)[]>([]);
 
   const queries = useQueries({
     queries: laps.map((lap, slot) => {
-      const manifest = sessions?.find((s) => s.id === lap.sessionId)?.sensorManifest;
+      const session = sessions?.find((s) => s.id === lap.sessionId);
+      const manifest = session?.sensorManifest;
       return {
         queryKey: ["telemetry", active?.id ?? null, lap.sessionId, lap.driverIndex, lap.lapNumber],
-        queryFn: (): Promise<TelemetryPoint[]> => {
-          if (active === null || !isCompleteLap(lap) || manifest === undefined) {
+        queryFn: async (): Promise<TelemetryPoint[]> => {
+          if (active === null || !isCompleteLap(lap) || session === undefined || manifest === undefined) {
             throw new Error("useLapTelemetries queried an incomplete lap");
           }
-          return active.provider.getTelemetry(
-            lap.sessionId,
-            lap.driverIndex,
-            lap.lapNumber,
-            // Not in the manifest (should_display=False), but the track map needs them.
-            [...manifest.map((s) => s.key), ...POSITION_KEYS]
+          const { provider } = active;
+          const [points, laps] = await Promise.all([
+            provider.getTelemetry(
+              lap.sessionId,
+              lap.driverIndex,
+              lap.lapNumber,
+              // Not in the manifest (should_display=False), but the track map needs them.
+              [...manifest.map((s) => s.key), ...POSITION_KEYS]
+            ),
+            // The pickers' lap list, from the cache when they have loaded it
+            queryClient.ensureQueryData({
+              queryKey: ["laps", active.id, lap.sessionId, lap.driverIndex],
+              queryFn: () => provider.getLaps(lap.sessionId, lap.driverIndex),
+            }),
+          ]);
+          const row = laps.find((l) => l.lapNumber === lap.lapNumber);
+          if (row === undefined) {
+            return points;
+          }
+          // Online the game sets other cars' lap timers back: rebuilt from distance, speed and the official times
+          return rebuildLapTime(
+            points,
+            {
+              sessionType: session.type,
+              lapNumber: row.lapNumber,
+              standingStart: row.standingStart,
+              lapTimeMs: row.lapTime ?? Math.max(0, ...points.map((p) => p.lap_time_ms ?? 0)),
+              untimed: row.lapTime === null,
+              sectorEndsMs: row.sectorEndsMs,
+            },
+            session.trackLengthM,
+            session.sectorStartsM,
+            `${session.name}, driver ${lap.driverIndex}, lap ${lap.lapNumber}`
           );
         },
         enabled: active !== null && manifest !== undefined && isCompleteLap(lap),

@@ -22,25 +22,30 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 from .base import MessageType, RaceCtrlMsgBase
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
 class DriverPittingRaceCtrlMsg(RaceCtrlMsgBase):
-    def __init__(self, timestamp: float, driver_index: int, lap_number: Optional[int] = None) -> None:
+    def __init__(self, timestamp: float, driver_index: int, lap_number: Optional[int] = None, *,
+                 frame_id: Optional[int], car_laps: List[Optional[int]]) -> None:
         """Driver pitting message
 
         Args:
             timestamp (float): Time at which the message was issued (seconds).
             driver_index (int): Index of the driver.
+            frame_id (Optional[int]): The sim's overall frame number when the message was issued.
+            car_laps (List[Optional[int]]): The driver's own lap number, as a one-item list. None if unknown.
         """
         super().__init__(
             timestamp=timestamp,
             message_type=MessageType.PITTING,
             involved_drivers=[driver_index],
-            lap_number=lap_number)
+            lap_number=lap_number,
+            frame_id=frame_id,
+            car_laps=car_laps)
 
     def toJSON(self, driver_info_dict = None) -> Dict[str, Any]:
         """Export the message as a JSON-ready dict."""
@@ -56,18 +61,25 @@ class CarDamageRaceControlMessage(RaceCtrlMsgBase):
                  lap_number: int,
                  damaged_part: str,
                  old_value: Union[int, float],
-                 new_value: Union[int, float]) -> None:
+                 new_value: Union[int, float],
+                 *,
+                 frame_id: Optional[int],
+                 car_laps: List[Optional[int]]) -> None:
         """Driver pitting message
 
         Args:
             timestamp (float): Time at which the message was issued (seconds).
             driver_index (int): Index of the driver.
+            frame_id (Optional[int]): The sim's overall frame number when the message was issued.
+            car_laps (List[Optional[int]]): The driver's own lap number, as a one-item list. None if unknown.
         """
         super().__init__(
             timestamp=timestamp,
             message_type=MessageType.CAR_DAMAGE,
             involved_drivers=[driver_index],
-            lap_number=lap_number)
+            lap_number=lap_number,
+            frame_id=frame_id,
+            car_laps=car_laps)
         self.m_damaged_part: str = damaged_part
         self.m_old_value: Union[int, float] = old_value
         self.m_new_value: Union[int, float] = new_value
@@ -83,18 +95,23 @@ class CarDamageRaceControlMessage(RaceCtrlMsgBase):
         return ret
 
 class WingChangeRaceCtrlMsg(RaceCtrlMsgBase):
-    def __init__(self, timestamp: float, driver_index: int, lap_number: Optional[int] = None) -> None:
+    def __init__(self, timestamp: float, driver_index: int, lap_number: Optional[int] = None, *,
+                 frame_id: Optional[int], car_laps: List[Optional[int]]) -> None:
         """Driver pitting message
 
         Args:
             timestamp (float): Time at which the message was issued (seconds).
             driver_index (int): Index of the driver.
+            frame_id (Optional[int]): The sim's overall frame number when the message was issued.
+            car_laps (List[Optional[int]]): The driver's own lap number, as a one-item list. None if unknown.
         """
         super().__init__(
             timestamp=timestamp,
             message_type=MessageType.WING_CHANGE,
             involved_drivers=[driver_index],
-            lap_number=lap_number)
+            lap_number=lap_number,
+            frame_id=frame_id,
+            car_laps=car_laps)
 
     def toJSON(self, driver_info_dict = None) -> Dict[str, Any]:
         """Export the message as a JSON-ready dict."""
@@ -111,7 +128,10 @@ class TyreChangeRaceControlMessage(RaceCtrlMsgBase):
                  old_tyre_compound: str,
                  old_tyre_index: int,
                  new_tyre_compound: str,
-                 new_tyre_index: int) -> None:
+                 new_tyre_index: int,
+                 *,
+                 frame_id: Optional[int],
+                 car_laps: List[Optional[int]]) -> None:
         """Driver pitting message
 
         Args:
@@ -122,12 +142,16 @@ class TyreChangeRaceControlMessage(RaceCtrlMsgBase):
             old_tyre_index (int): Old tyre index
             new_tyre_compound (str): New tyre compound
             new_tyre_index (int): New tyre index
+            frame_id (Optional[int]): The sim's overall frame number when the message was issued.
+            car_laps (List[Optional[int]]): The driver's own lap number, as a one-item list. None if unknown.
         """
         super().__init__(
             timestamp=timestamp,
             message_type=MessageType.TYRE_CHANGE,
             involved_drivers=[driver_index],
-            lap_number=lap_number)
+            lap_number=lap_number,
+            frame_id=frame_id,
+            car_laps=car_laps)
         self.old_tyre_compound: str = old_tyre_compound
         self.old_tyre_index: int = old_tyre_index
         self.new_tyre_compound: str = new_tyre_compound
@@ -153,7 +177,10 @@ class DriverAiStatusChange(RaceCtrlMsgBase):
                  driver_index: int,
                  lap_number: Optional[int],
                  old_state: bool,
-                 new_state: bool) -> None:
+                 new_state: bool,
+                 *,
+                 frame_id: Optional[int],
+                 car_laps: List[Optional[int]]) -> None:
         """Driver AI status change message
 
         Args:
@@ -162,12 +189,16 @@ class DriverAiStatusChange(RaceCtrlMsgBase):
             lap_number (Optional[int]): Lap number
             old_state (bool): Old AI state
             new_state (bool): New AI state
+            frame_id (Optional[int]): The sim's overall frame number when the message was issued.
+            car_laps (List[Optional[int]]): The driver's own lap number, as a one-item list. None if unknown.
         """
         super().__init__(
             timestamp=timestamp,
             message_type=MessageType.DRIVER_AI_STATUS_CHANGE,
             involved_drivers=[driver_index],
-            lap_number=lap_number)
+            lap_number=lap_number,
+            frame_id=frame_id,
+            car_laps=car_laps)
         self.old_state: bool = old_state
         self.new_state: bool = new_state
 

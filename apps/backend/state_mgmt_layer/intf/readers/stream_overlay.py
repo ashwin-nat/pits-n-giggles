@@ -224,32 +224,17 @@ class StreamOverlayData(BaseAPI):
         self.__populatePaceCompDataForDriver(self.m_pace_comp_json["next"], next_data)
 
     def __initMotion(self, drivers_data: List[DataPerDriver]) -> None:
-        """Prepares and updates the motion/position data of all cars"""
+        """Prepares the track radar's data: each car's world position and heading. A car with no motion data yet is
+        left out."""
         self.m_motion_json = [
             {
-                "name": driver.m_driver_info.name,
-                "team": str(driver.m_driver_info.team),
-                "track-position": driver.m_driver_info.position,
                 "index": driver.m_index,
-                "motion": (
-                    driver.m_packet_copies.m_packet_motion.toJSON()
-                        if driver.m_packet_copies.m_packet_motion
-                        else None
-                ),
-                "ers" : {
-                    "ers-percent" : self._getValueOrDefaultValue(driver.m_car_info.m_ers_perc),
-                    "ers-mode" : self._getValueOrDefaultValue(str(driver.m_packet_copies.m_packet_car_status.m_ersDeployMode)
-                                                    if driver.m_packet_copies.m_packet_car_status else None),
-                    "ers-harvested-by-mguk-this-lap" : (((driver.m_packet_copies.m_packet_car_status.m_ersHarvestedThisLapMGUK
-                                                    if driver.m_packet_copies.m_packet_car_status else 0.0) /
-                                                        CarStatusData.MAX_ERS_STORE_ENERGY) * 100.0),
-                    "ers-deployed-this-lap" : ((driver.m_packet_copies.m_packet_car_status.m_ersDeployedThisLap
-                                            if driver.m_packet_copies.m_packet_car_status else 0.0) /
-                                                CarStatusData.MAX_ERS_STORE_ENERGY) * 100.0
-                }
+                "x": motion.m_worldPositionX,
+                "z": motion.m_worldPositionZ,
+                "yaw": motion.m_yaw,
             }
             for driver in drivers_data
-            if driver and driver.is_valid
+            if driver and driver.is_valid and (motion := driver.m_packet_copies.m_packet_motion)
         ]
 
     def __init2026Fields(self) -> None:

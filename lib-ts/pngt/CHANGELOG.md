@@ -3,6 +3,19 @@
 Releases of the `@pits_n_giggles/pngt` package on npm. Changes to the file format itself are in the
 [format changelog](../../lib/pngt/CHANGELOG.md).
 
+## 0.3.1
+
+Documentation only, the code is unchanged. In version 3 files `lap.getSensor("lap_time_ms")` can go back within a lap,
+by up to a few seconds: F1 sometimes sets a car's lap timer back while it drives on.
+
+## 0.3.0
+
+- Reads `.pngt` version 3, which 0.2.3 and older refuse with `UnsupportedVersionError`.
+- `lap.getSensor("frame_id")`: the sim's frame counter at each sample. `null` in version 1 and 2 files. Like
+  `lap_distance` and `lap_time_ms`, it isn't in `f.sensors`.
+- In version 3 files `lap.getSensor("lap_distance")` can repeat or go back, for a car standing still or going
+  backwards. To plot against distance, skip the samples that aren't past the furthest one so far.
+
 ## 0.2.3
 
 `Lap` and `LapRow` gain `standing_start`: the lap started from rest on the grid, so its coverage may begin

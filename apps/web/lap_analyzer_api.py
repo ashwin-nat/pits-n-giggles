@@ -193,7 +193,7 @@ def _lap_summary(lap: LapRow) -> Dict[str, Any]:
     return {'lapNumber': lap.lap_number, 'lapTime': lap.lap_time_ms, 'tyreCompound': lap.tyre_compound}
 
 
-def driver_to_api(driver: Driver) -> Dict[str, Any]:
+def driver_to_api(driver: Driver, position: Optional[int]) -> Dict[str, Any]:
     return {
         'index': driver.driver_index,
         'name': driver.name,
@@ -202,6 +202,7 @@ def driver_to_api(driver: Driver) -> Dict[str, Any]:
         'nationality': driver.nationality,
         'platform': driver.platform,
         'telemetrySettings': 'Public' if driver.is_telemetry_public else 'Restricted',
+        'position': position,
     }
 
 

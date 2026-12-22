@@ -78,6 +78,7 @@ def _lap_telemetry(samples=200, seed=0):
     return {
         "lap_distance": distance.tolist(),
         "lap_time_ms": (np.arange(samples) * 17.0).tolist(),
+        "frame_id": np.arange(samples).tolist(),
         "widget_speed": (150 + 50 * np.sin(distance / 50) + rng.normal(0, 0.01, samples)).tolist(),
         "gizmo_state": np.repeat([1, 2, 3, 4], samples // 4).astype(float).tolist(),
     }
@@ -195,13 +196,14 @@ def test_tie_picks_lower_order():
 @allure.story("Command line")
 @allure.title("The tool reports every array in a real .pngt, including the mandatory columns")
 def test_main_reports_every_array(tmp_path, capsys):
-    """Run on a written file, the report has a row per sensor plus lap_distance and lap_time_ms, and a total."""
+    """Run on a written file, the report has a row per sensor plus lap_distance, lap_time_ms and
+    frame_id, and a total."""
     path = tmp_path / "session.pngt"
     _write_pngt(path, [_lap_telemetry(seed=1), _lap_telemetry(seed=2)])
     assert tool.main([str(path)]) == 0
     out = capsys.readouterr().out
     assert "2 laps from 1 file(s)" in out
-    for key in ("lap_distance", "lap_time_ms", "widget_speed", "gizmo_state", "total"):
+    for key in ("lap_distance", "lap_time_ms", "frame_id", "widget_speed", "gizmo_state", "total"):
         assert key in out
 
 

@@ -72,6 +72,7 @@ class BackendSettingsChangeBase(PngAppMgrBase):
                 "post_tt_data_autosave",
                 "save_race_ctrl_msg",
                 "just_in_case_autosave",
+                "unified_save_format",
             ],
         }):
             self.debug_log(f"{self.DISPLAY_NAME} Capture settings change: {json.dumps(capture_diff, indent=2)}")
@@ -95,7 +96,6 @@ class BackendSettingsChangeBase(PngAppMgrBase):
             ],
             "Capture" : [
                 "session_dir",
-                "unified_save_format",
             ],
             "Display" : [
                 "local_telemetry_rate",

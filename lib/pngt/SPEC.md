@@ -1,6 +1,6 @@
 # pngt file format specification
 
-Versions 1 and 2. Changes per version are in [CHANGELOG.md](CHANGELOG.md).
+Versions 1 to 3. Changes per version are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Overview
 
@@ -59,7 +59,7 @@ Identifies the file. Read it first, before any other entry.
 ```json
 {
   "format": "pngt",
-  "version": 2,
+  "version": 3,
   "contents": {
     "lap_telemetry": {
       "session": "session.json",
@@ -75,7 +75,7 @@ Identifies the file. Read it first, before any other entry.
 | Field | Description |
 |---|---|
 | `format` | Always `"pngt"` |
-| `version` | Integer, `1` or `2` |
+| `version` | Integer, `1`, `2` or `3` |
 | `contents` | Which sections the file holds. Optional, see below |
 | `contents.lap_telemetry` | Non-null when the file holds lap telemetry. The entry names it lists are always the fixed ones above; readers use the fixed names |
 | `contents.session_data` | `{"path": "<entry name>"}` when the file holds session data, else `null` |
@@ -94,7 +94,7 @@ Files in the wild have four shapes of `contents`, and readers must accept all of
 1. Check the ZIP magic bytes `PK\x03\x04`. Otherwise it is not a ZIP: reject.
 2. Read `header.json`. Missing, invalid JSON, or without `format` and `version`: reject.
 3. `format` must be `"pngt"`. Otherwise it is a ZIP but not a `.pngt`: reject.
-4. `version` must be an integer this reader supports, `1` or `2`. A JSON `true` is not `1`. Reject
+4. `version` must be an integer this reader supports, `1`, `2` or `3`. A JSON `true` is not `1`. Reject
    anything else.
 5. Read `contents` to learn which sections exist.
 
@@ -105,21 +105,23 @@ required field, a changed meaning or unit, or a new archive layout or storage. A
 new sensor is not a version change. Readers match the version exactly, so a reader for version N
 must be widened to accept N+1.
 
-| Version | Lap arrays | Pit flags |
-|---|---|---|
-| 1 | float32 | Unreliable, see [Version 1 fields](#version-1-fields-to-treat-with-care) |
-| 2 | Integer encoded per sensor, see [Lap telemetry](#lap-telemetry-drivers_nnlap_nnnnpz) | Recorded |
+| Version | Lap arrays | `frame_id` | Pit flags |
+|---|---|---|---|
+| 1 | float32 | No | Unreliable, see [Version 1 fields](#version-1-fields-to-treat-with-care) |
+| 2 | Integer encoded per sensor, see [Lap telemetry](#lap-telemetry-drivers_nnlap_nnnnpz) | No | Recorded |
+| 3 | As version 2 | In every lap | Recorded |
 
 ## manifest.json
 
-The sensor registry: which sensors this file recorded, how to display them and, in version 2, how each
+The sensor registry: which sensors this file recorded, how to display them and, from version 2 on, how each
 lap array is stored.
 
 ```json
 {
   "mandatory_channels": {
     "lap_distance": { "encoding": { "scale": 0.01, "order": 2 } },
-    "lap_time_ms": { "encoding": { "scale": 1, "order": 1 } }
+    "lap_time_ms": { "encoding": { "scale": 1, "order": 1 } },
+    "frame_id": { "encoding": { "scale": 1, "order": 1 } }
   },
   "sensors": {
     "speed": {
@@ -140,16 +142,20 @@ lap array is stored.
 
 | Field | Version | Description |
 |---|---|---|
-| `mandatory_channels` | 2, required | The encodings of `lap_distance` and `lap_time_ms`, which every lap holds and which are not sensors |
+| `mandatory_channels` | 2 and 3, required | The encodings of the columns every lap holds that are not sensors: `lap_distance`, `lap_time_ms` and, in version 3, `frame_id`. See below |
 | `sensors.<key>.label` | all | Display name |
 | `sensors.<key>.unit` | all | Unit for axis labels, e.g. `"km/h"`, `"%"`. Empty string when unitless |
 | `sensors.<key>.type` | all | `"continuous"` or `"discrete"`, see below |
 | `sensors.<key>.should_display` | all, optional | `false` asks viewers to leave the sensor out of their sensor list. The data is still in the file. Default `true` |
 | `sensors.<key>.range` | all, optional | `[min, max]`, the sensor's known fixed range, e.g. `[0, 100]` for throttle. A display hint; recorded values are not clamped to it |
-| `sensors.<key>.encoding` | 2, required | `{"scale", "order"}`, how the sensor's lap arrays are stored. `scale` is a number above 0, `order` is `0`, `1` or `2` |
+| `sensors.<key>.encoding` | 2 and 3, required | `{"scale", "order"}`, how the sensor's lap arrays are stored. `scale` is a number above 0, `order` is `0`, `1` or `2` |
 
-A version 2 manifest without `mandatory_channels`, or a sensor or mandatory channel without a valid
+A version 2 or 3 manifest without `mandatory_channels`, or a sensor or mandatory channel without a valid
 `encoding`, is invalid. A version 1 manifest has no encodings: every v1 array is float32 as stored.
+
+`mandatory_channels` always lists `lap_distance` and `lap_time_ms`, and a file without them is invalid. Readers
+take any other column from what the file lists, and must open a file that lacks one they know or has one they
+don't. They must not list these columns among the sensors.
 
 ### Sensor types
 
@@ -315,23 +321,33 @@ array in a lap has the same length, `num_points`.
 |---|---|
 | `lap_distance` | Metres from the start line, as the sim reports it. Always present. Can be negative before the line, e.g. at the start of a race |
 | `lap_time_ms` | Elapsed time in the lap, in milliseconds. Always present |
+| `frame_id` | The sim's frame counter. Always present from version 3 on, absent before. See below |
 | `<sensor key>` | One per sensor the manifest lists. Always present |
 
-Producers write one sample per distinct track position, so `lap_distance` increases through the lap.
-Every lap holds `lap_distance`, `lap_time_ms` and an array for every sensor the manifest lists, so the
-manifest is the list of keys for every lap. A sample with no value is NaN; producers must not leave an
-array out instead. An array whose name the manifest doesn't list makes the lap invalid, as does a `.npy`
-holding fewer bytes than its header's shape and dtype need. Readers check that before allocating the
-array.
+Samples are in the order they were driven, so `frame_id` never goes back within a lap. `lap_time_ms` can: F1 sets a
+car's lap timer back by up to a few seconds, usually at a sector line and mostly online. The car drives on normally
+through it.
+`lap_distance` can repeat or go back, for a car standing still or going backwards. To plot against distance, skip
+the samples that aren't past the furthest one so far. Version 1 and 2 files hold only increasing distances.
+Every lap holds an array for every mandatory channel and every sensor the manifest lists, so the manifest is
+the list of keys for every lap. A version 1 manifest has no mandatory channels: its laps hold `lap_distance` and
+`lap_time_ms` besides the sensors. A sample with no value is NaN; producers must not leave an array out instead.
+An array whose name the manifest doesn't list makes the lap invalid, as does a `.npy` holding fewer bytes than its
+header's shape and dtype need. Readers check that before allocating the array.
 
 NaN is the only missing value. A stored `-1` is a real value (e.g. reverse gear), never a sentinel.
+
+`frame_id` is the same for every car in a frame, so it lines up samples of different drivers, and samples with
+the events in Pits n' Giggles' session data. It never goes back, not even when the player uses a flashback: the
+frames driven before the flashback are missing from the lap, and the samples after it carry higher ones. It
+starts again when the session is restarted. A frame may have no sample of a car, and a flashback removes those it undoes.
 
 ### Version 1
 
 Every array is little-endian float32 (`<f4`), stored as is. NaN marks a missing sample. Any other dtype
 makes the lap invalid.
 
-### Version 2
+### Versions 2 and 3
 
 Each array is stored as integers, by its encoding in the manifest:
 
@@ -355,7 +371,7 @@ Decoding an array:
 Decoded values are within `scale / 2`, plus float32 rounding, of what the producer recorded. Steps 2 and
 3 must not be done in float32: on a long lap that drifts past the bound (`lap_distance` by about 5 mm).
 
-A version 2 lap is invalid if an array is stored as anything other than `|i1`, `<i2` or `<i4`, is not
+A version 2 or 3 lap is invalid if an array is stored as anything other than `|i1`, `<i2` or `<i4`, is not
 1-D, or its `.nan.npy` is not uint32 indices within the array.
 
 A value the encoding can't hold, infinite or past the int32 range once differenced, is stored as

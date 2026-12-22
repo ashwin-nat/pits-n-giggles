@@ -13,10 +13,10 @@ catalog and the concrete snapshot type it reads from both live in
 
 ## On-disk layout
 
-The full format, versions 1 and 2, is in [SPEC.md](SPEC.md). A `.pngt` file is a ZIP archive:
+The full format, versions 1 to 3, is in [SPEC.md](SPEC.md). A `.pngt` file is a ZIP archive:
 
 ```
-header.json                      # {"format": "pngt", "version": 2, "contents": {...}} -- format identity + which sections exist
+header.json                      # {"format": "pngt", "version": 3, "contents": {...}} -- format identity + which sections exist
 manifest.json                    # sensor registry: {"mandatory_channels": {...}, "sensors": {key: {label, unit, type, should_display, encoding, range?}, ...}}
 session.json                     # session facts: track, timestamp, laps count/best, track length, player index,
                                  # sector starts, ERS capacity (all nullable; see CHANGELOG.md)
@@ -36,14 +36,14 @@ to a `.tmp` and `os.replace` it into place.
 
 A driver with `is_telemetry_public == False` appears in `drivers.json` but has
 **no** `drivers/{idx}/` folder at all — `PngtFile.laps()` returns `[]` for one,
-not an error. Every lap holds an array for every manifest sensor plus `lap_distance` and
-`lap_time_ms`; `write_session()` refuses a lap that lacks one. JSON entries are `ZIP_DEFLATED`; `.npz` entries are `ZIP_STORED`
+not an error. Every lap holds an array for every manifest sensor plus `lap_distance`,
+`lap_time_ms` and `frame_id` (version 1 and 2 files have no `frame_id`); `write_session()` refuses a lap that
+lacks one. JSON entries are `ZIP_DEFLATED`; `.npz` entries are `ZIP_STORED`
 (numpy's own compression, if any, lives inside the `.npz`, so double-compressing
 would just waste CPU). In a version 1 file every array in a lap's `.npz` is
-`float32`; version 2 stores each by its sensor's `encoding` as integers, with
+`float32`; from version 2 on each is stored by its sensor's `encoding` as integers, with
 NaN positions in `<key>.nan.npy`. Readers return float32 either way, and `NaN`
-is the only missing value. `write_session()` and `write_session_data_only()` write version 2;
-`write_session(..., format_version=1)` writes a version 1 file, for tests and sample data.
+is the only missing value. The library writes the newest version only, and reads all of them.
 
 ## Structure
 
@@ -54,7 +54,7 @@ is the only missing value. `write_session()` and `write_session_data_only()` wri
 | `writer.py` | `write_session()` — validates, derives `laps` (count, session best)/`is_telemetry_public`/`num_points`/`is_good`, then writes the ZIP |
 | `reader.py` | `open()` -> `PngtFile`, the read API, and `Lap` (a `LapRow` plus `get_sensor()`). The older one-call functions (`read_session()`, `read_driver_laps()`, `read_lap_telemetry()`, ...) open the file each call. Lap reads and `mutate.py` raise `SectionNotPresentError` on a file with no lap telemetry |
 | `mutate.py` | `delete_laps()` / `mark_lap_good()` / `rename_session()` — in-place archive rebuilds |
-| `recorder.py` | `BaseTelemetrySnapshot` (mandatory `lap_distance`/`lap_time_ms`), `RecordedSensor` (a sensor's manifest entry + the snapshot field it reads), `DriverTelemetryRecorder` (accumulation, lap rollover, flashback rollback, export; lap events are reported by the caller) |
+| `recorder.py` | `BaseTelemetrySnapshot` (mandatory `lap_distance`/`lap_time_ms`/`frame_id`), `RecordedSensor` (a sensor's manifest entry + the snapshot field it reads), `DriverTelemetryRecorder` (accumulation, lap rollover, flashback rollback, export; lap events are reported by the caller) |
 | `exceptions.py` | `PngtError` base and its subclasses — one per failure mode |
 
 ## Usage
@@ -79,7 +79,7 @@ lap = CompletedLap(
     metadata=LapMetadata(lap_number=1, lap_time_ms=105812, valid=True, tyre_compound="Soft",
                           tyre_laps=1, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None),
     telemetry={"lap_distance": [0.0, 100.0, 200.0], "lap_time_ms": [0.0, 900.0, 1800.0],
-               "speed": [100.0, 150.0, 200.0]},
+               "frame_id": [0, 54, 108], "speed": [100.0, 150.0, 200.0]},
 )
 dest = write_session("session.pngt", session, sensors, drivers,
                       {0: DriverExportData(driver_index=0, completed_laps=[lap])})
@@ -130,7 +130,8 @@ SENSORS = (
 )
 
 recorder = DriverTelemetryRecorder(driver_index=0, sensors=SENSORS)
-recorder.update(TelemetrySnapshot(lap_distance=12.3, lap_time_ms=450, speed=201.4, gear=6), lap_number=1)
+recorder.update(TelemetrySnapshot(lap_distance=12.3, lap_time_ms=450, frame_id=27, speed=201.4, gear=6),
+                lap_number=1)
 recorder.on_lap_change(LapMetadata(lap_number=1, lap_time_ms=None, valid=False,
                                     tyre_compound="Soft", tyre_laps=1, pit_in_lap=False, pit_out_lap=False,
                                     ers_harvest_limit_j=None))

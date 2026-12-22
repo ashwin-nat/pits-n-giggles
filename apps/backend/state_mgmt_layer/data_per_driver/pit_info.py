@@ -25,8 +25,6 @@
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from lib.f1_types import LapData
-
 # -------------------------------------- GLOBALS -----------------------------------------------------------------------
 
 # -------------------------------------- CLASS DEFINITIONS -------------------------------------------------------------
@@ -37,27 +35,17 @@ class PitInfo:
     Pit-state information for a driver.
 
     Attributes:
-        m_pit_status (Optional[LapData.PitStatus]): Current pit status of the driver.
         m_num_stops (Optional[int]): Number of pit stops completed so far.
         m_pit_lane_timer_active (Optional[bool]): Whether pit-lane elapsed timer is active.
         m_pit_lane_timer_ms (Optional[int]): Elapsed time in pit lane in milliseconds.
-        m_pit_stop_timer_ms (Optional[int]): Elapsed time in current pit stop in milliseconds.
-        m_pit_stop_should_serve_pen (Optional[bool]): Whether a penalty should be served on this stop.
     """
-    m_pit_status: Optional[LapData.PitStatus] = None
     m_num_stops: Optional[int] = None
     m_pit_lane_timer_active: Optional[bool] = None
     m_pit_lane_timer_ms: Optional[int] = None
-    m_pit_stop_timer_ms: Optional[int] = None
-    m_pit_stop_should_serve_pen: Optional[bool] = None
 
     def toJSON(self) -> Dict[str, Any]:
         """Get the JSON representation of the PitInfo object."""
         return {
-            "pit-status": str(self.m_pit_status),
-            "num-stops": self.m_num_stops,
             "pit-lane-timer-active": self.m_pit_lane_timer_active,
             "pit-lane-timer-ms": self.m_pit_lane_timer_ms,
-            "pit-stop-timer-ms": self.m_pit_stop_timer_ms,
-            "pit-stop-should-serve-pen": self.m_pit_stop_should_serve_pen
         }

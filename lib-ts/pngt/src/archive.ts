@@ -11,10 +11,11 @@ import {
   UnsupportedVersionError,
 } from "./errors.js";
 
-// The two arrays every lap holds besides its sensors: lap distance in metres, elapsed lap time in milliseconds
-export const MANDATORY_TELEMETRY_KEYS: readonly string[] = ["lap_distance", "lap_time_ms"];
+// The columns every file has, whatever its version: lap distance in metres, elapsed lap time in milliseconds.
+// A file's manifest lists any others, such as frame_id from version 3 on
+export const REQUIRED_COLUMNS: readonly string[] = ["lap_distance", "lap_time_ms"];
 
-export const READABLE_VERSIONS: readonly number[] = [1, 2];
+export const READABLE_VERSIONS: readonly number[] = [1, 2, 3];
 export const CONTENT_LAP_TELEMETRY = "lap_telemetry";
 export const CONTENT_SESSION_DATA = "session_data";
 export const MANIFEST_ENTRY = "manifest.json";

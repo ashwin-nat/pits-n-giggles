@@ -45,6 +45,7 @@ class CollapsibleGroup(QWidget):
         super().__init__(parent)
         self._icon_map = icon_map
         self._is_collapsed = False
+        self._is_header_only = False
 
         outer_layout = QVBoxLayout(self)
         outer_layout.setContentsMargins(0, 4, 0, 4)
@@ -95,6 +96,7 @@ class CollapsibleGroup(QWidget):
         header.mousePressEvent = self._on_header_clicked
 
         outer_layout.addWidget(header)
+        self._header = header
 
         self._content_wrapper = QWidget()
         self._content_wrapper.setObjectName("collapsibleGroupBody")
@@ -118,7 +120,20 @@ class CollapsibleGroup(QWidget):
     def content_layout(self) -> QVBoxLayout:
         return self._content_layout
 
+    def set_header_only(self) -> None:
+        """Drop the body and caret, for a group with nothing to list. It can no longer be expanded."""
+        self._is_header_only = True
+        self._content_wrapper.hide()
+        # Keep the caret's space, so header extras stay aligned with the other groups
+        policy = self._toggle_label.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self._toggle_label.setSizePolicy(policy)
+        self._toggle_label.hide()
+        self._header.unsetCursor()
+
     def set_collapsed(self, collapsed: bool) -> None:
+        if self._is_header_only:
+            return
         self._is_collapsed = collapsed
         self._content_wrapper.setVisible(not collapsed)
         self._update_icon()

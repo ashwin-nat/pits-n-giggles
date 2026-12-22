@@ -29,8 +29,9 @@ One record per change of lap number or driver status, for each traced car (the p
 overall frame, the frame, lap distance, lap time, pit status, and the latest fuel, MGU-K harvest this lap, average
 tyre wear and fitted set. A fitted set change, the key events (flashback, session start/end, lights, chequered
 flag, retirement), a session UID change (menu packets on UID 0 aside), a rewind (the frame goes back while the
-overall frame carries on), a restart (both go back to 0) and the first FINAL_CLASSIFICATION on each UID come in
-between. Printed as a table, or with --json as one JSON object per line.
+overall frame carries on), a restart (both go back to 0), a lap timer going back on the same lap number (a
+flashback, or a lap restarted in time trial) and the first FINAL_CLASSIFICATION on each UID come in between.
+Printed as a table, or with --json as one JSON object per line.
 
 --around prints every packet within --window seconds of that session time instead, in capture order, with the
 traced cars' values from each packet. A session time seen twice (a flashback) shows both passes.
@@ -42,6 +43,7 @@ import argparse
 import json
 import logging
 import math
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -71,6 +73,7 @@ class CarState:
     wear: Optional[float] = None
     fitted: Optional[int] = None
     lap_key: Optional[Tuple[int, str]] = None
+    lap_progress: Optional[Tuple[int, int, float]] = None    # lap, lap time in ms, lap distance
     position: Optional[Tuple[float, float, float]] = None
 
 
@@ -104,18 +107,24 @@ class FrameTracker:
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
 
-def _player_car(header: PacketHeader) -> int:
-    """The player's car index from header. Raises ValueError for a recording with no player car (spectating)."""
-    if header.m_playerCarIndex == 255:
+def player_car(file_name: str) -> int:
+    """The player's car index in file_name. Raises ValueError for a recording with no player car (spectating)."""
+    # The most common: a file can start with menu packets or another session's, which carry a different index
+    counts = Counter(PacketHeader(raw[:PacketHeader.PACKET_LEN]).m_playerCarIndex
+                     for _, raw in F1PacketCapture(file_name=file_name).getPackets()
+                     if len(raw) >= PacketHeader.PACKET_LEN)
+    if not counts:
+        raise ValueError("No packets in the recording")
+    car = counts.most_common(1)[0][0]
+    if car == 255:
         raise ValueError("No player car (spectating). Pass --car N")
-    return header.m_playerCarIndex
+    return car
 
 
 def trace(file_name: str, cars: List[int], all_events: bool, jump_m: Optional[float] = None) -> List[Dict[str, Any]]:
-    """The timeline records for cars (empty: the player) in file_name. Each has a "kind": "info", "event",
-    "session_uid", "rewind", "restart", "final_classification", "tyre_sets", "lap" or, with jump_m, "jump" (a car's
-    MOTION position moved more than jump_m metres since its previous one). Raises ValueError if cars is empty and
-    the recording has no player car (spectating)."""
+    """The timeline records for cars in file_name. Each has a "kind": "info", "event", "session_uid", "rewind",
+    "restart", "final_classification", "tyre_sets", "lap", "timer_back" (the lap timer went back on the same lap
+    number) or, with jump_m, "jump" (a car's MOTION position moved more than jump_m metres since its previous one)."""
     factory = PacketParserFactory(set(F1PacketType), logging.getLogger("pcap_trace"))
     states: Dict[int, CarState] = {car: CarState() for car in cars}
     records: List[Dict[str, Any]] = []
@@ -129,10 +138,8 @@ def trace(file_name: str, cars: List[int], all_events: bool, jump_m: Optional[fl
         if packet is None:
             continue
         header = packet.m_header
-        if not states:
-            player = _player_car(header)
-            states[player] = CarState()
-            records.append({"kind": "info", "packet_format": header.m_packetFormat, "player_car": player})
+        if not records:
+            records.append({"kind": "info", "packet_format": header.m_packetFormat, "cars": cars})
         frames = {"overall_frame": header.m_overallFrameIdentifier, "frame": header.m_frameIdentifier}
         if header.m_sessionUID not in (0, session_uid):
             records.append({"kind": "session_uid", **frames, "from": session_uid, "to": header.m_sessionUID,
@@ -196,12 +203,19 @@ def _apply(packet: F1PacketBase, states: Dict[int, CarState], all_events: bool, 
                                 "fuel": state.fuel, "mguk_mj": state.mguk_mj, "wear": state.wear,
                                 "fitted": state.fitted})
                 state.lap_key = key
+            progress = (lap.m_currentLapNum, lap.m_currentLapTimeInMS, round(lap.m_lapDistance, 1))
+            if state.lap_progress is not None and progress[0] == state.lap_progress[0] and \
+                    progress[1] < state.lap_progress[1]:
+                records.append({"kind": "timer_back", **frames, "car": car, "lap": progress[0],
+                                "session_time": round(header.m_sessionTime, 3),
+                                "lap_time_ms_from": state.lap_progress[1], "lap_time_ms_to": progress[1],
+                                "distance_from": state.lap_progress[2], "distance_to": progress[2]})
+            state.lap_progress = progress
 
 
 def find_lap_time(file_name: str, cars: List[int], lap: int, lap_time_ms: int) -> List[Dict[str, Any]]:
-    """A "lap_time" record for each time one of cars (empty: the player) reached lap_time_ms on lap, with the
-    session time, frames and lap distance of that LAP_DATA. A flashback past that point gives a second record.
-    Raises ValueError as trace() does."""
+    """A "lap_time" record for each time one of cars reached lap_time_ms on lap, with the session time, frames and
+    lap distance of that LAP_DATA. A flashback past that point gives a second record."""
     factory = PacketParserFactory({F1PacketType.LAP_DATA}, logging.getLogger("pcap_trace"))
     records: List[Dict[str, Any]] = []
     last: Dict[int, Tuple[int, int]] = {}      # car -> (lap, lap time) of its previous LAP_DATA
@@ -211,8 +225,6 @@ def find_lap_time(file_name: str, cars: List[int], lap: int, lap_time_ms: int) -
         if packet is None:
             continue
         header = packet.m_header
-        if not cars:
-            cars = [_player_car(header)]
         for car in cars:
             lap_data = packet.m_lapData[car]
             now = (lap_data.m_currentLapNum, lap_data.m_currentLapTimeInMS)
@@ -232,7 +244,7 @@ def find_lap_time(file_name: str, cars: List[int], lap: int, lap_time_ms: int) -
 def packets_around(file_name: str, cars: List[int], times: List[float], window: float) -> List[Dict[str, Any]]:
     """A "packet" record for every packet within window seconds of any of the session times, in capture order.
     Each carries the capture index, session time, frames, packet type and, under "cars", the values that packet
-    holds for each of cars (empty: the player). Raises ValueError as trace() does."""
+    holds for each of cars."""
     factory = PacketParserFactory(set(F1PacketType), logging.getLogger("pcap_trace"))
     records: List[Dict[str, Any]] = []
     for index, (_, raw) in enumerate(F1PacketCapture(file_name=file_name).getPackets()):
@@ -240,8 +252,6 @@ def packets_around(file_name: str, cars: List[int], times: List[float], window: 
         if packet is None:
             continue
         header = packet.m_header
-        if not cars:
-            cars = [_player_car(header)]
         if all(abs(header.m_sessionTime - time) > window for time in times):
             continue
         values = {car: car_values for car in cars if (car_values := _car_values(packet, car))}
@@ -304,6 +314,10 @@ def as_table_line(record: Dict[str, Any]) -> str:
     if record["kind"] == "jump":
         return (f"{frames}  car {record['car']:>2} JUMP {record['moved_m']} m at session time "
                 f"{record['session_time']}: {record['from']} -> {record['to']}")
+    if record["kind"] == "timer_back":
+        return (f"{frames}  car {record['car']:>2} TIMER BACK on lap {record['lap']} at session time "
+                f"{record['session_time']}: t={record['lap_time_ms_from']} d={record['distance_from']} -> "
+                f"t={record['lap_time_ms_to']} d={record['distance_to']}")
     if record["kind"] == "final_classification":
         return f"{frames}  FINAL_CLASSIFICATION on UID {record['session_uid']}"
     if record["kind"] == "tyre_sets":
@@ -341,13 +355,14 @@ def main() -> None:
         parser.error("--jumps adds to the timeline, not to --around or --at-lap")
 
     try:
+        cars = args.car or [player_car(args.file_name)]
         if args.at_lap is not None:
-            records = find_lap_time(args.file_name, args.car, args.at_lap, round(args.lap_time * 1000))
-            records += packets_around(args.file_name, args.car, [r["session_time"] for r in records], args.window)
+            records = find_lap_time(args.file_name, cars, args.at_lap, round(args.lap_time * 1000))
+            records += packets_around(args.file_name, cars, [r["session_time"] for r in records], args.window)
         elif args.around is not None:
-            records = packets_around(args.file_name, args.car, [args.around], args.window)
+            records = packets_around(args.file_name, cars, [args.around], args.window)
         else:
-            records = trace(args.file_name, args.car, args.all_events, args.jumps)
+            records = trace(args.file_name, cars, args.all_events, args.jumps)
     except ValueError as error:
         parser.error(str(error))
     if args.json:

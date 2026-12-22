@@ -1,0 +1,5 @@
+{
+  "description": "A v3 manifest whose `mandatory_channels` lacks `lap_distance`",
+  "error": "InvalidManifestError",
+  "at": "open"
+}

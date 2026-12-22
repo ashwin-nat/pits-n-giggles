@@ -260,6 +260,8 @@ class F1TelemetryHandler:
         self.m_capture_settings.post_fp_data_autosave = settings.post_fp_data_autosave
         self.m_capture_settings.post_tt_data_autosave = settings.post_tt_data_autosave
         self.m_capture_settings.just_in_case_autosave = settings.just_in_case_autosave
+        # Read per save, so a save already in flight keeps the format it started with
+        self.m_capture_settings.unified_save_format = settings.unified_save_format
 
     def set_udp_forwarder(self, forwarder: AsyncUDPForwarder) -> None:
         """Wire the forwarder instance created by setupForwarder into this handler.
@@ -360,6 +362,8 @@ class F1TelemetryHandler:
             Args:
                 packet: The parsed packet, of any type the manager is set up to dispatch.
             """
+            self.m_session_state_ref.m_overall_frame = packet.m_header.m_overallFrameIdentifier
+            self.m_session_state_ref.setSessionTime(packet.m_header.m_sessionTime)
             new_uid = packet.m_header.m_sessionUID
             old_uid = self.m_last_session_uid
             if new_uid == 0:
@@ -514,7 +518,7 @@ class F1TelemetryHandler:
             # and an untracked task would just be killed mid-write with no error, no
             # log, and no file. JSON and lap telemetry are independent decisions and independent
             # tasks -- one being off/slow/failing must not affect the other.
-            if self.m_capture_settings.unified_save_format:
+            if self.unified_save_enabled:
                 self.startUnifiedSave(
                     SaveReason.AUTO,
                     include_session_data=self._shouldSaveJsonData(),
@@ -799,7 +803,7 @@ class F1TelemetryHandler:
 
     @property
     def unified_save_enabled(self) -> bool:
-        """Whether saves go into one container (Capture.unified_save_format). Needs a restart to change."""
+        """Whether saves go into one container (Capture.unified_save_format)."""
         return self.m_capture_settings.unified_save_format
 
     def startUnifiedSave(

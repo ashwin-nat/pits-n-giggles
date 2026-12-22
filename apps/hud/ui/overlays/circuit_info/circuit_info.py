@@ -31,7 +31,7 @@ from lib.logger import PngLogger
 from lib.track_segments_classifier import (ComplexCornerSegmentInfo,
                                     CornerSegmentInfo, TrackSegmentsDatabase)
 
-from ....common import get_ref_row
+from ....common import get_ref_row, is_tt_session
 from ...hf_types import HudOverlayData
 from ..base.base_overlay import BaseOverlay
 from ..base.overlay_settings import OverlaySetting, Slider, Toggle
@@ -56,6 +56,7 @@ class CircuitInfoOverlay(BaseOverlay):
     RED_SECTOR_COLOUR = "#dc3545"
     PURPLE_SECTOR_COLOUR = "#9b30ff"
     NA_SECTOR_COLOUR = "#888888"
+    DEFAULT_SECTOR_STATUS = [F1Utils.SECTOR_STATUS_NA] * 3
 
     def __init__(self, settings: PngSettings, logger: PngLogger) -> None:
         self.circuit_info_length = settings.HUD.circuit_info_length
@@ -110,14 +111,16 @@ class CircuitInfoOverlay(BaseOverlay):
             if session_type == "None":
                 return
 
-            ref_row = get_ref_row(data)
-            if not ref_row:
-                return
+            if is_tt_session(session_type):
+                # No table entries in time trial. tt-data is empty until the player's data comes in
+                tt_data = data["tt-data"]
+                sectors = tt_data["current-lap-info"]["sector-status"] if tt_data else self.DEFAULT_SECTOR_STATUS
+            else:
+                ref_row = get_ref_row(data)
+                if not ref_row:
+                    return
+                sectors = ref_row["lap-info"]["curr-lap"]["sector-status"]
 
-            lap_info = ref_row["lap-info"]
-            curr_lap = lap_info["curr-lap"]
-
-            sectors = curr_lap["sector-status"]
             # Ignore the final sector which will never be "completed" in the current lap
             for i, sector in enumerate(sectors[:-1]):
                 sector_num = i + 1

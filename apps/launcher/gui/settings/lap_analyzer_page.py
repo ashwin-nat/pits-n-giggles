@@ -32,8 +32,9 @@ from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QToolButton,
                                QVBoxLayout, QWidget)
 
-from lib.config import (SENSOR_GROUP_INFO, LapAnalyzerSensorSettings,
-                        SensorGroup, SensorPreset)
+from lib.config import (SENSOR_GROUP_BYTES_PER_SAMPLE, SENSOR_GROUP_INFO,
+                        LapAnalyzerSensorSettings, SensorGroup,
+                        SensorPreset)
 
 from .collapsible_group import HeaderCollapsibleGroup
 
@@ -45,11 +46,9 @@ if TYPE_CHECKING:
 SAMPLE_RATE_HZ = 60
 SESSION_SECONDS = 45 * 60
 FULL_GRID_CARS = 22
-BYTES_PER_RAW_SAMPLE = 4  # float32
-MANDATORY_CHANNELS = 2  # lap distance and lap time
 
-# Assume every sensor compresses similarly for simplicity. This is the number arrived at by checking a few pngt files
-COMPRESSION_RATIO = 3.75
+# Lap distance, lap time and frame ID, in every file. A sensor is sized by its group (SENSOR_GROUP_BYTES_PER_SAMPLE)
+MANDATORY_BYTES_PER_SAMPLE = 0.95
 
 PUBLIC_ONLY_TOOLTIP = ("Public only: other drivers' values read zero if their in-game telemetry is set to "
                        "Restricted. Your own car is always recorded.")
@@ -69,7 +68,7 @@ _PARTIAL_INDICATOR_STYLE = (
 # Read once here, because pylint can't see through pydantic's model_fields at every use
 _SENSOR_FIELDS: Dict[str, FieldInfo] = dict(LapAnalyzerSensorSettings.model_fields)
 
-# Sensors whose schema "ui.visible" is false are still recorded, just not shown
+# Sensors whose schema "ui.visible" is false get no row of their own
 _VISIBLE_SENSOR_FIELDS: List[str] = [
     name for name, info in _SENSOR_FIELDS.items()
     if (info.json_schema_extra or {}).get("ui", {}).get("visible", True)
@@ -81,10 +80,14 @@ def _sensor_meta(field: str) -> Dict[str, Any]:
 def _format_size(num_bytes: float) -> str:
     return f"~{num_bytes / 1_000_000:.1f} MB"
 
+def _sensor_group_str(field: str) -> str:
+    return _sensor_meta(field)["group"]
+
 def estimate_bytes_per_car(enabled_fields: List[str]) -> float:
     """Estimated .pngt size of one car's session, given the enabled sensor fields."""
-    raw_per_sample = (MANDATORY_CHANNELS + len(enabled_fields)) * BYTES_PER_RAW_SAMPLE
-    return raw_per_sample / COMPRESSION_RATIO * SAMPLE_RATE_HZ * SESSION_SECONDS
+    per_sample = MANDATORY_BYTES_PER_SAMPLE + sum(
+        SENSOR_GROUP_BYTES_PER_SAMPLE[SensorGroup(_sensor_group_str(f))] for f in enabled_fields)
+    return per_sample * SAMPLE_RATE_HZ * SESSION_SECONDS
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -192,8 +195,8 @@ class LapAnalyzerPage(QWidget):
 
     @staticmethod
     def _sensor_groups() -> List[SensorGroup]:
-        """The groups with at least one visible sensor, alphabetical"""
-        return sorted({SensorGroup(_sensor_meta(f)["group"]) for f in _VISIBLE_SENSOR_FIELDS},
+        """All sensor groups, alphabetical"""
+        return sorted({SensorGroup(_sensor_meta(f)["group"]) for f in _SENSOR_FIELDS},
                       key=lambda g: g.value)
 
     def _build_general_group(self, category_model: BaseModel) -> HeaderCollapsibleGroup:
@@ -282,8 +285,10 @@ class LapAnalyzerPage(QWidget):
         return scroll
 
     def _build_sensor_group(self, group: SensorGroup) -> HeaderCollapsibleGroup:
-        fields = sorted((f for f in _VISIBLE_SENSOR_FIELDS if _sensor_meta(f)["group"] == group.value),
-                        key=lambda f: _SENSOR_FIELDS[f].description)
+        members = [f for f in _SENSOR_FIELDS if _sensor_meta(f)["group"] == group.value]
+        visible = [f for f in members if f in _VISIBLE_SENSOR_FIELDS]
+        # With no visible sensor, the group checkbox is the only control, so it drives the hidden ones
+        fields = sorted(visible or members, key=lambda f: _SENSOR_FIELDS[f].description)
         restricted = [bool(_sensor_meta(f)["restricted"]) for f in fields]
 
         header_extra = QWidget()
@@ -303,21 +308,29 @@ class LapAnalyzerPage(QWidget):
 
         container = HeaderCollapsibleGroup(group.value, self._icons, header_extra=header_extra, parent=self)
         self._group_boxes[group.value] = (group_checkbox, fields)
-        for field in fields:
-            container.content_layout.addWidget(self._build_sensor_leaf(field))
+        if visible:
+            for field in fields:
+                container.content_layout.addWidget(self._build_sensor_leaf(field))
+        else:
+            for field in fields:
+                self._build_sensor_checkbox(field).hide()
+            container.set_header_only()
         return container
 
-    def _build_sensor_leaf(self, field: str) -> QWidget:
-        field_info = _SENSOR_FIELDS[field]
-        meta = _sensor_meta(field)
+    def _build_sensor_checkbox(self, field: str) -> QCheckBox:
         field_path = f"{self._category_name}.Sensors.{field}"
-        description = field_info.description or field
-
-        checkbox = QCheckBox()
+        checkbox = QCheckBox(self)
         checkbox.setChecked(bool(getattr(self._settings.Sensors, field)))
         checkbox.toggled.connect(lambda checked, p=field_path: self._settings_window._on_field_changed(p, checked))
         self._settings_window.field_widgets[field_path] = checkbox
         self._leaf_checkboxes[field] = checkbox
+        return checkbox
+
+    def _build_sensor_leaf(self, field: str) -> QWidget:
+        field_info = _SENSOR_FIELDS[field]
+        meta = _sensor_meta(field)
+        description = field_info.description or field
+        checkbox = self._build_sensor_checkbox(field)
 
         label = QLabel(description)
         label.setFont(QFont("Roboto", 10))

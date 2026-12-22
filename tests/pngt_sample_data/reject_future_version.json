@@ -1,5 +1,5 @@
 {
-  "description": "Header version 3, which no reader supports yet",
+  "description": "Header version 4, which no reader supports yet",
   "error": "UnsupportedVersionError",
   "at": "open"
 }

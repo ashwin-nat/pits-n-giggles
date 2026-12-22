@@ -37,12 +37,12 @@ import allure
 import pytest
 
 from apps.backend.state_mgmt_layer import SessionState
-from lib.f1_types import SessionType24
+from lib.f1_types import SessionType24, TrackID
 from lib.f1_types.packet_2_lap_data import LapData
 
-from .harness import (ALL_SESSIONS, FLYING, FP, GARAGE, IN_LAP, ON_TRACK, OUT_LAP,
-                      QUALI, RACE, TT, PlayerCar, leaving_garage_status,
-                      racing_status, title)
+from .harness import (ALL_SESSIONS, FLYING, FP, GARAGE, IN_LAP, LAP_TRACK_LENGTHS,
+                      ON_TRACK, OUT_LAP, QUALI, RACE, TT, PlayerCar,
+                      leaving_garage_status, racing_status, title)
 from .packet_helpers import ALL_FORMATS, FIRST_SOFT_IDX, classified
 
 # ------------------------- CONSTANTS ----------------------------------------------------------------------------------
@@ -110,21 +110,48 @@ async def test_flying_lap_spawn_waits_for_the_line(player_car: PlayerCar, sessio
     await player_car.drive(FLYING, 2, 0.6)
     assert player_car.completed_laps() == {1: [0.6, 2900.0, 5800.0]}
 
+
+@allure.story("Out lap to flying lap")
+@pytest.mark.parametrize("session", [FP, QUALI])
+@pytest.mark.parametrize("status", [FLYING, IN_LAP])
+@title("A lap whose timer resets a few frames after the line is recorded, {status}")
+async def test_flying_lap_timer_resets_after_the_line(player_car: PlayerCar, session: SessionType24,
+                                                      status: LapData.DriverStatus) -> None:
+    """Practice or quali online, as in f1_26_mp_fp_baku_short (car 8, lap 1, overall frames 14622 to 14626). Another
+    car's lap timer runs through its out lap. The status flips to FLYING_LAP at 1.1 m with the timer at 249010 ms, and
+    the timer only resets four frames later, at 7.2 m. The car then finishes the lap. The status can also go straight
+    to IN_LAP (f1_25_mp_coop_quali_australia, car 5, lap 2, overall frame 40207).
+
+    Expected: the stored lap holds the samples from the reset on, and nothing before it."""
+    await player_car.session(session)
+    await player_car.drive_timed(OUT_LAP, 1, (-2900.0, 180_000), (-1.2, 248_990))
+    await player_car.drive_timed(status, 1, (1.1, 249_010), (5.7, 249_060))
+    await player_car.drive_timed(status, 1, (7.2, 16), (1500.0, 30_000), (3300.0, 60_000))
+    await player_car.drive_timed(status, 2, (7.5, 16))
+
+    assert player_car.completed_laps() == {1: [7.2, 1500.0, 3300.0]}
+
 # ------------------------- IN LAPS ------------------------------------------------------------------------------------
 
 @allure.story("In laps")
 @pytest.mark.parametrize("session", [FP, QUALI])
-@title("An in lap crossing the line in the pit lane is not a lap start")
-async def test_in_lap_pit_lane_crossing_is_not_a_lap_start(player_car: PlayerCar, session: SessionType24) -> None:
+@pytest.mark.parametrize(("where", "timer_before", "timer_after", "kept"), [
+    ("offline", 98_565, 0, []), ("online", 18_876, 18_926, [0.1, 12.5])], ids=["offline", "online"])
+@title("An in lap crossing the line in the pit lane is not a lap start, {where}")
+async def test_in_lap_pit_lane_crossing_is_not_a_lap_start(
+        player_car: PlayerCar, session: SessionType24, where: str, timer_before: int, timer_after: int,
+        kept: List[float]) -> None:
     """Practice or quali. On an in lap, the pit lane takes the car over the line: lap distance wraps from 5809.8 m to
-    0.1 m with no lap number change.
+    0.1 m with no lap number change. Offline the lap timer goes to 0 there (f1_26_sp_quali_suzuka_multi_run, car 6),
+    online it runs on (f1_25_mp_fp_austria_full_spec, car 6).
 
-    Expected: the in-progress lap keeps its samples up to 5809.8 m. Nothing is stored as a completed lap."""
+    Expected: the in-progress lap keeps its samples up to 5809.8 m, and online the pit lane ones after the line too.
+    Nothing is stored as a completed lap."""
     await player_car.session(session)
-    await player_car.drive(IN_LAP, 2, 3000.0, 5809.8)
-    await player_car.drive(IN_LAP, 2, 0.1)                         # the pit lane crosses the line, same lap number
+    await player_car.drive(IN_LAP, 2, 3000.0, 5809.8, lap_time_ms=timer_before)
+    await player_car.drive(IN_LAP, 2, 0.1, 12.5, lap_time_ms=timer_after)     # the pit lane, same lap number
 
-    assert player_car.in_progress_lap() == (2, [3000.0, 5809.8])
+    assert player_car.in_progress_lap() == (2, [3000.0, 5809.8, *kept])
     assert player_car.completed_laps() == {}
 
 
@@ -152,14 +179,18 @@ async def test_garage_samples_are_not_recorded(player_car: PlayerCar, session: S
     """Practice, quali or time trial. IN_GARAGE packets at the garage spot's lap distances: +228.7 m on frame 0 and
     -5581.2 m after. Then the car leaves: on an out lap, or in time trial straight onto a flying lap.
 
-    Expected: nothing is recorded in the garage. Recording starts with the first out lap sample."""
+    Expected: nothing is recorded in the garage. Recording starts with the first out lap sample, or in time trial at
+    the line, when the lap timer starts."""
     await player_car.session(session)
     await player_car.drive(GARAGE, 1, 228.7, -5581.2)              # positive on frame 0, negative after
     assert player_car.in_progress_lap() is None
     assert player_car.completed_laps() == {}
 
-    await player_car.drive(leaving_garage_status(session), 1, -5542.9)
-    assert player_car.in_progress_lap() == (1, [-5542.9])
+    await player_car.drive(leaving_garage_status(session), 1, -5542.9, lap_time_ms=0)
+    assert player_car.in_progress_lap() == (None if session == TT else (1, [-5542.9]))
+
+    await player_car.drive(FLYING, 1, 0.6)
+    assert player_car.in_progress_lap() == (1, [0.6])
 
 
 @allure.story("Garage")
@@ -332,17 +363,189 @@ async def test_race_pit_stop_is_not_a_lap_start(player_car: PlayerCar, session: 
 @pytest.mark.parametrize("session", [RACE])
 @title("The cool-down lap and garage after the flag keep the last racing lap")
 async def test_race_cool_down_lap_wrap_is_left_alone(player_car: PlayerCar, session: SessionType24) -> None:
-    """Race. After the flag on lap 5, the cool-down lap wraps from 5809.9 m to 1.2 m with no lap change, then the car is
-    put in the garage.
+    """Race. After the flag on lap 5, the cool-down lap wraps from 5809.9 m to 1.2 m with no lap change, the lap timer
+    going to 0, then the car is put in the garage.
 
     Expected: neither the wrap nor the garage drops lap 5's samples. Races skip both lap boundary checks."""
     await player_car.session(session)
-    await player_car.drive(ON_TRACK, 5, 3000.0, 5809.9)
-    await player_car.drive(ON_TRACK, 5, 1.2, 300.0)                # after the flag: wraps without a lap change
+    await player_car.drive(ON_TRACK, 5, 3000.0, 5809.9, lap_time_ms=82_531)
+    await player_car.drive(ON_TRACK, 5, 1.2, 300.0, lap_time_ms=0)  # after the flag: wraps without a lap change
     assert player_car.in_progress_lap() == (5, [3000.0, 5809.9])
 
     await player_car.drive(GARAGE, 5, 228.7)
     assert player_car.in_progress_lap() == (5, [3000.0, 5809.9]), "the garage doesn't discard a race lap"
+
+# ------------------------- SPINS --------------------------------------------------------------------------------------
+
+@allure.story("Spins")
+@pytest.mark.parametrize("session", [FP, QUALI, RACE, TT])
+@title("A car standing still or going backwards is recorded")
+async def test_spin_is_recorded(player_car: PlayerCar, session: SessionType24) -> None:
+    """Practice, quali, race or time trial. On lap 1 the car stops at 1500 m, rolls back to 1450.5 m and drives on to the
+    line, as in f1_26_sp_race_austria_spin_backwards_flashback at Turn 3.
+
+    Expected: lap 1 holds every sample, in the order driven."""
+    await player_car.session(session)
+    status = racing_status(session)
+    distances = [0.6, 1500.0, 1500.0, 1480.2, 1450.5, 1450.5, 1490.0, 1510.0, 3000.0]
+    await player_car.drive(status, 1, *distances)
+    await player_car.drive(status, 2, 0.6)
+
+    assert player_car.completed_laps() == {1: distances}
+
+
+@allure.story("Spins")
+@pytest.mark.parametrize("session", [RACE])
+@title("A car reversing back over the line leaves no samples from behind it")
+async def test_reversing_over_the_line(player_car: PlayerCar, session: SessionType24) -> None:
+    """Race, as in f1_26_sp_race_austria_spin_backwards_flashback at the start of lap 3. The car crosses onto lap 3,
+    stops at 20 m and reverses over the line. Behind it the sim keeps lap 3, but the distance reads the end of the lap
+    and the lap timer 0. The car then drives over the line again, where the timer carries on as if it never stopped.
+
+    Expected: lap 2 is stored once. Lap 3 holds the samples from past the line, the reversing included, and none from
+    behind it."""
+    await player_car.session(session)
+    length = LAP_TRACK_LENGTHS[player_car.track]
+    await player_car.drive(ON_TRACK, 2, 0.6, 3000.0, lap_time_ms=70_000)
+    await player_car.drive(ON_TRACK, 3, 1.0, 20.0, lap_time_ms=2_000)
+    await player_car.drive(ON_TRACK, 3, 20.0, 5.0, lap_time_ms=6_000)
+    await player_car.drive(ON_TRACK, 3, length - 1.0, length - 97.0, length - 2.0, lap_time_ms=0)   # behind the line
+    await player_car.drive(ON_TRACK, 3, 2.0, 25.0, 3000.0, lap_time_ms=18_000)
+
+    assert player_car.completed_laps() == {2: [0.6, 3000.0]}
+    assert player_car.in_progress_lap() == (3, [1.0, 20.0, 20.0, 5.0, 2.0, 25.0, 3000.0])
+
+# ------------------------- TIME TRIAL RESTARTS ------------------------------------------------------------------------
+
+# A restart keeps the lap number, sends no FLASHBACK event and zeroes the lap timer. The car is put back before the
+# line and drives up to it with the timer still at 0.
+
+def _run_up(track: TrackID, lap: int) -> List[float]:
+    """Lap distances from where a restart puts the car back, up to the line: negative on lap 1, and counting up to
+    the track length on later laps."""
+    before_line = [-1415.4, -700.0, -1.5]
+    return before_line if lap == 1 else [LAP_TRACK_LENGTHS[track] + distance for distance in before_line]
+
+
+async def _drive_run_up(player_car: PlayerCar, lap: int) -> None:
+    await player_car.drive_timed(FLYING, lap, *((distance, 0) for distance in _run_up(player_car.track, lap)))
+
+
+@allure.story("Time trial restarts")
+@pytest.mark.parametrize("session", [TT])
+@pytest.mark.parametrize("lap", [1, 5])
+@pytest.mark.parametrize("abandoned", ["early", "late"])
+@title("Lap {lap} restarted {abandoned} holds only the last attempt")
+async def test_time_trial_restart_keeps_only_the_last_attempt(player_car: PlayerCar, session: SessionType24, lap: int,
+                                                              abandoned: str) -> None:
+    """Time trial. The lap is restarted, either 1015.3 m in (f1_25_tt_monza lap 5, overall frame 26250) or close to the
+    end (f1_26_sp_tt_suzuka lap 1, overall frame 10488), then driven to the line. The timer drops to 0 one packet
+    before the car moves. On lap 1 the car is put back at a negative distance, on lap 5 at a positive one near the end
+    of the lap.
+
+    Expected: past the line, the stored lap holds every sample of the second attempt, and nothing from the first one or
+    from the drive up to the line."""
+    length = LAP_TRACK_LENGTHS[player_car.track]
+    first_attempt = [(0.2, 16), (500.0, 9000), (1015.3, 15_499)]
+    if abandoned == "late":
+        first_attempt += [(2000.0, 40_000), (length - 355.0, 91_120)]
+    second_attempt = [(0.1, 16), (480.0, 8700), (1036.2, 15_515), (2500.0, 50_000), (length - 1.2, 81_630)]
+
+    await player_car.session(session)
+    await player_car.drive_timed(FLYING, lap, *first_attempt)
+    with allure.step("Restart"):
+        await player_car.drive_timed(FLYING, lap, (first_attempt[-1][0] + 0.1, 0))
+        await _drive_run_up(player_car, lap)
+    await player_car.drive_timed(FLYING, lap, *second_attempt)
+    await player_car.drive_timed(FLYING, lap + 1, (0.6, 16))
+
+    completed = player_car.completed_laps()
+    assert set(completed) == {lap}
+    assert [distance for distance in completed[lap] if distance >= 0] == [distance for distance, _ in second_attempt]
+
+
+@allure.story("Time trial restarts")
+@pytest.mark.parametrize("session", [TT])
+@title("A lap restarted again before the line holds only the last attempt")
+async def test_time_trial_restart_before_the_line(player_car: PlayerCar, session: SessionType24) -> None:
+    """Time trial, f1_25_tt_monza lap 2 (overall frames 7675, 8322 and 8996). The lap is restarted 998 m in, then twice
+    more on the way back to the line, with the timer still at 0 each time.
+
+    Expected: lap 2 holds only the attempt that was driven to the line."""
+    length = LAP_TRACK_LENGTHS[player_car.track]
+    last_attempt = [(0.1, 16), (480.0, 8700), (1030.5, 15_682), (2500.0, 50_000), (length - 1.3, 82_359)]
+
+    await player_car.session(session)
+    await player_car.drive_timed(FLYING, 2, (0.6, 0), (500.0, 9000), (997.9, 15_666))
+    with allure.step("Restart, then twice more before the line"):
+        await player_car.drive_timed(FLYING, 2, (997.9, 0))
+        for _ in range(3):
+            await _drive_run_up(player_car, 2)
+    await player_car.drive_timed(FLYING, 2, *last_attempt)
+    await player_car.drive_timed(FLYING, 3, (0.6, 16))
+
+    assert player_car.completed_laps() == {2: [round(distance, 1) for distance, _ in last_attempt]}
+
+
+@allure.story("Time trial restarts")
+@pytest.mark.parametrize("session", [TT])
+@pytest.mark.parametrize("lap", [1, 5])
+@title("Lap {lap} has nothing recorded past the line on the way back to it after a restart")
+async def test_time_trial_restart_leaves_no_samples_on_the_run_up(player_car: PlayerCar, session: SessionType24,
+                                                                  lap: int) -> None:
+    """Time trial. The lap is restarted 1015.3 m in, and the car is driving up to the line again. A save made now
+    includes the lap in progress.
+
+    Expected: no sample of the lap is past the line, as the new attempt hasn't started and the old one is abandoned.
+    Samples at a negative distance may be kept: they are known to be from before the line."""
+    await player_car.session(session)
+    await player_car.drive_timed(FLYING, lap, (0.2, 16), (500.0, 9000), (1015.3, 15_499))
+    with allure.step("Restart"):
+        await player_car.drive_timed(FLYING, lap, (1015.4, 0))
+        await _drive_run_up(player_car, lap)
+
+    in_progress = player_car.in_progress_lap()
+    assert in_progress is None or [distance for distance in in_progress[1] if distance >= 0] == []
+
+
+@allure.story("Time trial restarts")
+@pytest.mark.parametrize("session", [TT])
+@title("A finished lap is kept when the next one starts with the timer at 0")
+async def test_time_trial_lap_starting_at_zero_is_not_a_restart(player_car: PlayerCar, session: SessionType24) -> None:
+    """Time trial, f1_25_tt_monza (overall frame 6734). The car finishes lap 1. The packet that crosses the line has lap
+    number 2 and the timer at 0, as on 10 of the 23 crossings in the time trial recordings. Lap 2 is then driven and
+    finished the same way.
+
+    Expected: both laps are stored whole. The sample with the timer at 0 may be left out, so lap 2 is checked from the
+    one after it."""
+    end = round(LAP_TRACK_LENGTHS[player_car.track] - 0.7, 1)
+    await player_car.session(session)
+    await player_car.drive_timed(FLYING, 1, (0.2, 16), (2500.0, 50_000), (end, 82_338))
+    await player_car.drive_timed(FLYING, 2, (0.6, 0), (2.0, 16), (2500.0, 50_000), (end, 82_359))
+    await player_car.drive_timed(FLYING, 3, (0.6, 0))
+
+    completed = player_car.completed_laps()
+    assert set(completed) == {1, 2}
+    assert completed[1] == [0.2, 2500.0, end]
+    assert [distance for distance in completed[2] if distance != 0.6] == [2.0, 2500.0, end]
+
+
+@allure.story("Time trial restarts")
+@pytest.mark.parametrize("session", [TT])
+@title("A lap timer that dips a few ms is not a restart")
+async def test_time_trial_timer_dip_is_not_a_restart(player_car: PlayerCar, session: SessionType24) -> None:
+    """Time trial, f1_25_tt_monza lap 3 (overall frame 16791). Mid-lap, the timer goes from 26949 ms back to 26942 ms
+    while the car drives on.
+
+    Expected: the lap is stored with the samples from both sides of the dip."""
+    end = LAP_TRACK_LENGTHS[player_car.track] - 1.2
+    await player_car.session(session)
+    await player_car.drive_timed(FLYING, 3, (0.1, 16), (1897.0, 26_949), (1898.5, 26_942), (1901.5, 26_982),
+                                 (end, 82_614))
+    await player_car.drive_timed(FLYING, 4, (1.1, 16))
+
+    stored = player_car.completed_laps()[3]
+    assert [distance for distance in (0.1, 1897.0, 1901.5, round(end, 1)) if distance not in stored] == []
 
 # ------------------------- STANDING STARTS ----------------------------------------------------------------------------
 
@@ -415,11 +618,19 @@ class SensorSource(NamedTuple):
     value: float
 
 
+def _ers_lap_totals(car: PlayerCar) -> Awaitable[None]:
+    return car.car_status(fuel=10.0, deployed_mj=1.5, mguk_mj=0.75, mguh_mj=0.25)
+
+
 # Looked up by recorded key, one sensor per source: a lambda param would show in Allure with a changing address
 SENSOR_SOURCES: Dict[str, SensorSource] = {
     "speed": SensorSource(lambda car: car.speed(283), 283),                                # CAR_TELEMETRY copy
     "tyre_wear.fl": SensorSource(lambda car: car.car_damage(12.5), 12.5),                  # CAR_DAMAGE, tyre info
     "ers.store_energy": SensorSource(lambda car: car.car_status(fuel=10.0, ers_store_mj=2.0), 50.0),  # % of 4 MJ
+    # CAR_STATUS copy: three fields of one packet, distinct values as for MOTION below
+    "ers.deployed_j": SensorSource(_ers_lap_totals, 1_500_000.0),
+    "ers.harvested_mguk_j": SensorSource(_ers_lap_totals, 750_000.0),
+    "ers.harvested_mguh_j": SensorSource(_ers_lap_totals, 250_000.0),
     # MOTION copies: four fields of one packet, each a distinct value so a swapped field fails
     "motion.position.x": SensorSource(lambda car: car.position(10.5, 2.25, -30.75, 0.5), 10.5),
     "motion.position.y": SensorSource(lambda car: car.position(10.5, 2.25, -30.75, 0.5), 2.25),
@@ -435,8 +646,8 @@ SENSOR_SOURCES: Dict[str, SensorSource] = {
 async def test_sensor_has_no_value_before_its_packet(player_car: PlayerCar, session: SessionType24,
                                                      sensor: str) -> None:
     """Any session type, every sensor on. A sample at 100 m before the sensor's packet has arrived, then the packet
-    (speed 283 km/h, front left wear 12.5 %, ERS store 2 MJ, or world x, y, z 10.5, 2.25,
-    -30.75 m and yaw 0.5 rad), then a sample at 200 m.
+    (speed 283 km/h, front left wear 12.5 %, ERS store 2 MJ, ERS deployed 1.5 MJ, MGU-K 0.75 MJ
+    and MGU-H 0.25 MJ this lap, or world x, y, z 10.5, 2.25, -30.75 m and yaw 0.5 rad), then a sample at 200 m.
 
     Expected: the first sample holds NaN, the recorder's value for a missing reading, not 0. The second holds the
     packet's value."""

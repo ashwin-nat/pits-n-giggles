@@ -51,9 +51,20 @@ class SensorGroup(str, Enum):
 
 # Optional group tooltips. A group without an entry gets no tooltip.
 SENSOR_GROUP_INFO: Dict[SensorGroup, str] = {
-    SensorGroup.ERS: "Energy recovery system state: deploy mode and battery charge",
+    SensorGroup.ERS: "Energy recovery system: deploy mode, battery charge, and energy used and recovered per lap",
     SensorGroup.TYRE_STATUS: "Per-tyre temperatures and pressure, and the surface under each wheel",
     SensorGroup.MOTION: "Car world position and heading (yaw)",
+}
+
+# Average compressed .pngt bytes per sample of a sensor in each group, from race recordings. Feeds the launcher's
+# size estimate, so every group needs an entry
+SENSOR_GROUP_BYTES_PER_SAMPLE: Dict[SensorGroup, float] = {
+    SensorGroup.DRIVER_INPUTS: 0.5,
+    SensorGroup.CAR_STATE: 0.5,
+    SensorGroup.ERS: 0.12,
+    SensorGroup.TYRE_WEAR: 0.1,
+    SensorGroup.MOTION: 0.95,
+    SensorGroup.TYRE_STATUS: 0.07,
 }
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
@@ -123,6 +134,18 @@ class LapAnalyzerSensorSettings(ConfigDiffMixin, BaseModel):
         label="ERS Store Percentage", group=SensorGroup.ERS, restricted=True,
         presets={SensorPreset.DEFAULT, SensorPreset.ADVANCED, SensorPreset.ALL},
         info="ERS battery charge as a percentage of capacity (4 MJ)")
+    ers_deployed_j: bool = sensor_field(
+        label="ERS Deployed (J)", group=SensorGroup.ERS, restricted=True,
+        presets={SensorPreset.ADVANCED, SensorPreset.ALL},
+        info="Energy deployed so far this lap, in joules")
+    ers_harvested_mguk_j: bool = sensor_field(
+        label="ERS Harvested MGU-K (J)", group=SensorGroup.ERS, restricted=True,
+        presets={SensorPreset.ADVANCED, SensorPreset.ALL},
+        info="Energy harvested by MGU-K so far this lap, in joules")
+    ers_harvested_mguh_j: bool = sensor_field(
+        label="ERS Harvested MGU-H (J)", group=SensorGroup.ERS, restricted=True,
+        presets={SensorPreset.ADVANCED, SensorPreset.ALL},
+        info="Energy harvested by MGU-H so far this lap, in joules (zero on 2026 cars)")
 
     # Tyre wear
     tyre_wear_fl: bool = sensor_field(
@@ -211,20 +234,20 @@ class LapAnalyzerSensorSettings(ConfigDiffMixin, BaseModel):
     # Motion
     motion_pos_x: bool = sensor_field(
         label="Position X", group=SensorGroup.MOTION, restricted=False,
-        presets={SensorPreset.POSITION, SensorPreset.ALL},
-        info="World space X position in metres", visible=True)
+        presets={SensorPreset.DEFAULT, SensorPreset.ADVANCED, SensorPreset.POSITION, SensorPreset.ALL},
+        info="World space X position in metres", visible=False)
     motion_pos_y: bool = sensor_field(
         label="Position Y", group=SensorGroup.MOTION, restricted=False,
         presets={SensorPreset.POSITION, SensorPreset.ALL},
-        info="World space Y position in metres", visible=True)
+        info="World space Y position in metres", visible=False)
     motion_pos_z: bool = sensor_field(
         label="Position Z", group=SensorGroup.MOTION, restricted=False,
-        presets={SensorPreset.POSITION, SensorPreset.ALL},
-        info="World space Z position in metres", visible=True)
+        presets={SensorPreset.DEFAULT, SensorPreset.ADVANCED, SensorPreset.POSITION, SensorPreset.ALL},
+        info="World space Z position in metres", visible=False)
     motion_yaw: bool = sensor_field(
         label="Yaw", group=SensorGroup.MOTION, restricted=False,
-        presets={SensorPreset.POSITION, SensorPreset.ALL},
-        info="Yaw angle in radians", visible=True)
+        presets={SensorPreset.DEFAULT, SensorPreset.ADVANCED, SensorPreset.POSITION, SensorPreset.ALL},
+        info="Yaw angle in radians", visible=False)
 
 class LapAnalyzerSettings(ConfigDiffMixin, BaseModel):
 

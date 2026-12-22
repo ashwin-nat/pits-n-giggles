@@ -3,6 +3,17 @@
 Each section is a `header.json` `version`. Additive changes are listed under the
 version they landed in; see the versioning policy in [README.md](README.md).
 
+## Version 3
+
+- Every lap holds `frame_id`, the sim's frame counter at each sample, next to `lap_distance` and `lap_time_ms`.
+  It is not a sensor: its encoding is in `mandatory_channels`.
+- `mandatory_channels` lists every such column of the file, `lap_distance` and `lap_time_ms` always among them.
+  Readers take the columns from it and don't assume a fixed set, so a later column needs no version bump.
+- `lap_distance` can repeat or go back within a lap: a car standing still or going backwards is recorded too. Up to
+  version 2 those samples were left out, so it always increased. `frame_id` never goes back.
+- `lap_time_ms` can go back within a lap: F1 sets a car's lap timer back by up to a few seconds, usually at a
+  sector line and mostly online. Those samples were left out before, until the timer had caught up.
+
 ## Version 2
 
 Everything the writer changed in this version bump. The format is described in [SPEC.md](SPEC.md).

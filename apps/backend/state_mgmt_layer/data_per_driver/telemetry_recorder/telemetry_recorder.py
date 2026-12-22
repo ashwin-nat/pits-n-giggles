@@ -40,8 +40,8 @@ class TelemetrySnapshot(BaseTelemetrySnapshot):
     The caller populates whatever fields the sim reported for this packet; the recorder
     reads only the fields F1_SENSORS (below) names.
 
-    Every field below (other than the inherited, mandatory `lap_distance` and
-    `lap_time_ms`) is F1-domain-specific, which is why this subclass lives here in
+    Every field below (other than the inherited, mandatory `lap_distance`, `lap_time_ms`
+    and `frame_id`) is F1-domain-specific, which is why this subclass lives here in
     apps/backend rather than in lib/pngt -- that package only owns the core fields
     every snapshot must carry (see BaseTelemetrySnapshot).
 
@@ -67,6 +67,9 @@ class TelemetrySnapshot(BaseTelemetrySnapshot):
     ers_deploy_mode: Optional[int] = None
     ers_store_energy_j: Optional[float] = None
     ers_store_energy_perc: Optional[float] = None
+    ers_deployed_j: Optional[float] = None
+    ers_harvested_mguk_j: Optional[float] = None
+    ers_harvested_mguh_j: Optional[float] = None
 
     # Tyre wear
     tyre_wear_fl: Optional[float] = None
@@ -191,6 +194,30 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             range=(0, 100),
             encoding=SensorEncoding(scale=0.001, order=1)),
         field="ers_store_energy_perc"),
+    "ers_deployed_j": RecordedSensor(
+        config=Sensor(
+            key="ers.deployed_j",
+            label=_label("ers_deployed_j"),
+            unit="J",
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=10, order=1)),
+        field="ers_deployed_j"),
+    "ers_harvested_mguk_j": RecordedSensor(
+        config=Sensor(
+            key="ers.harvested_mguk_j",
+            label=_label("ers_harvested_mguk_j"),
+            unit="J",
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=10, order=1)),
+        field="ers_harvested_mguk_j"),
+    "ers_harvested_mguh_j": RecordedSensor(
+        config=Sensor(
+            key="ers.harvested_mguh_j",
+            label=_label("ers_harvested_mguh_j"),
+            unit="J",
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=10, order=1)),
+        field="ers_harvested_mguh_j"),
 
     # ------ TYRE WEAR -------
     "tyre_wear_fl": RecordedSensor(

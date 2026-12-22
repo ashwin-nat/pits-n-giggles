@@ -23,7 +23,7 @@
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional, Union, Tuple
 
 from lib.f1_types import (ActualTyreCompound, CarDamageData, CarMotionData, CarStatusData,
                           CarTelemetry2Data, CarTelemetryData, F1PacketType,
@@ -71,6 +71,10 @@ class CarSpec:
     lap_time_ms: int
     result_status: int
     pit_status: int
+    sector: LapData.Sector
+    s1_time_ms: int
+    s2_time_ms: int
+    lap_invalid: bool
 
 
 def car(index: int, lap: int, lap_distance: float, *,
@@ -78,12 +82,15 @@ def car(index: int, lap: int, lap_distance: float, *,
         status: LapData.DriverStatus = LapData.DriverStatus.ON_TRACK,
         lap_time_ms: int = 0,
         result_status: int = ResultStatus.ACTIVE.value,
-        pit_status: int = LapData.PitStatus.NONE.value) -> CarSpec:
+        pit_status: int = LapData.PitStatus.NONE.value,
+        sector: LapData.Sector = LapData.Sector.SECTOR1,
+        s1_time_ms: int = 0, s2_time_ms: int = 0, lap_invalid: bool = False) -> CarSpec:
     """A car on track. Position defaults to index + 1. result_status and pit_status are wire values, so a test can
-    send one the enums don't declare."""
+    send one the enums don't declare. The sector times are this lap's finished sectors, 0 until then."""
     return CarSpec(index=index, lap=lap, lap_distance=lap_distance,
                    position=index + 1 if position is None else position,
-                   status=status, lap_time_ms=lap_time_ms, result_status=result_status, pit_status=pit_status)
+                   status=status, lap_time_ms=lap_time_ms, result_status=result_status, pit_status=pit_status,
+                   sector=sector, s1_time_ms=s1_time_ms, s2_time_ms=s2_time_ms, lap_invalid=lap_invalid)
 
 
 @dataclass(frozen=True)
@@ -116,9 +123,11 @@ def classified(position: int, num_laps: int) -> ClassifiedSpec:
     return ClassifiedSpec(position=position, num_laps=num_laps)
 
 
-def lap_time(lap_time_ms: int, valid: bool) -> LapHistoryData:
-    """One SESSION_HISTORY lap."""
-    return LapHistoryData.from_values(lap_time_ms, valid=valid)
+def lap_time(lap_time_ms: int, valid: bool, s1_time_ms: int = 0, s2_time_ms: int = 0,
+             s3_time_ms: int = 0) -> LapHistoryData:
+    """One SESSION_HISTORY lap. A sector that isn't finished is 0."""
+    return LapHistoryData.from_values(lap_time_ms, valid=valid, s1_time_ms=s1_time_ms, s2_time_ms=s2_time_ms,
+                                      s3_time_ms=s3_time_ms)
 
 
 @dataclass(frozen=True)
@@ -126,11 +135,12 @@ class DamageSpec:
     """One CAR_DAMAGE entry. Build with damage()."""
     index: int
     tyre_wear: float
+    rear_wing_damage: int
 
 
-def damage(index: int, tyre_wear: float) -> DamageSpec:
-    """A car whose four tyres all carry tyre_wear percent."""
-    return DamageSpec(index=index, tyre_wear=tyre_wear)
+def damage(index: int, tyre_wear: float, rear_wing_damage: int = 0) -> DamageSpec:
+    """A car whose four tyres all carry tyre_wear percent, with rear_wing_damage percent."""
+    return DamageSpec(index=index, tyre_wear=tyre_wear, rear_wing_damage=rear_wing_damage)
 
 
 @dataclass(frozen=True)
@@ -142,14 +152,17 @@ class StatusSpec:
     ers_deployed: float
     tyres_age_laps: int
     ers_store_energy: float
+    ers_harvested_mguh: float
 
 
 def fuel_and_ers(index: int, *, fuel_in_tank: float = 0.0, ers_harvested_mguk: float = 0.0,
-                 ers_deployed: float = 0.0, tyres_age_laps: int = 0, ers_store_energy: float = 0.0) -> StatusSpec:
-    """A car's fuel in kg, its MGU-K harvest and ERS deployment this lap and its ERS store in joules, and its
-    tyres' age in laps. Unset values are 0."""
+                 ers_deployed: float = 0.0, tyres_age_laps: int = 0, ers_store_energy: float = 0.0,
+                 ers_harvested_mguh: float = 0.0) -> StatusSpec:
+    """A car's fuel in kg, its MGU-K and MGU-H harvest and ERS deployment this lap and its ERS store in joules,
+    and its tyres' age in laps. Unset values are 0."""
     return StatusSpec(index=index, fuel_in_tank=fuel_in_tank, ers_harvested_mguk=ers_harvested_mguk,
-                      ers_deployed=ers_deployed, tyres_age_laps=tyres_age_laps, ers_store_energy=ers_store_energy)
+                      ers_deployed=ers_deployed, tyres_age_laps=tyres_age_laps, ers_store_energy=ers_store_energy,
+                      ers_harvested_mguh=ers_harvested_mguh)
 
 
 @dataclass(frozen=True)
@@ -191,15 +204,18 @@ class Packets:
         self.packet_format = packet_format
         self.player_index = player_index
         self._next_frame = 1
+        self._lap_timers: Dict[int, Tuple[int, int]] = {}  # (lap, ms) last sent, per car index
 
     def restart_frames(self) -> None:
         """The next header's frames are 0, counting up from there, as after a restart on the same session UID."""
         self._next_frame = 0
 
     def header(self, packet_type: F1PacketType, session_uid: int,
-               frame: Optional[int] = None, overall_frame: Optional[int] = None) -> PacketHeader:
+               frame: Optional[int] = None, overall_frame: Optional[int] = None,
+               session_time: Optional[float] = None) -> PacketHeader:
         """A header for packet_type. Frame and overall frame default to the next frame number. Pass frame alone
-        for a packet after a flashback: the sim's frame goes back, its overall frame keeps counting up."""
+        for a packet after a flashback: the sim's frame goes back, its overall frame keeps counting up. The session
+        time is the frame's at 60 Hz, unless given in seconds."""
         next_frame = self._next_frame
         self._next_frame += 1
         frame = next_frame if frame is None else frame
@@ -212,7 +228,7 @@ class Packets:
             packet_version=1,
             packet_type=packet_type,
             session_uid=session_uid,
-            session_time=frame / 60.0,
+            session_time=frame / 60.0 if session_time is None else session_time,
             frame_identifier=frame,
             overall_frame_identifier=overall_frame,
             player_car_index=self.player_index,
@@ -252,24 +268,38 @@ class Packets:
         """A LAP_DATA packet. Every car index not in cars is an all-zero (INVALID result status) entry,
         as the game sends for empty slots."""
         by_index: Dict[int, CarSpec] = {spec.index: spec for spec in cars}
+        self._lap_timers.update({spec.index: (spec.lap, spec.lap_time_ms) for spec in cars})
         return PacketLapData.from_values(
             self.header(F1PacketType.LAP_DATA, session_uid, **header_kwargs),
             [self._lap_data(by_index.get(index)) for index in range(get_num_cars(self.packet_format))])
 
     def drive(self, index: int, *, lap: int, distances: List[float], session_uid: int,
               status: LapData.DriverStatus = LapData.DriverStatus.ON_TRACK,
-              pit_status: int = LapData.PitStatus.NONE.value) -> List[PacketLapData]:
-        """One LAP_DATA per distance, for car index on lap, frames counting up. Inject them in order."""
-        return [self.lap(car(index, lap=lap, lap_distance=distance, status=status, pit_status=pit_status),
+              pit_status: int = LapData.PitStatus.NONE.value,
+              lap_time_ms: Optional[int] = None) -> List[PacketLapData]:
+        """One LAP_DATA per distance, for car index on lap, frames counting up. Inject them in order. The lap timer is
+        lap_time_ms if given. Otherwise it counts up by a second per LAP_DATA, from the car's last one on this lap. As
+        in the game, it is 0 in the garage and on an out lap from there, but runs on through a race pit stop."""
+        return [self.lap(car(index, lap=lap, lap_distance=distance, status=status, pit_status=pit_status,
+                             lap_time_ms=self._next_lap_time(index, lap, status) if lap_time_ms is None else lap_time_ms),
                          session_uid=session_uid)
                 for distance in distances]
 
+    def _next_lap_time(self, index: int, lap: int, status: LapData.DriverStatus) -> int:
+        last_lap, last_ms = self._lap_timers.get(index, (lap, 0))
+        if last_lap != lap:
+            last_ms = 0
+        if status == LapData.DriverStatus.IN_GARAGE or (status == LapData.DriverStatus.OUT_LAP and not last_ms):
+            return 0
+        return last_ms + 1000
+
     def session_history(self, *, car_idx: int, laps: List[LapHistoryData], session_uid: int, best_lap_num: int = 0,
+                        best_s1_lap: int = 0, best_s2_lap: int = 0,
                         **header_kwargs: Optional[int]) -> PacketSessionHistoryData:
-        """A SESSION_HISTORY packet for one car. best_lap_num is the lap its best time was set on (0 = none)."""
+        """A SESSION_HISTORY packet for one car. The best lap and best sector laps are 0 for none yet."""
         return PacketSessionHistoryData.from_values(
             self.header(F1PacketType.SESSION_HISTORY, session_uid, **header_kwargs), car_idx, laps,
-            best_lap_num=best_lap_num)
+            best_s1_lap_num=best_s1_lap, best_s2_lap_num=best_s2_lap, best_lap_num=best_lap_num)
 
     def session_history_burst(self, *, laps: List[LapHistoryData], session_uid: int,
                               overall_frame: int) -> List[PacketSessionHistoryData]:
@@ -291,11 +321,11 @@ class Packets:
         by_index: Dict[int, DamageSpec] = {spec.index: spec for spec in cars}
         entries = []
         for index in range(get_num_cars(self.packet_format)):
-            wear = by_index[index].tyre_wear if index in by_index else 0.0
+            spec = by_index.get(index, damage(index, tyre_wear=0.0))
             entries.append(CarDamageData.from_values(
-                self.packet_format, tyres_wear=[wear] * 4, tyres_damage=[0] * 4, brakes_damage=[0] * 4,
-                tyre_blisters=[0] * 4, fl_wing_damage=0, fr_wing_damage=0, rear_wing_damage=0, floor_damage=0,
-                diffuser_damage=0, sidepod_damage=0, drs_fault=False, ers_fault=False, gear_box_damage=0,
+                self.packet_format, tyres_wear=[spec.tyre_wear] * 4, tyres_damage=[0] * 4, brakes_damage=[0] * 4,
+                tyre_blisters=[0] * 4, fl_wing_damage=0, fr_wing_damage=0, rear_wing_damage=spec.rear_wing_damage,
+                floor_damage=0, diffuser_damage=0, sidepod_damage=0, drs_fault=False, ers_fault=False, gear_box_damage=0,
                 engine_damage=0, engine_mguh_wear=0, engine_es_wear=0, engine_ce_wear=0, engine_ice_wear=0,
                 engine_mguk_wear=0, engine_tc_wear=0, engine_blown=False, engine_seized=False))
         return PacketCarDamageData.from_values(
@@ -362,7 +392,7 @@ class Packets:
             [entry] * get_num_cars(self.packet_format))
 
     def event(self, event_type: PacketEventData.EventPacketType, details: Optional[object], *,
-              session_uid: int, **header_kwargs: Optional[int]) -> PacketEventData:
+              session_uid: int, **header_kwargs: Optional[float]) -> PacketEventData:
         """An EVENT packet. Build details with the event type's own from_values."""
         return PacketEventData.from_values(
             self.header(F1PacketType.EVENT, session_uid, **header_kwargs), event_type, details)
@@ -386,7 +416,7 @@ class Packets:
             visual_tyre_compound=VisualTyreCompound.MEDIUM, tyres_age_laps=spec.tyres_age_laps,
             m_vehicle_fia_flags=CarStatusData.VehicleFIAFlags.NONE, engine_power_ice=0.0, engine_power_mguk=0.0,
             ers_store_energy=spec.ers_store_energy, ers_deploy_mode=CarStatusData.ERSDeployMode.NONE,
-            ers_harvested_this_lap_mguk=spec.ers_harvested_mguk, ers_harvested_this_lap_mguh=0.0,
+            ers_harvested_this_lap_mguk=spec.ers_harvested_mguk, ers_harvested_this_lap_mguh=spec.ers_harvested_mguh,
             ers_deployed_this_lap=spec.ers_deployed, network_paused=0, packet_format=self.packet_format)
 
     def _session_type(self, name: str) -> Union[SessionType23, SessionType24]:
@@ -394,11 +424,13 @@ class Packets:
 
     def _lap_data(self, spec: Optional[CarSpec]) -> LapData:
         active = spec is not None
+        s1_minutes, s1_ms = divmod(spec.s1_time_ms if active else 0, 60000)
+        s2_minutes, s2_ms = divmod(spec.s2_time_ms if active else 0, 60000)
         return LapData.from_values(
             last_lap_time_ms=0,
             current_lap_time_ms=spec.lap_time_ms if active else 0,
-            sector1_time_ms=0, sector1_time_minutes=0,
-            sector2_time_ms=0, sector2_time_minutes=0,
+            sector1_time_ms=s1_ms, sector1_time_minutes=s1_minutes,
+            sector2_time_ms=s2_ms, sector2_time_minutes=s2_minutes,
             delta_to_front_ms=0, delta_to_front_minutes=0,
             delta_to_leader_ms=0, delta_to_leader_minutes=0,
             lap_distance=spec.lap_distance if active else 0.0,
@@ -406,7 +438,9 @@ class Packets:
             safety_car_delta=0.0,
             car_position=spec.position if active else 0,
             current_lap_num=spec.lap if active else 0,
-            pit_status=spec.pit_status if active else 0, num_pit_stops=0, sector=0, current_lap_invalid=0, penalties=0,
+            pit_status=spec.pit_status if active else 0, num_pit_stops=0,
+            sector=spec.sector.value if active else 0,
+            current_lap_invalid=int(spec.lap_invalid) if active else 0, penalties=0,
             total_warnings=0, corner_cutting_warnings=0,
             num_unserved_drive_through_pens=0, num_unserved_stop_go_pens=0,
             grid_position=spec.position if active else 0,
