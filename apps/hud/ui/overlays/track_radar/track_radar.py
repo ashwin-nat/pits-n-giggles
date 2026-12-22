@@ -26,8 +26,8 @@ import math
 from pathlib import Path
 from typing import List, Optional, final
 
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
 from lib.config import OverlayId, PngSettings
-from lib.logger import PngLogger
 
 from ...hf_types import DriverMotionInfo, LiveSessionMotionInfo
 from ..base.base_overlay import BaseOverlay
@@ -50,10 +50,11 @@ class TrackRadarOverlay(BaseOverlay):
     OVERLAY_ID = OverlayId.TRACK_RADAR
     ANIMATION_DRIVEN = True
 
-    def __init__(self, settings: PngSettings, logger: PngLogger):
+    def __init__(self, ctx: OverlayCtx):
+        settings = ctx.settings
         self.idle_opacity = settings.HUD.track_radar_idle_opacity
         self.radar_range_m: float = float(settings.HUD.track_radar_range_m)
-        super().__init__(settings, logger)
+        super().__init__(ctx)
         self.subscribe_hf(LiveSessionMotionInfo)
 
     @final

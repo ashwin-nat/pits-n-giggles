@@ -33,6 +33,7 @@ from apps.hud.ui.overlays.base.base_overlay import BaseOverlay
 from apps.hud.ui.overlays.base.overlay_settings import (Divider,
                                                         OverlaySetting, Pager,
                                                         Text)
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
 from apps.hud.ui.overlays.mfd.page_host import register_page_event_handlers
 from apps.hud.ui.overlays.mfd.pages import (CollapsedPage, FuelInfoPage,
                                             LapTimesPage, MfdPageBase,
@@ -43,7 +44,6 @@ from apps.hud.ui.overlays.mfd.pages import (CollapsedPage, FuelInfoPage,
                                             TyreSetsPage, TyresStatusPage,
                                             WeatherForecastPage)
 from lib.config import OverlayId, PngSettings
-from lib.logger import PngLogger
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -67,15 +67,16 @@ class MfdOverlay(BaseOverlay):
     ]
     PAGE_CLS_BY_KEY = {page.KEY: page for page in PAGES}
 
-    def __init__(self, settings: PngSettings, logger: PngLogger):
-        # Pages are created AFTER QML is loaded (post_setup), but from_settings() needs
+    def __init__(self, ctx: OverlayCtx):
+        settings = ctx.settings
+        # Pages are created AFTER QML is loaded (post_setup), but from_ctx() needs
         # settings again at that point, so it's kept around until then.
         self._settings = settings
         self._mfd_pages: List[MfdPageBase] = []
         self._current_index = 0
         self._init_pages_order(settings)
 
-        super().__init__(settings, logger)
+        super().__init__(ctx)
 
         register_page_event_handlers(self, self._mfd_pages, self._active_page)
         self._init_cmd_handlers()
@@ -120,7 +121,7 @@ class MfdOverlay(BaseOverlay):
         self.root.pageLoaded.connect(self._on_page_loaded)
 
         for cls in self.enabled_pages:
-            self._mfd_pages.append(cls.from_settings(self._settings, self.logger))
+            self._mfd_pages.append(cls.from_ctx(self.ctx))
         self._current_index = 0
 
         # Set total pages in QML

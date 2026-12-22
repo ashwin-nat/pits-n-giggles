@@ -22,15 +22,13 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
-import logging
-from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, final
 
 from apps.hud.common import get_ref_row
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
 from apps.hud.ui.overlays.mfd.pages.base_page import MfdPageBase
-from lib.assets_loader import load_tyre_icons_uri_dict
-from lib.config import MfdPageId, OverlayId, PngSettings
+from lib.config import MfdPageId, OverlayId
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -54,13 +52,11 @@ class TyresStatusPage(MfdPageBase):
     )
 
     @classmethod
-    def from_settings(cls, settings: PngSettings, logger: logging.Logger) -> "TyresStatusPage":
-        return cls(logger)
+    def from_ctx(cls, ctx: OverlayCtx) -> "TyresStatusPage":
+        return cls(ctx)
 
     @final
     def setup_page(self):
-        self.tyre_icon_uris: defaultdict[str, str] = load_tyre_icons_uri_dict()
-
         @self.on_event("race_table_update")
         def _handle_race_table_update(data: Dict[str, Any]) -> None:
             ref_row = get_ref_row(data) or {}
@@ -70,8 +66,7 @@ class TyresStatusPage(MfdPageBase):
                 self._clear()
                 return
 
-            # Subscript, not .get(): unmapped compounds need the defaultdict __missing__.
-            self.set_qml_property("compoundIcon", self.tyre_icon_uris[tyre_info.get("visual-tyre-compound", "UNKNOWN")])
+            self.set_qml_property("compoundIcon", self.icons.tyre_icon(tyre_info.get("visual-tyre-compound", "UNKNOWN")))
 
             self.set_qml_property("tyreAge", tyre_info["tyre-age"])
 

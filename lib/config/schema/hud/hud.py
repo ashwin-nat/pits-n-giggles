@@ -23,11 +23,13 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 import copy
+import os
 from enum import Enum
 from typing import Any, ClassVar, Dict, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from ...types.file_path_str import FilePathStr
 from ..diff import ConfigDiffMixin
 from ..utils import ConflictError, overlay_enable_field, udp_action_field
 from .layout import (DEFAULT_OVERLAY_LAYOUT, OverlayId, OverlayPosition,
@@ -195,6 +197,19 @@ class HudSettings(ConfigDiffMixin, BaseModel):
                 "group": "Timing Tower",
                 "ext_info": [
                     "Show best/last lap times relative to the player or selected reference driver"
+                ]
+            }
+        }
+    )
+    my_team_logo_path: FilePathStr = Field(
+        default=None,
+        description="Custom logo for MY_TEAM",
+        json_schema_extra={
+            "ui": {
+                "type": "text_box",
+                "visible": True,
+                "ext_info": [
+                    "Absolute path to an SVG or PNG file, shown for custom teams in the timing tower and MFD rivals page"
                 ]
             }
         }
@@ -675,6 +690,12 @@ class HudSettings(ConfigDiffMixin, BaseModel):
 
         # No rule ties radar idle opacity to the radar's opacity: the radar ignores an idle at or above it
         return self
+
+    @field_validator("my_team_logo_path")
+    def must_be_logo_file(cls, v): # pylint: disable=no-self-argument
+        if v and (not os.path.isfile(v) or os.path.splitext(v)[1].lower() not in (".svg", ".png")):
+            raise ValueError("MY_TEAM logo must be an existing .svg or .png file")
+        return v or None
 
     @field_validator("timing_tower_max_rows")
     def must_be_odd(cls, v): # pylint: disable=no-self-argument

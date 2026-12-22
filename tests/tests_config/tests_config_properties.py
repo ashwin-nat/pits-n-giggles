@@ -475,7 +475,7 @@ FIELDS: Dict[Type[BaseModel], Dict[str, FieldSpec]] = {
 # Fields no spec above can express; their example tests stay the only coverage
 EXAMPLE_ONLY: Dict[Type[BaseModel], Set[str]] = {
     CaptureSettings: {"session_dir"},           # non-empty validator
-    HudSettings: {"layout"},                    # dict keyed by overlay id
+    HudSettings: {"layout", "my_team_logo_path"},   # layout: dict keyed by overlay id; logo: existing .svg/.png file
     TimingTowerColOptions: {"cols"},            # dict keyed by column id
     MfdSettings: {"pages"},                     # dict keyed by page id
 }

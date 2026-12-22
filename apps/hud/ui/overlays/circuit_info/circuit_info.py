@@ -25,9 +25,9 @@
 from pathlib import Path
 from typing import Any, Dict, List, Optional, final
 
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
 from lib.config import OverlayId, PngSettings
 from lib.f1_types import F1Utils
-from lib.logger import PngLogger
 from lib.track_segments_classifier import (ComplexCornerSegmentInfo,
                                     CornerSegmentInfo, TrackSegmentsDatabase)
 
@@ -57,10 +57,11 @@ class CircuitInfoOverlay(BaseOverlay):
     PURPLE_SECTOR_COLOUR = "#9b30ff"
     NA_SECTOR_COLOUR = "#888888"
 
-    def __init__(self, settings: PngSettings, logger: PngLogger) -> None:
+    def __init__(self, ctx: OverlayCtx) -> None:
+        settings = ctx.settings
         self.circuit_info_length = settings.HUD.circuit_info_length
         self.circuit_info_minimal = settings.HUD.circuit_info_minimal
-        super().__init__(settings, logger)
+        super().__init__(ctx)
 
         self.tracks_db = TrackSegmentsDatabase(Path(__file__).parents[5] / "assets/track-segments", cache=True)
 

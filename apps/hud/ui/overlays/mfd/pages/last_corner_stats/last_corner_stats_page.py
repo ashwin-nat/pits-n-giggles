@@ -25,9 +25,9 @@
 from pathlib import Path
 from typing import Any, Dict, Tuple, final
 
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
 from apps.hud.ui.overlays.mfd.pages.base_page import MfdPageBase
-from lib.config import OverlayId, OverlaysSpeedUnit, PngSettings
-from lib.logger import PngLogger
+from lib.config import OverlayId, OverlaysSpeedUnit
 
 _KMPH_TO_MPH = 0.621371
 
@@ -47,16 +47,16 @@ class LastCornerStatsPage(MfdPageBase):
     PAGE_QML_FILE: Path = Path(__file__).parent / "last_corner_stats_page.qml"
     STANDALONE_TITLE_FIELD = "last_corner_stats_show_title"
 
-    def __init__(self, logger: PngLogger, speed_unit: OverlaysSpeedUnit = OverlaysSpeedUnit.KMPH):
+    def __init__(self, ctx: OverlayCtx, speed_unit: OverlaysSpeedUnit = OverlaysSpeedUnit.KMPH):
         # Set before super().__init__ - it calls setup_page(), which doesn't
         # need this directly, but _format_min_speed (called from event
         # handlers registered there) does.
         self._speed_unit = speed_unit
-        super().__init__(logger)
+        super().__init__(ctx)
 
     @classmethod
-    def from_settings(cls, settings: PngSettings, logger: PngLogger) -> "LastCornerStatsPage":
-        return cls(logger, speed_unit=settings.HUD.overlays_speed_unit)
+    def from_ctx(cls, ctx: OverlayCtx) -> "LastCornerStatsPage":
+        return cls(ctx, speed_unit=ctx.settings.HUD.overlays_speed_unit)
 
     @final
     def setup_page(self):
