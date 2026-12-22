@@ -75,6 +75,8 @@ export class LocalFileProvider implements LapAnalyzerProvider {
       gameVersion: s.game_version,
       sessionBest: best ? { driverIndex: best.driver_index, lapNumber: best.lap_number, lapTimeMs: best.lap_time_ms } : null,
       playerIndex: s.player_index,
+      trackLengthM: s.track_length_m ?? 0,
+      sectorStartsM: s.sector_starts_m ? [s.sector_starts_m[0], s.sector_starts_m[1]] : null,
       sensorManifest,
     };
 
@@ -115,6 +117,8 @@ export class LocalFileProvider implements LapAnalyzerProvider {
       pitOutLap: l.pit_out_lap,
       ersHarvestLimitJ: l.ers_harvest_limit_j,
       isGood: l.is_good,
+      standingStart: l.standing_start,
+      sectorEndsMs: l.sector_ends_ms ? [l.sector_ends_ms[0], l.sector_ends_ms[1]] : null,
     }));
   }
 

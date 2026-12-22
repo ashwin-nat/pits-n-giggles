@@ -33,6 +33,8 @@ interface Expected {
     timestamp: string;
     track: { id: number; name: string };
     player_index: number | null;
+    track_length_m: number | null;
+    sector_starts_m: [number, number] | null;
     laps: { session_best: { driver_index: number; lap_number: number; lap_time_ms: number } | null };
   };
   sensors?: Record<string, ExpectedSensor>;
@@ -140,6 +142,8 @@ describe("LocalFileProvider", () => {
         gameVersion: s.game_version,
         sessionBest: best && { driverIndex: best.driver_index, lapNumber: best.lap_number, lapTimeMs: best.lap_time_ms },
         playerIndex: s.player_index,
+        trackLengthM: s.track_length_m ?? 0,
+        sectorStartsM: s.sector_starts_m,
         sensorManifest: Object.entries(expected.sensors!)
           .filter(([, d]) => d.should_display)
           .map(([key, d]) => ({ key, label: d.label, unit: d.unit, type: d.type, range: d.range ?? undefined })),
@@ -170,6 +174,8 @@ describe("LocalFileProvider", () => {
           pitOutLap: l.pit_out_lap,
           ersHarvestLimitJ: l.ers_harvest_limit_j,
           isGood: l.is_good,
+          standingStart: l.standing_start,
+          sectorEndsMs: l.sector_ends_ms,
         })));
       }
     });
