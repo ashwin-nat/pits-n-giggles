@@ -745,7 +745,11 @@ class DataPerDriver:
         # Store the snapshot data for the old lap
         self.m_per_lap_snapshots[old_lap_number] = self._buildPerLapSnapshot()
 
+        self._startStintIfSetChangedUnseen(old_lap_number)
+
         # Add the tyre wear data into the tyre stint history
+        # Game bug: after the player retires, the race's last frame can zero some cars' wear (the last lap's
+        #   sample then reads ~0). Seen in f1_26_sp_barca_partial_season8_ret, frame 12484. Not worked around.
         tyre_set_key = self._getCurrentTyreSetKey()
         if old_lap_number and self.m_tyre_info.m_tyre_set_history_manager.length:
             wear = TyreWearPerLap.from_car_damage(
@@ -778,6 +782,37 @@ class DataPerDriver:
 
         self._resetPerLapStats()
         self.m_logger.debug("Driver %s - lap %d added to per_lap_snapshots", str(self), old_lap_number)
+
+    def _startStintIfSetChangedUnseen(self, old_lap_number: int) -> None:
+        """Start the fitted set's stint on old_lap_number if the history doesn't have it, with no change pending.
+
+        Args:
+            old_lap_number (int): The lap that just ended
+        """
+
+        history = self.m_tyre_info.m_tyre_set_history_manager
+        tyre_sets = self.m_packet_copies.m_packet_tyre_sets
+        if not (old_lap_number and history.length and tyre_sets and not self.m_pending_tyre_change):
+            return
+        if tyre_sets.m_fittedIdx == history.getLastEntry().m_fitted_index:
+            return
+
+        # A flashback over the stop's lap drops the new set's stint, but the set stays fitted. The line can be crossed
+        #   again before the tyre sets packet reports it, which would file its wear under the old stint.
+        fitted_key = tyre_sets.getFittedTyreSetKey()
+        self.m_logger.debug("Driver %s - lap %d ended on set %s, which has no stint. Starting it on this lap",
+                            str(self), old_lap_number, fitted_key)
+        self.onTyreSetChange(
+            fitted_index=tyre_sets.m_fittedIdx,
+            fitted_tyre_set_key=fitted_key,
+            lap_number=old_lap_number,
+            initial_tyre_wear=TyreWearPerLap.from_car_damage(
+                self.m_packet_copies.m_packet_car_damage,
+                lap_number=old_lap_number - 1,
+                is_racing_lap=True,
+                desc=f"tyre set change found at the line. key={fitted_key}",
+                weather_id=self.m_state_ref.m_session_info.curr_weather
+            ))
 
     def _getPitLapFlags(self, lap_number: int) -> Tuple[bool, bool]:
         """(pit_in_lap, pit_out_lap) for lap_number, as it stands now: an in-lap ends in the pits, an out-lap

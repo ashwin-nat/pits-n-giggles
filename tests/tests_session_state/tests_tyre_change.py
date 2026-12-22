@@ -738,3 +738,37 @@ async def test_flashback_across_several_stints_trims_only_the_redone_laps(race: 
 
     assert race.stint_start_laps() == [1, medium_start]
     assert race.latest_stint().m_fitted_index == NEW_SET_IDX
+
+
+@allure.story("Flashback and tyre set history")
+@allure.title("A lap ended on the new set after a flashback is not filed under the old stint ({race.track.name})")
+async def test_flashback_into_the_stop_lap_does_not_file_new_wear_under_the_old_stint(race: Race) -> None:
+    """Race on the soft set, on lap 10. The car pits onto the medium set, completes the lap its stint started on, and
+    flashes back to the end of that lap, after the stop, so the medium set is still fitted. The flashback drops the
+    medium stint. The car crosses the line again before the next TYRE_SETS packet reports the medium set again, as in
+    f1_26_sp_madring_ragequit (STROLL, overall frame 51199): the tyre sets packet cycles, and it came 18 frames after
+    the line. Then TYRE_SETS and CAR_DAMAGE arrive and the change completes.
+
+    Expected: no stint's wear falls from one lap to the next. The lap ended on the medium set after the flashback is
+    not recorded in the soft stint, where it read 6.0 % straight after the soft set's 36 to 40 %."""
+    stop_wear = NEW_TYRE_WEAR + WEAR_PER_LAP
+
+    with allure.step("Pit stop onto the medium set, then the lap its stint started on ends"):
+        stop_lap = await race.change_tyres(NEW_SET_IDX)
+        await race.car_damage(wear=stop_wear)
+        await race.lap_change()
+
+    with allure.step(f"Flashback to the end of lap {stop_lap}, after the stop"):
+        await race.flashback(land_lap=stop_lap, wear=stop_wear)
+
+    with allure.step("The car crosses the line again, with no TYRE_SETS packet since the flashback"):
+        await race.car_damage(wear=stop_wear)
+        await race.lap_change()
+
+    with allure.step("TYRE_SETS reports the medium set again, then CAR_DAMAGE"):
+        await race.tyre_sets()
+        await race.car_damage(wear=stop_wear)
+
+    for stint_index in range(race.stint_count()):
+        wears = [wear for _, wear in race.wear_history(stint_index=stint_index)]
+        assert wears == sorted(wears), f"stint {stint_index} wear falls: {wears}"
