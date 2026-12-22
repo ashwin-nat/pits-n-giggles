@@ -26,6 +26,7 @@ from collections import defaultdict
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import allure
 import pytest
 
 # Qt stand-ins for QIcon/QFontDatabase, so no real Qt object is ever constructed.
@@ -139,6 +140,40 @@ class TestAssetsLoaderUriDicts:
     def test_team_logos_uri_dict_custom_path(self):
         result = load_team_logos_uri_dict(relative_path=Path("custom") / "logos")
         assert set(result.keys()) == _EXPECTED_TEAM_KEYS
+
+
+pytestmark = allure.feature("Assets loader")
+
+
+@allure.story("MY_TEAM logo")
+@allure.title("A custom MY_TEAM logo is added as a file URI and other teams are unchanged")
+def test_team_logos_uri_dict_my_team_logo(tmp_path):
+    """
+    Loads the team logos with a user logo file for MY_TEAM.
+
+    Expected: MY_TEAM maps to that file's URI, the other keys and their URIs are the same as without it.
+    """
+    logo = tmp_path / "logo.png"
+    logo.touch()
+
+    base, result = load_team_logos_uri_dict(), load_team_logos_uri_dict(my_team_logo=logo)
+
+    assert result["MY_TEAM"] == logo.as_uri()
+    assert {k: v for k, v in result.items() if k != "MY_TEAM"} == dict(base)
+
+
+@allure.story("MY_TEAM logo")
+@allure.title("MY_TEAM falls back to the default logo when no custom logo is set")
+def test_team_logos_uri_dict_my_team_default():
+    """
+    Loads the team logos without a user logo.
+
+    Expected: MY_TEAM is not a key, and looking it up gives the default logo.
+    """
+    result = load_team_logos_uri_dict()
+
+    assert "MY_TEAM" not in result
+    assert "default.svg" in result["MY_TEAM"]
 
 
 # ---- load_icon ---------------------------------------------------------------------------------

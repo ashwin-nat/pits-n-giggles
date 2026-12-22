@@ -29,12 +29,12 @@ from typing import (TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple,
 
 from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
-from PySide6.QtCore import (QEasingCurve, QParallelAnimationGroup, QPoint,
+from PySide6.QtCore import (QDir, QEasingCurve, QParallelAnimationGroup, QPoint,
                             QPropertyAnimation, Qt)
 from PySide6.QtGui import QCloseEvent, QFont, QIcon
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QFrame,
-                               QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-                               QListWidget, QMessageBox, QPushButton,
+                               QFileDialog, QGroupBox, QHBoxLayout, QLabel,
+                               QLineEdit, QListWidget, QMessageBox, QPushButton,
                                QRadioButton, QScrollArea, QSlider,
                                QStackedWidget, QVBoxLayout, QWidget)
 
@@ -556,6 +556,10 @@ class SettingsWindow(QDialog):
         elif ui_type == "text_box":
             label_widget = self._build_field_widget_text_box(layout, description, field_value, field_path, field_info, ext_info)
 
+        elif ui_type == "file_picker":
+            label_widget = self._build_field_widget_file_picker(layout, description, field_value, field_path, field_info,
+                                                                ui_config.get("file_filter", "All files (*)"), ext_info)
+
         elif ui_type == "radio_buttons":
             label_widget = self._build_field_widget_radio_button(layout, description, field_value, field_path,
                                                   ui_config, container, ext_info)
@@ -673,27 +677,63 @@ class SettingsWindow(QDialog):
                                      ext_info: Optional[str] = None
                                      ) -> QLabel:
 
+        label = self._add_text_field_label(layout, description, ext_info)
+        layout.addWidget(self._make_text_box(field_value, field_path, field_info))
+        return label
+
+    def _build_field_widget_file_picker(self,
+                                        layout: QVBoxLayout,
+                                        description: str,
+                                        field_value: str,
+                                        field_path: str,
+                                        field_info: FieldInfo,
+                                        file_filter: str,
+                                        ext_info: Optional[str] = None
+                                        ) -> QLabel:
+        """Build a text box with a Browse button that opens a file dialog using file_filter (Qt filter string)"""
+
+        label = self._add_text_field_label(layout, description, ext_info)
+        text_box = self._make_text_box(field_value, field_path, field_info)
+
+        browse = QPushButton("Browse...")
+        browse.clicked.connect(lambda _=False, tb=text_box, f=file_filter: self._pick_file(tb, f))
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(text_box)
+        row.addWidget(browse)
+        row.addStretch()
+        layout.addLayout(row)
+
+        return label
+
+    def _add_text_field_label(self, layout: QVBoxLayout, description: str, ext_info: Optional[str]) -> QLabel:
+        """Add the field's label (wrapped with info icons if ext_info is given) to layout and return it"""
         label = QLabel(description)
         label.setFont(QFont("Roboto", 10))
         label.setTextFormat(Qt.TextFormat.RichText)  # Enable rich text for highlighting
 
-        # Wrap label with info icons if ext_info is provided
         if ext_info:
-            label_widget = self._wrap_widget_with_info_icons(label, ext_info)
-            layout.addWidget(label_widget)
+            layout.addWidget(self._wrap_widget_with_info_icons(label, ext_info))
         else:
             layout.addWidget(label)
+        return label
 
+    def _make_text_box(self, field_value: str, field_path: str, field_info: FieldInfo) -> QLineEdit:
+        """Create the line edit for a field, wire its change handler and register it in field_widgets"""
         text_box = QLineEdit(str(field_value) if field_value is not None else "")
         text_box.setFont(QFont("Formula1", 8))
         text_box.setMaximumWidth(300)  # Fixed width for text boxes
         text_box.textChanged.connect(
             lambda text, path=field_path: self._on_text_changed(path, text, field_info)
         )
-        layout.addWidget(text_box)
         self.field_widgets[field_path] = text_box
+        return text_box
 
-        return label
+    def _pick_file(self, text_box: QLineEdit, file_filter: str) -> None:
+        """Open a file dialog and put the chosen path in text_box (which fires its textChanged handler)"""
+        path, _ = QFileDialog.getOpenFileName(self, "Select file", text_box.text(), file_filter)
+        if path:
+            text_box.setText(QDir.toNativeSeparators(path))
 
     def _build_field_widget_radio_button(self,
                                          layout: QVBoxLayout,

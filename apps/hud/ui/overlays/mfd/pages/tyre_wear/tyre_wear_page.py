@@ -29,9 +29,9 @@ from apps.hud.common import get_ref_row
 from apps.hud.ui.overlays.base.overlay_settings import (Choice,
                                                         OverlaySetting,
                                                         Slider)
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
 from apps.hud.ui.overlays.mfd.pages.base_page import MfdPageBase
 from lib.config import MfdPageId, MfdTyreWearRateType, OverlayId, PngSettings
-from lib.logger import PngLogger
 from lib.table_differ import TableDiffer
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
@@ -56,19 +56,19 @@ class TyreInfoPage(MfdPageBase):
     }
 
     @classmethod
-    def from_settings(cls, settings: PngSettings, logger: PngLogger) -> "TyreInfoPage":
+    def from_ctx(cls, ctx: OverlayCtx) -> "TyreInfoPage":
         return cls(
-            logger,
-            tyre_wear_threshold=settings.HUD.mfd_tyre_wear_threshold,
-            tyre_wear_rate_type=settings.HUD.mfd_tyre_wear_rate_type,
+            ctx,
+            tyre_wear_threshold=ctx.settings.HUD.mfd_tyre_wear_threshold,
+            tyre_wear_rate_type=ctx.settings.HUD.mfd_tyre_wear_rate_type,
         )
 
-    def __init__(self, logger: PngLogger,
+    def __init__(self, ctx: OverlayCtx,
                  tyre_wear_threshold: int,
                  tyre_wear_rate_type: MfdTyreWearRateType = MfdTyreWearRateType.MAX):
         self.tyre_wear_threshold = tyre_wear_threshold
         self.tyre_wear_rate_type = tyre_wear_rate_type
-        super().__init__(logger)
+        super().__init__(ctx)
 
     @final
     def custom_popover_settings(self) -> List[OverlaySetting]:

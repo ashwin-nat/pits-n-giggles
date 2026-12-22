@@ -25,8 +25,8 @@
 from pathlib import Path
 from typing import List, final
 
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
 from lib.config import OverlayId, PngSettings
-from lib.logger import PngLogger
 
 from ...hf_types import InputTelemetryData
 from ..base.base_overlay import BaseOverlay
@@ -47,10 +47,11 @@ class InputTelemetryOverlay(BaseOverlay):
     OVERLAY_ID = OverlayId.INPUT_TELEMETRY
     ANIMATION_DRIVEN = True
 
-    def __init__(self, settings: PngSettings, logger: PngLogger) -> None:
+    def __init__(self, ctx: OverlayCtx) -> None:
+        settings = ctx.settings
         self._fps = 1000 // settings.Display.realtime_overlay_update_interval_ms
         self._read_window_settings(settings)
-        super().__init__(settings, logger)
+        super().__init__(ctx)
         self.subscribe_hf(InputTelemetryData)
 
     @final

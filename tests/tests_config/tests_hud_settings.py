@@ -63,6 +63,7 @@ def _cols(enabled_positions: dict) -> dict:
 
 _DEFAULTS = {
     "enabled": True,
+    "my_team_logo_path": None,
     "toggle_overlays_udp_action_code": None,
     "use_windowed_overlays": False,
     "overlays_speed_unit": OverlaysSpeedUnit.KMPH,
@@ -638,3 +639,49 @@ def test_enabled_overlays_by_id_tyres_status():
     """
     assert OverlayId.TYRES_STATUS not in HudSettings().enabled_overlays_by_id()
     assert OverlayId.TYRES_STATUS in HudSettings(show_tyres_status=True).enabled_overlays_by_id()
+
+
+# -------------------------------------- MY_TEAM LOGO ------------------------------------------------------------------
+
+@allure.story("MY_TEAM logo")
+@allure.title("A logo path to an existing {suffix} file is kept")
+@pytest.mark.parametrize("suffix", [".svg", ".png", ".SVG"])
+def test_my_team_logo_valid_file_kept(tmp_path, suffix):
+    """
+    Builds HudSettings with the path of an existing logo file.
+
+    Expected: the path is stored unchanged.
+    """
+    logo = tmp_path / f"logo{suffix}"
+    logo.touch()
+
+    assert HudSettings(my_team_logo_path=str(logo)).my_team_logo_path == str(logo)
+
+
+@allure.story("MY_TEAM logo")
+@allure.title("A logo path that is {case} is rejected")
+@pytest.mark.parametrize("case, name", [("missing", "gone.svg"), ("the wrong type", "logo.jpg")])
+def test_my_team_logo_invalid_rejected(tmp_path, case, name):
+    """
+    Builds HudSettings with a path to a missing file, and to an existing file with an unsupported suffix.
+
+    Expected: a ValidationError naming only my_team_logo_path.
+    """
+    if case != "missing":
+        (tmp_path / name).touch()
+
+    with pytest.raises(ValidationError) as exc:
+        HudSettings(my_team_logo_path=str(tmp_path / name))
+
+    assert [e["loc"] for e in exc.value.errors()] == [("my_team_logo_path",)]
+
+
+@allure.story("MY_TEAM logo")
+@allure.title("An empty logo path means no custom logo")
+def test_my_team_logo_empty_is_none():
+    """
+    Builds HudSettings with an empty string as the logo path.
+
+    Expected: the value becomes None.
+    """
+    assert HudSettings(my_team_logo_path="").my_team_logo_path is None

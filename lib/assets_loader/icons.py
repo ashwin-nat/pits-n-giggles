@@ -156,11 +156,13 @@ def load_team_icons_dict(
 
 def load_team_logos_uri_dict(
     relative_path: Optional[Path] = Path("assets") / "team-logos",
+    my_team_logo: Optional[Path] = None,
 ) -> defaultdict[str, str]:
     """Get a dictionary of team icons with a default logo for unknown teams.
 
     Args:
         relative_path: Path to the team icons directory, relative to the project root or build bundle.
+        my_team_logo: User supplied logo file for "MY_TEAM"; the default logo is used when None.
 
     Returns:
         dict[str, str]: A dictionary mapping team names to their corresponding icons as URIs.
@@ -169,7 +171,7 @@ def load_team_logos_uri_dict(
     base = _get_resource_base() / relative_path
     default_team_logo_uri = (base / "default.svg").as_uri()
 
-    return defaultdict(
+    uris = defaultdict(
         lambda: default_team_logo_uri,
         {
             "Alpine": (base / "alpine.svg").as_uri(),
@@ -210,6 +212,9 @@ def load_team_logos_uri_dict(
             "Cadillac '26": (base / "cadillac.svg").as_uri(),
         },
     )
+    if my_team_logo:
+        uris["MY_TEAM"] = my_team_logo.as_uri()
+    return uris
 
 def load_tyre_icons_uri_dict(relative_path: Optional[Path] = Path("assets") / "tyre-icons",
 ) -> defaultdict[str, str]:

@@ -29,9 +29,9 @@ from apps.hud.common import get_ers_mode_color
 from apps.hud.ui.overlays.base.base_overlay import BaseOverlay
 from apps.hud.ui.overlays.base.overlay_settings import (OverlaySetting,
                                                     Toggle)
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
 from lib.config import OverlayId, PngSettings
 from lib.f1_types import CarStatusData
-from lib.logger import PngLogger
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -41,9 +41,10 @@ class PuOverlay(BaseOverlay):
     QML_FILE = Path(__file__).parent / "pu.qml"
     OVERLAY_ID = OverlayId.PU
 
-    def __init__(self, settings: PngSettings, logger: PngLogger) -> None:
+    def __init__(self, ctx: OverlayCtx) -> None:
+        settings = ctx.settings
         self._show_harvest_info = settings.HUD.pu_display_harvest_info
-        super().__init__(settings, logger)
+        super().__init__(ctx)
         self._register_event_handlers()
 
     @final

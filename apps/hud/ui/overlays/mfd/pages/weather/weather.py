@@ -29,9 +29,9 @@ from typing import Any, Dict, List, Optional, Tuple, final
 from PySide6.QtCore import QTimer
 
 from apps.hud.ui.overlays.base.overlay_settings import Choice, OverlaySetting
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
 from apps.hud.ui.overlays.mfd.pages.base_page import MfdPageBase
 from lib.config import MfdPageId, OverlayId, PngSettings, WeatherMFDUIType
-from lib.logger import PngLogger
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -50,12 +50,12 @@ class WeatherForecastPage(MfdPageBase):
     MAX_SAMPLES = 5
 
     @classmethod
-    def from_settings(cls, settings: PngSettings, logger: PngLogger) -> "WeatherForecastPage":
-        return cls(logger, ui_type=settings.HUD.mfd_weather_page_ui_type)
+    def from_ctx(cls, ctx: OverlayCtx) -> "WeatherForecastPage":
+        return cls(ctx, ui_type=ctx.settings.HUD.mfd_weather_page_ui_type)
 
-    def __init__(self, logger: PngLogger, ui_type: WeatherMFDUIType):
+    def __init__(self, ctx: OverlayCtx, ui_type: WeatherMFDUIType):
         self.ui_type = ui_type
-        super().__init__(logger)
+        super().__init__(ctx)
 
     @final
     def custom_popover_settings(self) -> List[OverlaySetting]:
