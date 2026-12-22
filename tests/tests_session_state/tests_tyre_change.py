@@ -118,9 +118,10 @@ class Race:
         with allure.step(f"(D) car damage: tyre wear {wear}%"):
             await self.manager.inject(self.packets.car_damage(damage(0, tyre_wear=wear), session_uid=UID))
 
-    async def lap(self, lap: int) -> None:
-        """LAP_DATA putting the player on lap."""
-        await self.manager.inject(self.packets.lap(car(0, lap=lap, lap_distance=100.0), session_uid=UID))
+    async def lap(self, lap: int, lap_time_ms: int = 0) -> None:
+        """LAP_DATA putting the player on lap, with its lap timer at lap_time_ms."""
+        await self.manager.inject(self.packets.lap(
+            car(0, lap=lap, lap_distance=100.0, lap_time_ms=lap_time_ms), session_uid=UID))
 
     async def lap_change(self) -> None:
         """(L) The player crosses the line."""
@@ -174,14 +175,25 @@ class Race:
         await self.car_damage(wear=OLD_TYRE_WEAR)
         await self.tyre_sets(OLD_SET_IDX)
 
-    async def flashback(self, land_lap: int, wear: float) -> None:
-        """A FLBK event, then the landing LAP_DATA on land_lap and the rewound CAR_DAMAGE at wear."""
+    def frame(self) -> int:
+        """The frame of the last packet sent, to flash back to later."""
+        return self.manager.injected[-1].m_header.m_frameIdentifier
+
+    async def flashback(self, land_lap: int, wear: float, lap_time_ms: int = 0,
+                        to_frame: Optional[int] = None) -> None:
+        """A FLBK event, then the landing LAP_DATA on land_lap with its lap timer at lap_time_ms, and the rewound
+        CAR_DAMAGE at wear. With to_frame, the landing's frame, and so its session time, goes back to just after that
+        frame, as in the game: race control drops its messages by session time. Without it they keep counting up,
+        which is enough where only the lap matters."""
+        frames = {} if to_frame is None else {"frame": to_frame + 1}
         with allure.step(f"Flashback to lap {land_lap}, tyre wear {wear}%"):
             await self.manager.inject(self.packets.event(
                 PacketEventData.EventPacketType.FLASHBACK, PacketEventData.Flashback.from_values(frame_identifier=1),
                 session_uid=UID))
-            await self.lap(land_lap)
-            await self.car_damage(wear=wear)
+            await self.manager.inject(self.packets.lap(
+                car(0, lap=land_lap, lap_distance=100.0, lap_time_ms=lap_time_ms), session_uid=UID, **frames))
+            await self.manager.inject(self.packets.car_damage(damage(0, tyre_wear=wear), session_uid=UID,
+                                                              **{k: v + 1 for k, v in frames.items()}))
 
     async def change_tyres(self, fitted_idx: int) -> int:
         """A completed tyre change to fitted_idx, with every signal this track waits on. Returns the lap the new
@@ -772,3 +784,66 @@ async def test_flashback_into_the_stop_lap_does_not_file_new_wear_under_the_old_
     for stint_index in range(race.stint_count()):
         wears = [wear for _, wear in race.wear_history(stint_index=stint_index)]
         assert wears == sorted(wears), f"stint {stint_index} wear falls: {wears}"
+
+
+@allure.story("Flashback within the stop lap")
+@allure.title("A stop undone by a flashback on the same lap leaves no tyre change, garage before the line "
+              "({weird_race.track.name})")
+async def test_undone_stop_before_the_line_leaves_no_tyre_change(weird_race: Race) -> None:
+    """Race on the soft set, on lap 10, on a track where the garage is before the line. TYRE_SETS reports the medium
+    set and CAR_DAMAGE follows, so the change waits for the line. The car flashes back to before the pit entry, still
+    on lap 10, TYRE_SETS reports the soft set again, and the car stays out, crosses the line and drives half a lap.
+    Built from hand-made packets, no recording has it yet.
+
+    Expected: no tyre change message, and still the one soft stint."""
+    with allure.step("The medium set is fitted, and waits for the line"):
+        await weird_race.tyre_sets(NEW_SET_IDX)
+        await weird_race.car_damage()
+
+    with allure.step("Flashback to before the pit entry on the same lap, with the soft set back on"):
+        await weird_race.flashback(land_lap=START_LAP, wear=OLD_TYRE_WEAR)
+        await weird_race.tyre_sets(OLD_SET_IDX)
+
+    with allure.step("The car crosses the line and drives half a lap on the soft set"):
+        await weird_race.lap_change()
+        await weird_race.car_damage(wear=OLD_TYRE_WEAR + WEAR_PER_LAP / 2)
+        await weird_race.tyre_sets(OLD_SET_IDX)
+
+    messages = [msg for msg in weird_race.driver.m_race_ctrl.messages if msg.message_type == MessageType.TYRE_CHANGE]
+    assert not messages
+    assert weird_race.stint_count() == 1
+
+
+@allure.story("Flashback within the stop lap")
+@pytest.mark.xfail(strict=True, reason="open: a flashback on the same lap keeps the stint the undone stop added. "
+                                       "Fix not applied until a recording shows the mechanism, see "
+                                       "plans/bugs/open/undone-stop-leaves-tyre-change.md")
+@allure.title("A stop undone by a flashback on the same lap, then made again, is one tyre change, line before the "
+              "garage ({normal_race.track.name})")
+async def test_undone_stop_after_the_line_then_made_again_is_one_tyre_change(normal_race: Race) -> None:
+    """Race on the soft set, on lap 10, on a track where the line is before the garage. The car crosses onto lap 11,
+    pits onto the medium set and drives off. It flashes back to before the box but after the line, so the lap number
+    stays 11, TYRE_SETS reports the soft set again, then it stops again for the medium set and drives half a lap.
+    Built from hand-made packets, no recording has it yet.
+
+    Expected: one tyre change message, soft to medium, and two stints, the soft one and the medium one from lap 11."""
+    with allure.step("The car crosses the line onto lap 11, then stops for the medium set"):
+        await normal_race.lap(START_LAP + 1, lap_time_ms=40_000)
+        await normal_race.car_damage(wear=OLD_TYRE_WEAR + WEAR_PER_LAP)
+        before_box = normal_race.frame()
+        stop_lap = await normal_race.change_tyres(NEW_SET_IDX)
+
+    with allure.step("Flashback to before the box, on the same lap, with the soft set back on"):
+        await normal_race.flashback(land_lap=stop_lap, wear=OLD_TYRE_WEAR + WEAR_PER_LAP, lap_time_ms=30_000,
+                                    to_frame=before_box - 1)
+        await normal_race.tyre_sets(OLD_SET_IDX)
+
+    with allure.step("The car stops again for the medium set, then drives half a lap"):
+        await normal_race.change_tyres(NEW_SET_IDX)
+        await normal_race.car_damage(wear=NEW_TYRE_WEAR + WEAR_PER_LAP / 2)
+        await normal_race.tyre_sets(NEW_SET_IDX)
+
+    messages = [cast(TyreChangeRaceControlMessage, msg) for msg in normal_race.driver.m_race_ctrl.messages
+                if msg.message_type == MessageType.TYRE_CHANGE]
+    assert [(msg.old_tyre_index, msg.new_tyre_index) for msg in messages] == [(OLD_SET_IDX, NEW_SET_IDX)]
+    assert normal_race.stint_start_laps() == [1, stop_lap]

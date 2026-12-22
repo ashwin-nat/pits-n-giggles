@@ -604,14 +604,6 @@ class DataPerDriver:
         self.m_tyre_info.handleFlashback(outdated_laps)
         self.m_car_info.m_fuel_rate_recommender.remove(outdated_laps)
 
-        # Abandon any tyre set change still waiting on packets. The wear state it would have
-        # completed against has just been rewound, and the rolling buffer it reads the old
-        # stint's final wear from was cleared outright. Detection re-fires on the next tyre
-        # sets packet if the change survived the flashback.
-        # Game issue: after a rewind past a stop, TYRE_SETS reports the undone set for 1-3 s more, recorded as a
-        #   change then a revert. Not worked around, since nothing marks those packets as stale.
-        self.m_pending_tyre_change = None
-
         self.m_logger.debug("Driver %s - detected flashback. outdated_laps: %s", str(self), outdated_laps)
 
     def onFlashback(self, lap_number: int, lap_distance: float, lap_time_ms: int,
@@ -627,6 +619,13 @@ class DataPerDriver:
         if lap_number < self.m_lap_info.m_current_lap:
             # Rewound back across the line: the laps from here on are being redone
             self._handleFlashBack(lap_number)
+
+        # Abandon a tyre set change still waiting on packets, over the line or not: its wear state was rewound.
+        # Detection re-fires on the next TYRE_SETS if the new set is still on.
+        # Game issue: after a rewind past a stop, TYRE_SETS reports the undone set for 1-3 s more, recorded as a
+        #   change then a revert. Not worked around, since nothing marks those packets as stale.
+        self.m_pending_tyre_change = None
+
         if session_type and not session_type.isTimeTrialTypeSession():
             self.m_delta_mgr.handle_flashback(lap_number, lap_distance)
         self.m_tel_rec.on_flashback(lap_number, lap_time_ms)
