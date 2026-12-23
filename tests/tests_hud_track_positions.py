@@ -73,7 +73,7 @@ def test_hidden_cars(reason: str, hidden: Dict[str, Any]) -> None:
     """
     data = positions(motion(0, 1000.0), hidden)
 
-    assert data.cars == [CarTrackPosition(1000.0, "Ferrari", True)]
+    assert data.cars == [CarTrackPosition(0, 1000.0, "Ferrari", True)]
 
 
 @allure.story("Which cars are drawn")

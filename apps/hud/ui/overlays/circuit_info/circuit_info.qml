@@ -30,6 +30,10 @@ OverlayWindow {
     property var segmentInfo: null    // { type: str, name: str, turns: str } or null
     property color completedSector1Color: "#888888"   // settable from Python
     property color completedSector2Color: "#888888"   // settable from Python
+    property var cars: []             // flat, 3 per car: lap distance (m), team colour, is ref. Empty = diamond only
+    readonly property int maxCars: 24
+    property var lastDist: new Array(24)   // per car index, for spotting a line crossing or a first show
+    readonly property color refRingColor: "black"
 
     // Helper: set one sector's completed colour by number (1 or 2)
     function setCompletedSectorColor(sector, color) {
@@ -61,6 +65,33 @@ OverlayWindow {
         if (currentSector === 2) return sectorsInfo.s1 / circuitLength
         if (currentSector === 3) return sectorsInfo.s2 / circuitLength
         return 0
+    }
+
+    onCarsChanged: {
+        const list = cars;
+        // One slot per car index, so a car keeps its circle (and its animation) across overtakes.
+        // Python sends the cars in paint order: the list position becomes the stacking order.
+        const seen = new Array(maxCars).fill(false);
+        for (let base = 0; base + 3 < list.length; base += 4) {
+            const slot = carPool.itemAt(list[base]);
+            if (!slot) continue;
+            seen[list[base]] = true;
+            // Snap on first show and on the line crossing, so the circle doesn't sweep across the bar
+            slot.snap = !lastDist[list[base]] || Math.abs(list[base + 1] - lastDist[list[base]]) > circuitLength / 2;
+            lastDist[list[base]] = list[base + 1];
+            slot.lapDist = list[base + 1];
+            slot.snap = false;
+            slot.teamColor = list[base + 2];
+            slot.isRef = list[base + 3];
+            slot.z = base / 4;
+            slot.visible = true;
+        }
+        for (let i = 0; i < maxCars; i++) {
+            if (!seen[i]) {
+                carPool.itemAt(i).visible = false;
+                lastDist[i] = undefined;
+            }
+        }
     }
 
     // ==========================================================
@@ -359,9 +390,44 @@ OverlayWindow {
                 }
             }
 
-            // Current position marker (diamond)
+            // Cars on track: a fixed pool, painted in Python's order (the ref car last, so on top)
+            Repeater {
+                id: carPool
+                model: root.maxCars
+                delegate: Rectangle {
+                    id: carDot
+                    required property int index
+
+                    property real lapDist: 0
+                    property bool snap: false
+                    property color teamColor: "#808080"
+                    property bool isRef: false
+
+                    readonly property real frac: root.circuitLength > 0
+                        ? Math.min(1.0, Math.max(0.0, lapDist / root.circuitLength))
+                        : 0
+                    readonly property int diameter: isRef ? 24 : 18
+
+                    visible: false
+                    width: diameter
+                    height: diameter
+                    radius: diameter / 2
+                    x: progressBarArea.width * frac - width / 2
+                    Behavior on x {
+                        enabled: !carDot.snap
+                        NumberAnimation { duration: 80; easing.type: Easing.Linear }
+                    }
+                    y: (progressBarArea.height - height) / 2
+                    color: teamColor
+                    border.width: isRef ? 2 : 1
+                    border.color: isRef ? root.refRingColor : Qt.darker(teamColor, 1.8)
+                }
+            }
+
+            // Current position marker (diamond). Replaced by the ref car's circle while cars are shown
             Canvas {
                 id: positionMarker
+                visible: root.cars.length === 0
                 width: 14
                 height: 14
                 anchors.verticalCenter: parent.verticalCenter

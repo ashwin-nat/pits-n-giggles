@@ -31,6 +31,7 @@ from .base import HighFreqBase
 @dataclass(slots=True, frozen=True)
 class CarTrackPosition:
     """One car to draw along the lap."""
+    index: int
     lap_distance: float
     team: str
     is_ref: bool
@@ -48,6 +49,11 @@ class CircuitPosData(HighFreqBase):
             is_ref = car["index"] == ref_index
             if car["lap-distance"] is None or (not is_ref and (car["is-pitting"] or car["dnf-status"])):
                 continue
-            cars.append(CarTrackPosition(car["lap-distance"], car["team"], is_ref))
+            cars.append(CarTrackPosition(
+                index=car["index"],
+                lap_distance=car["lap-distance"],
+                team=car["team"],
+                is_ref=is_ref
+            ))
         cars.sort(key=lambda c: (c.is_ref, c.lap_distance))
         return cls(cars=cars)

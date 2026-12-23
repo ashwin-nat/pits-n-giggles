@@ -31,8 +31,8 @@ from lib.f1_types import F1Utils
 from lib.track_segments_classifier import (ComplexCornerSegmentInfo,
                                     CornerSegmentInfo, TrackSegmentsDatabase)
 
-from ....common import get_ref_row, is_tt_session
-from ...hf_types import HudOverlayData
+from ....common import get_ref_row, get_team_color, is_tt_session
+from ...hf_types import CircuitPosData, HudOverlayData
 from ..base.base_overlay import BaseOverlay
 from ..base.overlay_settings import OverlaySetting, Slider, Toggle
 
@@ -62,12 +62,14 @@ class CircuitInfoOverlay(BaseOverlay):
         settings = ctx.settings
         self.circuit_info_length = settings.HUD.circuit_info_length
         self.circuit_info_minimal = settings.HUD.circuit_info_minimal
+        self.circuit_info_show_other_cars = settings.HUD.circuit_info_show_other_cars
         super().__init__(ctx)
 
         self.tracks_db = TrackSegmentsDatabase(Path(__file__).parents[5] / "assets/track-segments", cache=True)
 
         # For high frequency/high refresh rate overlays, subscribe to HF types here and render in render_frame.
         self.subscribe_hf(HudOverlayData)
+        self.subscribe_hf(CircuitPosData)
         self._register_handlers()
 
     @final
@@ -85,10 +87,13 @@ class CircuitInfoOverlay(BaseOverlay):
 
     @final
     def custom_popover_settings(self) -> List[OverlaySetting]:
-        """Minimal style and bar width. The minimal style has a fixed width, so the slider is disabled in it."""
+        """Minimal style, other cars and bar width. The minimal style has no bar, so the last two are disabled in it."""
         return [
             Toggle.for_config_field("circuit_info_minimal", "Minimal style",
                                     value=lambda: self.circuit_info_minimal),
+            Toggle.for_config_field("circuit_info_show_other_cars", "Show other cars",
+                                    value=lambda: self.circuit_info_show_other_cars,
+                                    enabled=lambda: not self.circuit_info_minimal),
             Slider.for_config_field("circuit_info_length", "Bar width", " px",
                                     value=lambda: self.circuit_info_length, on_change=self.set_bar_width,
                                     enabled=lambda: not self.circuit_info_minimal),
@@ -98,6 +103,9 @@ class CircuitInfoOverlay(BaseOverlay):
     def on_settings_changed(self, settings: PngSettings):
         self.circuit_info_minimal = settings.HUD.circuit_info_minimal
         self.set_qml_property("minOverlayStyle", self.circuit_info_minimal)
+        self.circuit_info_show_other_cars = settings.HUD.circuit_info_show_other_cars
+        if not self.circuit_info_show_other_cars:
+            self.set_qml_property("cars", [])
         self.set_bar_width(settings.HUD.circuit_info_length)
 
     def set_bar_width(self, length: int):
@@ -171,6 +179,17 @@ class CircuitInfoOverlay(BaseOverlay):
         )
 
         self.set_qml_property("segmentInfo", self._get_segment_dict(data))
+
+        if self.circuit_info_show_other_cars and not self.circuit_info_minimal:
+            if cars := self.get_latest_hf_data(CircuitPosData):
+                self.set_qml_property("cars", self._car_slots(cars))
+
+    def _car_slots(self, data: CircuitPosData) -> List[Any]:
+        """Flat list for QML, 4 values per car: car index, distance, team colour, is ref."""
+        slots: List[Any] = []
+        for car in data.cars:
+            slots.extend((car.index, car.lap_distance, get_team_color(car.team), car.is_ref))
+        return slots
 
     def _get_segment_dict(self, data: HudOverlayData) -> Optional[Dict[str, Any]]:
         """Get the segment info for the current circuit position.
