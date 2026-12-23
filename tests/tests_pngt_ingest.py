@@ -32,9 +32,10 @@ import pytest
 # Add the parent directory to the Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from lib.pngt import (DEFAULT_ENCODING, BaseTelemetrySnapshot, CompletedLap,
+from lib.pngt import (DEFAULT_ENCODING, BaseEnvironmentSnapshot,
+                      BaseTelemetrySnapshot, CompletedLap,
                       DriverTelemetryRecorder, LapMetadata, RecordedSensor,
-                      Sensor, SensorType)
+                      Sensor, SensorType, EnvironmentTelemetryRecorder)
 from lib.pngt.recorder import _INITIAL_CAPACITY
 
 pytestmark = [allure.epic("Lap telemetry recording"), allure.feature("Driver telemetry recorder")]
@@ -788,3 +789,124 @@ def test_recorder_exports_compare_by_value():
     changed = CompletedLap(metadata=lap.metadata,
                            telemetry={**lap.telemetry, "speed": np.array([101.0, np.nan], dtype=np.float32)})
     assert changed != lap
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Environment telemetry recorder
+# ----------------------------------------------------------------------------------------------------------------------
+
+@dataclass(slots=True)
+class _FakeEnvironmentSnapshot(BaseEnvironmentSnapshot):
+    """Test-only session snapshot with two fake environment sensors."""
+    rain: Optional[int] = None
+    temp: Optional[float] = None
+
+
+def _environment_sensor(key: str, sensor_type: SensorType) -> RecordedSensor[_FakeEnvironmentSnapshot]:
+    return RecordedSensor(Sensor(key=key, label=key.title(), unit="", type=sensor_type, encoding=DEFAULT_ENCODING),
+                          field=key)
+
+
+def _environment_recorder() -> EnvironmentTelemetryRecorder[_FakeEnvironmentSnapshot]:
+    return EnvironmentTelemetryRecorder([_environment_sensor("rain", SensorType.DISCRETE),
+                                     _environment_sensor("temp", SensorType.CONTINUOUS)])
+
+
+def _environment_recording(recorder: EnvironmentTelemetryRecorder) -> dict[str, list]:
+    """The export's arrays as lists, NaN as None."""
+    return {key: [None if np.isnan(v) else v for v in values.tolist()]
+            for key, values in recorder.export().telemetry.items()}
+
+
+@allure.story("Environment telemetry recorder")
+@allure.title("A session recorder keeps one sample per update, None as NaN")
+def test_session_recorder_keeps_each_update() -> None:
+    """Update a session recorder on frames 100, 130 and 160, the last without a temperature.
+
+    Expected: export() holds frame_id and each sensor, one sample per update in order, NaN for the missing
+    temperature, and the sensors' manifest entries. Its arrays are read-only."""
+    recorder = _environment_recorder()
+    for frame_id, rain, temp in ((100, 0, 31.0), (130, 0, 31.0), (160, 3, None)):
+        recorder.update(_FakeEnvironmentSnapshot(frame_id=frame_id, timeline_frame=frame_id, rain=rain, temp=temp))
+
+    # timeline_frame isn't exported
+    assert _environment_recording(recorder) == {"frame_id": [100, 130, 160], "rain": [0, 0, 3], "temp": [31, 31, None]}
+    export = recorder.export()
+    assert [sensor.key for sensor in export.sensors] == ["rain", "temp"]
+    assert all(not values.flags.writeable for values in export.telemetry.values())
+
+
+@allure.story("Environment telemetry recorder")
+@allure.title("A session recorder exports None before its first update")
+def test_session_recorder_exports_none_when_empty() -> None:
+    """Export a session recorder that was never updated.
+
+    Expected: None."""
+    assert _environment_recorder().export() is None
+
+
+@allure.story("Environment telemetry recorder")
+@allure.title("An update on timeline frame {timeline_frame} keeps the samples on frames {kept}")
+@pytest.mark.parametrize(("timeline_frame", "kept"), [
+    (99, []),
+    (100, []),
+    (101, [100]),
+    (130, [100]),
+    (131, [100, 130]),
+    (159, [100, 130]),
+    (160, [100, 130, 160]),
+    (161, [100, 130, 160]),
+])
+def test_session_recorder_rewind_on_update(timeline_frame: int, kept: list) -> None:
+    """Update a session recorder on frames 100, 130 and 160, with timeline frames equal to them, then once on
+    frame 600 with timeline_frame.
+
+    Expected: a timeline frame before the last one is a rewind, which drops the samples at or past it. The same
+    frame again isn't. The samples before it are kept, then the one on frame 600."""
+    recorder = _environment_recorder()
+    for frame in (100, 130, 160):
+        recorder.update(_FakeEnvironmentSnapshot(frame_id=frame, timeline_frame=frame, rain=0, temp=30.0))
+    recorder.update(_FakeEnvironmentSnapshot(frame_id=600, timeline_frame=timeline_frame, rain=0, temp=30.0))
+
+    assert _environment_recording(recorder)["frame_id"] == [*kept, 600]
+
+
+@allure.story("Environment telemetry recorder")
+@allure.title("on_frame() with (timeline frame, frame_id) {calls} between samples keeps the samples on frames {kept}")
+@pytest.mark.parametrize(("calls", "kept"), [
+    (((161, 161), (175, 175)), [100, 130, 160]),
+    (((140, 161),), [100, 130]),
+    (((175, 175), (140, 176)), [100, 130]),
+    (((140, 161), (150, 171), (120, 172)), [100]),
+    (((0, 0),), [100, 130, 160]),
+    (((0, 0), (0, 0), (140, 161)), [100, 130]),
+    (((140, 159),), [100, 130, 160]),
+])
+def test_session_recorder_rewind_on_frame(calls: tuple, kept: list) -> None:
+    """Update a session recorder on frames 100, 130 and 160, with timeline frames equal to them, call on_frame()
+    with each of calls, then update on frame 600 with timeline frame 176.
+
+    Expected: a timeline frame before the last one, with frame_id at or past the highest seen, drops the samples at
+    or past it, so the cut lands where the rewind did, not at the next sample. Frames going forward drop nothing,
+    and so does a frame_id below the highest, as the game sends when a session ends or starts over."""
+    recorder = _environment_recorder()
+    for frame in (100, 130, 160):
+        recorder.update(_FakeEnvironmentSnapshot(frame_id=frame, timeline_frame=frame, rain=0, temp=30.0))
+    for timeline_frame, frame_id in calls:
+        recorder.on_frame(timeline_frame, frame_id)
+    recorder.update(_FakeEnvironmentSnapshot(frame_id=600, timeline_frame=176, rain=0, temp=30.0))
+
+    assert _environment_recording(recorder)["frame_id"] == [*kept, 600]
+
+
+@allure.story("Environment telemetry recorder")
+@allure.title("A session recorder refuses a sensor list that is {case}")
+@pytest.mark.parametrize("case", ["empty", "repeating a key", "using frame_id"])
+def test_session_recorder_refuses_bad_sensors(case: str) -> None:
+    """Build a session recorder with no sensors, two sensors with one key, or a sensor keyed frame_id.
+
+    Expected: ValueError."""
+    sensors = {"empty": [],
+               "repeating a key": [_environment_sensor("rain", SensorType.DISCRETE)] * 2,
+               "using frame_id": [_environment_sensor("frame_id", SensorType.DISCRETE)]}[case]
+    with pytest.raises(ValueError):
+        EnvironmentTelemetryRecorder(sensors)

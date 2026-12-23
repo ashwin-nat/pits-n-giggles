@@ -35,7 +35,9 @@ from apps.backend.intf_layer.ipc.command_handlers import handleManualSave
 from apps.backend.state_mgmt_layer import SessionState
 from apps.backend.telemetry_layer.telemetry_handler import F1TelemetryHandler
 from lib.config import LapAnalyzerSensorSettings, PngSettings
-from lib.f1_types import PacketSessionData, SessionType24, TelemetrySetting, TrackID
+from lib.f1_types import (PacketEventData, PacketSessionData, SafetyCarType, SessionType24, TelemetrySetting,
+                          TrackID, WeatherForecastSample)
+from lib.pngt import EnvironmentTelemetryData
 
 from .harness import (ALL_SESSIONS, FP, LAP_TRACK_LENGTHS, QUALI,
                       RACE, SAVE_FORMATS, TT, InjectingTelemetryManager, SaveRecorder,
@@ -49,6 +51,7 @@ UID, NEXT_UID = 100, 200
 TRIGGERS = ["final_classification", "just_in_case", "manual"]
 RECORD_IN = {FP: "record_in_fp", QUALI: "record_in_quali", RACE: "record_in_race", TT: "record_in_tt"}
 FormulaType = PacketSessionData.FormulaType
+Weather = WeatherForecastSample.WeatherCondition
 
 pytestmark = [allure.feature("pngt save gate"), SAVE_FORMATS]
 
@@ -72,14 +75,22 @@ async def _session_with_a_lap(manager: InjectingTelemetryManager, packets: Packe
 
 
 async def _end(handler: F1TelemetryHandler, packets: Packets, trigger: str, num_cars: int) -> None:
-    """FINAL_CLASSIFICATION on UID 100, a LAP_DATA on UID 200 for a just-in-case save, or a manual save mid-session
-    as the IPC route calls it."""
+    """SEND then FINAL_CLASSIFICATION on UID 100, a LAP_DATA on UID 200 for a just-in-case save, SEND then a LAP_DATA
+    on UID 100 for a restart's just-in-case save, or a manual save mid-session as the IPC route calls it. The game
+    sends each of these packets on frame 0 and overall frame 0."""
     manager: InjectingTelemetryManager = handler.m_manager
+    if trigger in ("final_classification", "restart"):
+        await manager.inject(packets.event(PacketEventData.EventPacketType.SESSION_ENDED, None, session_uid=UID,
+                                           frame=0, overall_frame=0))
     if trigger == "final_classification":
         await manager.inject(packets.final_classification(
-            *[classified(position=index + 1, num_laps=1) for index in range(num_cars)], session_uid=UID))
+            *[classified(position=index + 1, num_laps=1) for index in range(num_cars)], session_uid=UID,
+            frame=0, overall_frame=0))
     elif trigger == "just_in_case":
-        await manager.inject(packets.lap(car(0, lap=1, lap_distance=10), session_uid=NEXT_UID))
+        await manager.inject(packets.lap(car(0, lap=1, lap_distance=10), session_uid=NEXT_UID, frame=0,
+                                         overall_frame=0))
+    elif trigger == "restart":
+        await manager.inject(packets.lap(car(0, lap=1, lap_distance=10), session_uid=UID, frame=0, overall_frame=0))
     else:
         with allure.step("Manual save"):
             await handleManualSave(handler.m_logger, handler.m_session_state_ref, handler)
@@ -110,7 +121,7 @@ async def test_pngt_saved_while_spectating(manager: InjectingTelemetryManager, p
     await _end(handler, packets, "final_classification", len(drivers))
 
     assert saves.requests == _saves("final_classification", pngt=True)
-    _, session_metadata, _, driver_records, driver_data = saves.pngt_args[0]
+    _, session_metadata, _, driver_records, driver_data, _ = saves.pngt_args[0]
     assert [record.name for record in driver_records] == ["Host", "Guest 1", "Guest 2", "AI"]
     assert {index: [lap.metadata.lap_number for lap in export.completed_laps]
             for index, export in driver_data.items()} == {0: [1], 1: [1], 2: [1], 3: [1]}
@@ -183,6 +194,89 @@ async def test_pngt_ers_capacity_only_for_f1(manager: InjectingTelemetryManager,
     await _session_with_a_lap(manager, packets, RACE, drivers, formula=formula)
     await _end(handler, packets, "final_classification", len(drivers))
 
-    _, session_metadata, _, _, _ = saves.pngt_args[0]
+    _, session_metadata, _, _, _, _ = saves.pngt_args[0]
     assert session_metadata.ers_max_capacity_j == ers_max_capacity_j
     assert session_metadata.player_index == 3
+
+# ------------------------- SESSION TELEMETRY --------------------------------------------------------------------------
+
+def _environment_telemetry_view(environment_telemetry: EnvironmentTelemetryData) -> dict:
+    return {key: values.tolist() for key, values in environment_telemetry.telemetry.items()}
+
+
+async def _conditions(manager: InjectingTelemetryManager, packets: Packets, session_uid: int, weather: Weather,
+                      track_temp: int, air_temp: int, safety_car_status: SafetyCarType) -> None:
+    """A race SESSION packet at Silverstone with these conditions."""
+    await manager.inject(packets.session(
+        session_uid=session_uid, session_type=RACE.name, track=TrackID.Silverstone, total_laps=5,
+        track_length=LAP_TRACK_LENGTHS[TrackID.Silverstone], weather=weather, track_temp=track_temp,
+        air_temp=air_temp, safety_car_status=safety_car_status))
+
+
+def _overall_frames(manager: InjectingTelemetryManager, session_uid: int) -> List[int]:
+    return [packet.m_header.m_overallFrameIdentifier for packet in manager.injected
+            if isinstance(packet, PacketSessionData) and packet.m_header.m_sessionUID == session_uid]
+
+
+@allure.story("Environment telemetry")
+@pytest.mark.parametrize("packet_format", ALL_FORMATS, indirect=True)
+@pytest.mark.parametrize("trigger", [*TRIGGERS, "restart"])
+@allure.title("The .pngt on {trigger} holds the weather, temperatures and safety car status of every SESSION packet "
+              "({packet_format})")
+async def test_pngt_holds_environment_telemetry(manager: InjectingTelemetryManager, packets: Packets,
+                                            handler: F1TelemetryHandler, saves: SaveRecorder, trigger: str) -> None:
+    """Race in which the player completes lap 1, then three SESSION packets: a virtual safety car comes and goes, as
+    in f1_25_mp_spec_race_austrailia (overall frames 7888 to 11937), and the light cloud turns overcast as the track
+    and air cool a degree. Then SEND and FINAL_CLASSIFICATION, a LAP_DATA on the next UID, SEND and a LAP_DATA for a
+    restart, or a manual save. The game sends the packets that end a session on frame 0 and overall frame 0, as in
+    f1_26_sp_monza_restricted_5lap.
+
+    Expected: the .pngt's environment telemetry has a sample per SESSION packet, the first one included, at its overall
+    frame, with the game's raw weather, temperatures and safety car status."""
+    await _session_with_a_lap(manager, packets, RACE, [player("Player")])
+    await _conditions(manager, packets, UID, Weather.LIGHT_CLOUD, 28, 20, SafetyCarType.NO_SAFETY_CAR)
+    await _conditions(manager, packets, UID, Weather.LIGHT_CLOUD, 28, 20, SafetyCarType.VIRTUAL_SAFETY_CAR)
+    await _conditions(manager, packets, UID, Weather.OVERCAST, 27, 19, SafetyCarType.NO_SAFETY_CAR)
+    await _end(handler, packets, trigger, num_cars=1)
+
+    environment_telemetry = saves.pngt_args[0][5]
+    assert [sensor.key for sensor in environment_telemetry.sensors] == ["weather", "track_temp", "air_temp",
+                                                                    "safety_car_status"]
+    assert _environment_telemetry_view(environment_telemetry) == {
+        "frame_id": _overall_frames(manager, UID),
+        "weather": [0, 1, 1, 2],
+        "track_temp": [0, 28, 28, 27],
+        "air_temp": [0, 20, 20, 19],
+        "safety_car_status": [0, 0, 2, 0],
+    }
+
+
+@allure.story("Environment telemetry")
+@allure.title("With the lap analyzer off, no environment telemetry is recorded")
+async def test_no_environment_telemetry_with_the_lap_analyzer_off(manager: InjectingTelemetryManager, packets: Packets,
+                                                              state: SessionState, settings: PngSettings) -> None:
+    """Race with the lap analyzer off, in which the player completes lap 1, then another SESSION packet.
+
+    Expected: the environment telemetry recorder holds nothing."""
+    state.updateLapAnalyzerSettings(settings.LapAnalyzer.model_copy(update={"enable": False}))
+    await _session_with_a_lap(manager, packets, RACE, [player("Player")])
+    await _conditions(manager, packets, UID, Weather.CLEAR, 30, 22, SafetyCarType.NO_SAFETY_CAR)
+
+    assert state.m_env_tel_rec.export() is None
+
+
+@allure.story("Environment telemetry")
+@allure.title("A new session UID starts the environment telemetry over")
+async def test_new_session_uid_starts_environment_telemetry_over(manager: InjectingTelemetryManager, packets: Packets,
+                                                              state: SessionState) -> None:
+    """Race on UID 100 with two SESSION packets, then a SESSION packet on UID 200, as the game sends for the next
+    session. Constructed, not captured.
+
+    Expected: only UID 200's packet is recorded."""
+    await _conditions(manager, packets, UID, Weather.CLEAR, 30, 22, SafetyCarType.NO_SAFETY_CAR)
+    await _conditions(manager, packets, UID, Weather.CLEAR, 31, 22, SafetyCarType.NO_SAFETY_CAR)
+    await _conditions(manager, packets, NEXT_UID, Weather.HEAVY_RAIN, 25, 18, SafetyCarType.NO_SAFETY_CAR)
+
+    assert _environment_telemetry_view(state.m_env_tel_rec.export()) == {
+        "frame_id": _overall_frames(manager, NEXT_UID), "weather": [4], "track_temp": [25], "air_temp": [18],
+        "safety_car_status": [0]}

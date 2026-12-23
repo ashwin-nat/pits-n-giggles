@@ -1,0 +1,5 @@
+{
+  "description": "A manifest with `environment_sensors` whose `environment_channels` lacks `frame_id`",
+  "error": "InvalidManifestError",
+  "at": "open"
+}

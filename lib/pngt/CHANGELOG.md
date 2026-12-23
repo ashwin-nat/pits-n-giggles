@@ -13,6 +13,9 @@ version they landed in; see the versioning policy in [README.md](README.md).
   version 2 those samples were left out, so it always increased. `frame_id` never goes back.
 - `lap_time_ms` can go back within a lap: F1 sets a car's lap timer back by up to a few seconds, usually at a
   sector line and mostly online. Those samples were left out before, until the timer had caught up.
+- Added later, optional: `environment_telemetry.npz`, samples of the environment sensors (weather, temperatures,
+  safety car status) by `frame_id`, described by the manifest's new `environment_sensors` and `environment_channels`.
+  Older version 3 files have neither, and readers that don't know them ignore both.
 
 ## Version 2
 

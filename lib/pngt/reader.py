@@ -27,7 +27,7 @@ import json
 import math
 import zipfile
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from io import BytesIO
 from pathlib import Path
@@ -36,14 +36,17 @@ from typing import Iterator, Optional, Union
 import numpy as np
 
 from .archive import (CONTENT_LAP_TELEMETRY, CONTENT_SESSION_DATA,
-                      MANIFEST_MANDATORY_CHANNELS, MAX_ENTRY_BYTES, NAN_SUFFIX,
+                      MANIFEST_MANDATORY_CHANNELS, MANIFEST_ENVIRONMENT_CHANNELS,
+                      MANIFEST_ENVIRONMENT_SENSORS, MAX_ENTRY_BYTES, NAN_SUFFIX,
                       READABLE_VERSIONS, SENSOR_MANIFEST_ENTRY,
                       read_contents_from_zip, read_entry, read_json,
                       read_version, validate_pngt_zip)
-from .dto import (DEFAULT_ENCODING, LAP_DISTANCE, LAP_TIME_MS, Contents, Driver,
-                  LapRow, LapTelemetryPaths, Sensor, SensorEncoding,
-                  SensorType, Session, SessionBest, SessionLaps, Track)
-from .exceptions import (CorruptedTelemetryError, DriverNotFoundError,
+from .dto import (DEFAULT_ENCODING, FRAME_ID, LAP_DISTANCE, LAP_TIME_MS,
+                  ENVIRONMENT_TELEMETRY_ENTRY, Contents, Driver, LapRow,
+                  LapTelemetryPaths, Sensor, SensorEncoding, SensorType,
+                  Session, SessionBest, SessionLaps, Track)
+from .exceptions import (CorruptedEnvironmentTelemetryError,
+                         CorruptedTelemetryError, DriverNotFoundError,
                          FileClosedError, InvalidManifestError,
                          LapNotFoundError, MalformedSessionError,
                          SectionNotPresentError, UnsupportedVersionError)
@@ -68,10 +71,14 @@ class ParsedSession:
 
 @dataclass(frozen=True)
 class Manifest:
-    """A file's manifest.json, parsed. `sensors` is keyed by sensor key, in manifest order."""
+    """A file's manifest.json, parsed. `sensors` and `environment_sensors` are keyed by sensor key, in manifest
+    order."""
     version: int
     sensors: dict[str, Sensor]
     mandatory_encodings: dict[str, SensorEncoding]
+    environment_sensors: dict[str, Sensor] = field(default_factory=dict)
+    # The encoding of every array environment_telemetry.npz may hold: its channels' and its sensors'
+    environment_encodings: dict[str, SensorEncoding] = field(default_factory=dict)
 
     @cached_property
     def encodings(self) -> dict[str, SensorEncoding]:
@@ -139,7 +146,7 @@ class Lap(LapRow):
     @cached_property
     def _npz(self) -> zipfile.ZipFile:
         raw = self._file._read_entry(_PATHS.lap_entry(self._driver_index, self.lap_number))
-        return _open_npz(raw, self._file.manifest)
+        return _open_npz(raw, self._file.manifest.encodings)
 
     def get_sensor(self, key: str) -> Optional[np.ndarray]:
         """One sensor's samples for this lap.
@@ -174,13 +181,63 @@ class Lap(LapRow):
         return array
 
 
+class EnvironmentTelemetry:
+    """The samples of the environment sensors, from PngtFile.environment_telemetry: get_sensor() for each key of
+    PngtFile.environment_sensors, plus frame_id. A file without environment sensors returns None for every key."""
+
+    def __init__(self, file: "PngtFile") -> None:
+        self._file = file
+
+    @cached_property
+    def _arrays(self) -> dict[str, np.ndarray]:
+        file = self._file
+        manifest = file.manifest
+        if not manifest.environment_sensors:
+            return {}
+        try:
+            raw = file._read_entry(ENVIRONMENT_TELEMETRY_ENTRY)
+            npz = _open_npz(raw, manifest.environment_encodings)
+            arrays = {key: _decode_key(npz, key, encoding, manifest.version)
+                      for key, encoding in manifest.environment_encodings.items()}
+        except KeyError as exc:
+            raise CorruptedEnvironmentTelemetryError(file.path, f"{ENVIRONMENT_TELEMETRY_ENTRY} is missing") from exc
+        except (ValueError, zipfile.BadZipFile, zlib.error) as exc:
+            raise CorruptedEnvironmentTelemetryError(file.path, str(exc)) from exc
+        if len({array.size for array in arrays.values()}) > 1:
+            raise CorruptedEnvironmentTelemetryError(file.path, "its arrays differ in length")
+        for array in arrays.values():
+            array.flags.writeable = False
+        return arrays
+
+    def get_sensor(self, key: str) -> Optional[np.ndarray]:
+        """One environment sensor's samples. A sample holds until the next one, so the value at a lap sample is
+        that of the last environment sample at or before its frame_id.
+
+        The first call reads and decodes every environment sensor, and later calls return the same arrays.
+
+        Args:
+            key: A key of `PngtFile.environment_sensors`, or `frame_id`.
+
+        Returns:
+            A read-only float32 array, the same length for every key, NaN where a sample has no value, or
+                None for a key the file doesn't hold: every key in a file without environment sensors.
+
+        Raises:
+            FileClosedError: If the samples haven't been read yet and the file is closed.
+            CorruptedEnvironmentTelemetryError: If environment_telemetry.npz is missing or doesn't decode.
+            EntryTooLargeError: If environment_telemetry.npz declares more than 256 MiB decompressed.
+        """
+        return self._arrays.get(key)
+
+
 class PngtFile:
     """An open .pngt file, from open(). The header, metadata and every driver's laps are read and checked
     once, on open; a lap's telemetry is read on its first get_sensor(). Close it, or use it as a context
     manager.
 
-    A file without lap telemetry opens too: `session`, `drivers`, `sensors`, `manifest`, lap(), laps()
-    and the is_*_available() checks then raise SectionNotPresentError."""
+    A file without lap telemetry opens too: `session`, `drivers`, `sensors`, `environment_sensors`,
+    `environment_telemetry`, `manifest`, lap(), laps() and the is_*_available() checks then raise
+    SectionNotPresentError."""
 
     def __init__(self, path: Union[Path, str]) -> None:
         self.path = Path(path)
@@ -226,6 +283,12 @@ class PngtFile:
         """The file's sensors by key, in manifest order. Every lap holds all of them, plus lap_distance,
         lap_time_ms and, in files from version 3 on, frame_id."""
         return self._section().manifest.sensors
+
+    @property
+    def environment_sensors(self) -> dict[str, Sensor]:
+        """The environment sensors by key, in manifest order: ones that belong to no driver or lap, such as
+        the weather. Empty when the file has none. `environment_telemetry` holds their samples."""
+        return self._section().manifest.environment_sensors
 
     @property
     def manifest(self) -> Manifest:
@@ -302,6 +365,17 @@ class PngtFile:
         """
         driver_index = self._listed(driver)
         return [Lap(row, self, driver_index) for row in self._rows.get(driver_index, {}).values()]
+
+    @cached_property
+    def environment_telemetry(self) -> EnvironmentTelemetry:
+        """The samples of the environment sensors, read on the first `get_sensor()`. There even when the file
+        has no environment sensors, giving None for every key then.
+
+        Raises:
+            SectionNotPresentError: If the file holds no lap telemetry.
+        """
+        self._section()
+        return EnvironmentTelemetry(self)
 
     def session_data(self) -> Optional[dict]:
         """The session_data section as stored, parsed.
@@ -430,14 +504,15 @@ def decode_array(stored: np.ndarray, scale: float, order: int) -> np.ndarray:
     return (decoded * np.float64(scale)).astype(np.float32)
 
 
-def _open_npz(raw: bytes, manifest: Manifest) -> zipfile.ZipFile:
-    """A lap's .npz, its arrays checked against the manifest. Raises ValueError."""
+def _open_npz(raw: bytes, encodings: dict[str, SensorEncoding]) -> zipfile.ZipFile:
+    """A lap's .npz, or the environment telemetry's, its arrays checked against the manifest's encodings for it.
+    Raises ValueError."""
     try:
         npz = zipfile.ZipFile(BytesIO(raw))  # pylint: disable=consider-using-with  # the Lap keeps it
     except (zipfile.BadZipFile, OSError, EOFError) as exc:
         raise ValueError(f"not a readable .npz: {exc}") from exc
     for key in _array_keys(npz):
-        if key not in manifest.encodings:
+        if key not in encodings:
             raise ValueError(f"{key!r} has no manifest entry")
     return npz
 
@@ -450,10 +525,10 @@ def _array_keys(npz: zipfile.ZipFile) -> list[str]:
 
 
 def _decode_key(npz: zipfile.ZipFile, key: str, encoding: SensorEncoding, version: int) -> np.ndarray:
-    """One array of a lap, decoded to float32 with NaN restored. Raises ValueError."""
+    """One array of a .npz, decoded to float32 with NaN restored. Raises ValueError."""
     name = f"{key}.npy"
     if name not in npz.NameToInfo:
-        raise ValueError(f"the lap has no {key!r} array")
+        raise ValueError(f"no {key!r} array")
     try:
         stored = _read_npy(npz, name)
         allowed = _LAP_DTYPES[version]
@@ -553,23 +628,41 @@ def _parse_manifest(raw, version: int, path) -> Manifest:
             mandatory = {key: _parse_encoding(channels[key]["encoding"]) for key in (*_REQUIRED_COLUMNS, *channels)}
         else:
             mandatory = dict.fromkeys(_REQUIRED_COLUMNS, DEFAULT_ENCODING)
-        sensors = {
-            key: Sensor(
-                key=key,
-                label=meta["label"],
-                unit=meta["unit"],
-                type=SensorType(meta["type"]),
-                encoding=_parse_encoding(meta["encoding"]) if encoded else DEFAULT_ENCODING,
-                range=tuple(meta["range"]) if "range" in meta else None,
-                should_display=meta.get("should_display", True),
-            )
-            for key, meta in raw.get("sensors", {}).items()
-        }
+        sensors = {key: _parse_sensor(key, meta, encoded) for key, meta in raw.get("sensors", {}).items()}
+        environment_sensors, environment_encodings = _parse_environment_sections(raw, path)
     except KeyError as exc:
         raise InvalidManifestError(path, f"entry missing required field {exc}") from exc
     except (TypeError, ValueError) as exc:
         raise InvalidManifestError(path, f"invalid entry: {exc}") from exc
-    return Manifest(version=version, sensors=sensors, mandatory_encodings=mandatory)
+    return Manifest(version=version, sensors=sensors, mandatory_encodings=mandatory,
+                    environment_sensors=environment_sensors, environment_encodings=environment_encodings)
+
+
+def _parse_sensor(key: str, meta: dict, encoded: bool) -> Sensor:
+    return Sensor(
+        key=key,
+        label=meta["label"],
+        unit=meta["unit"],
+        type=SensorType(meta["type"]),
+        encoding=_parse_encoding(meta["encoding"]) if encoded else DEFAULT_ENCODING,
+        range=tuple(meta["range"]) if "range" in meta else None,
+        should_display=meta.get("should_display", True),
+    )
+
+
+def _parse_environment_sections(raw: dict, path) -> tuple[dict[str, Sensor], dict[str, SensorEncoding]]:
+    """manifest.json's environment sensors, and the encoding of every environment telemetry array. Both empty when the
+    file has no environment sensors."""
+    sensors_raw = raw.get(MANIFEST_ENVIRONMENT_SENSORS)
+    if sensors_raw is None:
+        return {}, {}
+    channels = raw.get(MANIFEST_ENVIRONMENT_CHANNELS)
+    if not isinstance(sensors_raw, dict) or not isinstance(channels, dict) or FRAME_ID not in channels:
+        raise InvalidManifestError(path, f"'{MANIFEST_ENVIRONMENT_SENSORS}' needs an object, and "
+                                         f"'{MANIFEST_ENVIRONMENT_CHANNELS}' with '{FRAME_ID}'")
+    sensors = {key: _parse_sensor(key, meta, encoded=True) for key, meta in sensors_raw.items()}
+    encodings = {key: _parse_encoding(channel["encoding"]) for key, channel in channels.items()}
+    return sensors, {**encodings, **{key: sensor.encoding for key, sensor in sensors.items()}}
 
 
 def _parse_encoding(raw: dict) -> SensorEncoding:

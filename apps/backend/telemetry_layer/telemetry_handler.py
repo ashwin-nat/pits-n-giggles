@@ -368,6 +368,8 @@ class F1TelemetryHandler:
             old_uid = self.m_last_session_uid
             if new_uid == 0:
                 return  # menu packet
+            self.m_session_state_ref.setFrame(packet.m_header.m_frameIdentifier,
+                                              packet.m_header.m_overallFrameIdentifier)
             if new_uid == old_uid:
                 self._checkSessionRestart(packet)
                 return

@@ -1,5 +1,5 @@
 {
-  "description": "v3: two drivers, session data, and `frame_id` in every lap. Driver 0's lap 2 has a gap in its frames, left by a flashback",
+  "description": "v3: two drivers, session data, environment telemetry with a missing sample, and `frame_id` in every lap. Driver 0's lap 2 has a gap in its frames, left by a flashback",
   "contents": {
     "lap_telemetry": true,
     "session_data": "session_data/sample.json"
@@ -255,6 +255,39 @@
         "written": [95.0, 96.0, 97.0, 98.0, 99.0, 100.0, 101.0, 102.0],
         "bound": 0.5
       }
+    }
+  },
+  "environment_sensors": {
+    "weather": {
+      "label": "Weather",
+      "unit": "",
+      "type": "discrete",
+      "should_display": true,
+      "range": [0, 6]
+    },
+    "track_temp": {
+      "label": "Track_Temp",
+      "unit": "u",
+      "type": "continuous",
+      "should_display": true,
+      "range": null
+    }
+  },
+  "environment_telemetry": {
+    "frame_id": {
+      "values": [990.0, 1020.0, 1050.0, 1080.0],
+      "written": [990.0, 1020.0, 1050.0, 1080.0],
+      "bound": 0.5
+    },
+    "weather": {
+      "values": [0.0, 0.0, 3.0, 3.0],
+      "written": [0.0, 0.0, 3.0, 3.0],
+      "bound": 0.5
+    },
+    "track_temp": {
+      "values": [31.0, 31.0, null, 30.0],
+      "written": [31.0, 31.0, null, 30.0],
+      "bound": 0.5
     }
   }
 }

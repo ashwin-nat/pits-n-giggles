@@ -28,8 +28,8 @@ from typing import Generic, Optional, Sequence, TypeVar
 
 import numpy as np
 
-from .dto import (MANDATORY_TELEMETRY_KEYS, CompletedLap, DriverExportData,
-                  LapMetadata, Sensor)
+from .dto import (FRAME_ID, MANDATORY_TELEMETRY_KEYS, CompletedLap,
+                  DriverExportData, LapMetadata, Sensor, EnvironmentTelemetryData)
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
@@ -51,10 +51,22 @@ class BaseTelemetrySnapshot:
     lap_time_ms: int      # elapsed time this lap, milliseconds
     frame_id: int         # the sim's frame counter, which never goes back in a session
 
+@dataclass(slots=True)
+class BaseEnvironmentSnapshot:
+    """The mandatory fields of every session snapshot. A real one subclasses this, also with `slots=True`"""
+    frame_id: int         # the sim's frame counter, which never goes back in a session
+    timeline_frame: int   # a frame counter that goes back on a rewind; not written, used to drop undone samples
+
+# Each kept sample's timeline frame, which rises with frame_id since every rewind is cut
+_TIMELINE_FRAME = "timeline_frame"
+_TIMELINE_COL = 1
+
 S = TypeVar("S", bound=BaseTelemetrySnapshot)
+P = TypeVar("P", bound=BaseEnvironmentSnapshot)
+T = TypeVar("T")
 
 @dataclass(frozen=True)
-class RecordedSensor(Generic[S]):
+class RecordedSensor(Generic[T]):
     """One sensor: its manifest entry (`config`) plus the snapshot attribute it is read from
     (`field`). A None value means "unavailable this packet" and is stored as NaN. Which snapshot
     field backs which key is decided by whoever builds the `RecordedSensor` list (e.g.
@@ -63,7 +75,8 @@ class RecordedSensor(Generic[S]):
     field: str
 
 class _LapBuffer:
-    """One lap's samples: a float32 row per sample, a column per key. Grows by doubling."""
+    """One lap's samples, or the environment telemetry's: a float32 row per sample, a column per key. Grows by
+    doubling."""
 
     __slots__ = ("_keys", "_data", "n")
 
@@ -241,3 +254,46 @@ class DriverTelemetryRecorder(Generic[S]):
         self._buffer.load(restored.telemetry)
         self._current_lap_number = lap_number
         self._standing_start = restored.metadata.standing_start
+
+
+class EnvironmentTelemetryRecorder(Generic[P]):
+    """Accumulates the environment sensors, which belong to no driver or lap, for a session: one sample
+    per update(), keyed by the snapshot's frame_id. A rewind drops the samples it undid. No I/O, no knowledge of
+    the .pngt format."""
+
+    def __init__(self, sensors: Sequence[RecordedSensor[P]]) -> None:
+        self._sensors = tuple(sensors)
+        keys = [sensor.config.key for sensor in self._sensors]
+        if not keys or len(keys) != len(set(keys)) or FRAME_ID in keys:
+            raise ValueError(f"sensors must be one or more unique keys other than {FRAME_ID!r}, got {keys!r}")
+
+        self._read_row = attrgetter(FRAME_ID, _TIMELINE_FRAME, *(sensor.field for sensor in self._sensors))
+        self._buffer = _LapBuffer((FRAME_ID, _TIMELINE_FRAME, *keys))
+        self._last_frame = 0
+        self._max_frame_id = 0
+
+    def on_frame(self, timeline_frame: int, frame_id: int) -> None:
+        """Called with the frames of everything the caller sees, not only samples, to cut a rewind where it lands.
+        A rewind sets timeline_frame back with frame_id at or past the highest seen: the samples at or past
+        timeline_frame are dropped. A frame_id below the highest is no rewind (a session ending or starting over)
+        and is ignored."""
+        if frame_id < self._max_frame_id:
+            return
+        self._max_frame_id = frame_id
+        if timeline_frame < self._last_frame:
+            self._buffer.truncate(self._buffer.first_at_or_past(_TIMELINE_COL, timeline_frame))
+        self._last_frame = timeline_frame
+
+    def update(self, snapshot: P) -> None:
+        """Called on every sample of the environment sensors. frame_id must not go back. Calls on_frame() with the
+        snapshot's frames first."""
+        self.on_frame(snapshot.timeline_frame, snapshot.frame_id)
+        self._buffer.append(self._read_row(snapshot))
+
+    def export(self) -> Optional[EnvironmentTelemetryData]:
+        """The samples so far, None before the first. Never mutates internal state."""
+        if not self._buffer.n:
+            return None
+        telemetry = self._buffer.columns()
+        del telemetry[_TIMELINE_FRAME]
+        return EnvironmentTelemetryData(sensors=[sensor.config for sensor in self._sensors], telemetry=telemetry)

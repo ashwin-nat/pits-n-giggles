@@ -109,6 +109,14 @@ export class CorruptedTelemetryError extends PngtError {
   }
 }
 
+/** The manifest lists environment sensors, and environment_telemetry.npz is missing or doesn't decode. */
+export class CorruptedEnvironmentTelemetryError extends PngtError {
+  override name = "CorruptedEnvironmentTelemetryError";
+  constructor(path: string, reason: string) {
+    super(`Corrupted environment telemetry in ${path}: ${reason}`);
+  }
+}
+
 function repr(value: unknown): string {
   return JSON.stringify(value) ?? String(value);
 }

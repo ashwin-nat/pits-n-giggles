@@ -98,3 +98,8 @@ class CorruptedTelemetryError(PngtError, ValueError):
     """Raised when a lap's .npz bytes don't decode (e.g. truncated mid-capture)."""
     def __init__(self, path, driver_index, lap_number, reason):
         super().__init__(f"Corrupted telemetry for driver_index {driver_index}, lap {lap_number} in {path}: {reason}")
+
+class CorruptedEnvironmentTelemetryError(PngtError, ValueError):
+    """Raised when the manifest lists environment sensors and environment_telemetry.npz is missing or doesn't decode."""
+    def __init__(self, path, reason):
+        super().__init__(f"Corrupted environment telemetry in {path}: {reason}")

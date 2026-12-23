@@ -47,8 +47,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from lib.pngt import (MANDATORY_TELEMETRY_ENCODINGS, CompletedLap,  # noqa: E402
                       DriverExportData, DriverRecord, LapMetadata,
                       Sensor, SensorEncoding, SensorType,
-                      SessionDataEntry, SessionMetadata, Track,
-                      write_session, write_session_data_only)
+                      SessionDataEntry, SessionMetadata, EnvironmentTelemetryData,
+                      Track, write_session, write_session_data_only)
+from lib.pngt.dto import ENVIRONMENT_CHANNEL_ENCODINGS, ENVIRONMENT_TELEMETRY_ENTRY  # noqa: E402
 from lib.pngt.writer import encode_array  # noqa: E402
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
@@ -119,14 +120,22 @@ def _driver_data() -> dict[int, DriverExportData]:
         1: DriverExportData(1, [_lap(1, _telemetry(step=40.0), time_ms=91_250, valid=False)]),
     }
 
+def _environment_telemetry() -> EnvironmentTelemetryData:
+    """A sample every 30 frames, one of them without a track temperature."""
+    return EnvironmentTelemetryData(
+        sensors=[_sensor("weather", 1, 0, True, range=(0, 6)), _sensor("track_temp", 1, 1)],
+        telemetry={"frame_id": [990.0, 1020.0, 1050.0, 1080.0], "weather": [0.0, 0.0, 3.0, 3.0],
+                   "track_temp": [31.0, 31.0, float("nan"), 30.0]})
+
 # -------------------------------------- ARCHIVES ----------------------------------------------------------------------
 
 def _written(data: Optional[dict[int, DriverExportData]] = None,
-             session_data: Optional[SessionDataEntry] = None) -> Entries:
+             session_data: Optional[SessionDataEntry] = None,
+             environment_telemetry: Optional[EnvironmentTelemetryData] = None) -> Entries:
     """The entries write_session() produces, lap files repacked deterministically."""
     with tempfile.TemporaryDirectory() as tmp:
         path = write_session(Path(tmp) / "case.pngt", _session(), _sensors(), _drivers(),
-                             _driver_data() if data is None else data, session_data=session_data)
+                             _driver_data() if data is None else data, environment_telemetry, session_data=session_data)
         return _read_entries(path)
 
 
@@ -181,7 +190,8 @@ def _patch_laps(entries: Entries, patch: Callable[[dict[str, np.ndarray]], None]
 
 # -------------------------------------- EXPECTATIONS ------------------------------------------------------------------
 
-def _expected(description: str, entries: Entries, data: Optional[dict[int, DriverExportData]]) -> dict:
+def _expected(description: str, entries: Entries, data: Optional[dict[int, DriverExportData]],
+              environment_telemetry: Optional[EnvironmentTelemetryData] = None) -> dict:
     """What a reader must return for a readable file, from its JSON entries and the source telemetry."""
     header = json.loads(entries["header.json"])
     contents = header["contents"]
@@ -195,19 +205,32 @@ def _expected(description: str, entries: Entries, data: Optional[dict[int, Drive
     if not has_laps:
         return expected
     drivers = json.loads(entries["drivers.json"])["drivers"]
+    manifest = json.loads(entries["manifest.json"])
     expected.update(
         version=header["version"],
         session=_session_view(json.loads(entries["session.json"])),
-        sensors={key: {"label": s["label"], "unit": s["unit"], "type": s["type"],
-                       "should_display": s.get("should_display", True), "range": s.get("range")}
-                 for key, s in json.loads(entries["manifest.json"])["sensors"].items()},
+        sensors=_sensors_view(manifest["sensors"]),
         drivers=[{"driver_index": d["driver_index"], "name": d["name"], "team": d["team"],
                   "car_number": d["car_number"], "nationality": d.get("nationality"),
                   "platform": d.get("platform"), "is_telemetry_public": d["is_telemetry_public"]} for d in drivers],
         laps={str(d["driver_index"]): _laps_view(entries, d["driver_index"]) for d in drivers},
         telemetry=_telemetry_expected(data),
+        environment_sensors=_sensors_view(manifest.get("environment_sensors", {})),
+        environment_telemetry=(None if environment_telemetry is None
+                               else _environment_telemetry_expected(environment_telemetry)),
     )
     return expected
+
+
+def _sensors_view(sensors: dict) -> dict:
+    return {key: {"label": s["label"], "unit": s["unit"], "type": s["type"],
+                  "should_display": s.get("should_display", True), "range": s.get("range")}
+            for key, s in sensors.items()}
+
+
+def _environment_telemetry_expected(environment_telemetry: EnvironmentTelemetryData) -> dict:
+    encodings = {**ENVIRONMENT_CHANNEL_ENCODINGS, **{s.key: s.encoding for s in environment_telemetry.sensors}}
+    return {key: _array_expected(values, encodings[key]) for key, values in environment_telemetry.telemetry.items()}
 
 
 def _session_view(raw: dict) -> dict:
@@ -254,20 +277,23 @@ def _json_floats(array: np.ndarray) -> list[Optional[float]]:
 
 # -------------------------------------- CASES -------------------------------------------------------------------------
 
-def _ok(description: str, entries: Entries, data=None) -> tuple[Entries, dict]:
-    return entries, _expected(description, entries, data)
+def _ok(description: str, entries: Entries, data=None, environment_telemetry=None) -> tuple[Entries, dict]:
+    return entries, _expected(description, entries, data, environment_telemetry)
 
 
-def _rejected(description: str, entries: Entries, error: str, lap: Optional[str] = None) -> tuple[Entries, dict]:
-    expected = {"description": description, "error": error, "at": "open" if lap is None else "lap"}
+def _rejected(description: str, entries: Entries, error: str, lap: Optional[str] = None,
+              at: Optional[str] = None) -> tuple[Entries, dict]:
+    expected = {"description": description, "error": error, "at": at or ("open" if lap is None else "lap")}
     if lap is not None:
         expected["lap"] = lap
     return entries, expected
 
 
 def _v3_session():
-    return _ok("v3: two drivers, session data, and `frame_id` in every lap. Driver 0's lap 2 has a gap in its frames, "
-               "left by a flashback", _written(session_data=_SESSION_DATA))
+    return _ok("v3: two drivers, session data, environment telemetry with a missing sample, and `frame_id` in every "
+               "lap. Driver 0's lap 2 has a gap in its frames, left by a flashback",
+               _written(session_data=_SESSION_DATA, environment_telemetry=_environment_telemetry()),
+               environment_telemetry=_environment_telemetry())
 
 
 def _v3_nan_samples():
@@ -325,6 +351,29 @@ def _without_lap_distance():
     return _rejected("A v3 manifest whose `mandatory_channels` lacks `lap_distance`", entries, "InvalidManifestError")
 
 
+def _session_array_not_in_manifest():
+    entries = _written(environment_telemetry=_environment_telemetry())
+    arrays = _lap_arrays(entries, ENVIRONMENT_TELEMETRY_ENTRY)
+    arrays["humidity"] = arrays["weather"]
+    entries[ENVIRONMENT_TELEMETRY_ENTRY] = _npz(arrays)
+    return _rejected("The environment telemetry holds a `humidity` array the manifest doesn't list", entries,
+                     "CorruptedEnvironmentTelemetryError", at="environment_telemetry")
+
+
+def _environment_telemetry_missing():
+    entries = _written(environment_telemetry=_environment_telemetry())
+    del entries[ENVIRONMENT_TELEMETRY_ENTRY]
+    return _rejected("The manifest lists environment sensors, and the file has no environment_telemetry.npz", entries,
+                     "CorruptedEnvironmentTelemetryError", at="environment_telemetry")
+
+
+def _environment_sensors_without_frame_id():
+    entries = _written(environment_telemetry=_environment_telemetry())
+    _patch_json(entries, "manifest.json", lambda manifest: manifest["environment_channels"].pop("frame_id"))
+    return _rejected("A manifest with `environment_sensors` whose `environment_channels` lacks `frame_id`", entries,
+                     "InvalidManifestError")
+
+
 def _future_version():
     entries = _written()
     _patch_json(entries, "header.json", lambda header: header.update(version=4))
@@ -340,6 +389,9 @@ CASES: dict[str, Callable[[], tuple[Entries, dict]]] = {
     # Rejected
     "reject_v3_array_not_in_manifest": _array_not_in_manifest,
     "reject_v3_without_lap_distance": _without_lap_distance,
+    "reject_v3_environment_array_not_in_manifest": _session_array_not_in_manifest,
+    "reject_v3_environment_telemetry_missing": _environment_telemetry_missing,
+    "reject_v3_environment_sensors_without_frame_id": _environment_sensors_without_frame_id,
     "reject_future_version": _future_version,
 }
 

@@ -32,35 +32,45 @@ interface Encoding {
   readonly order: number;
 }
 
-/** A file's manifest.json, parsed: the format version and the sensors. */
+/** A file's manifest.json, parsed: the format version, the sensors and the environment sensors. */
 export class Manifest {
   readonly version: number;
   /** The file's sensors by key, in manifest order. Every lap holds all of them. */
   readonly sensors: Readonly<Record<string, Sensor>>;
+  /** The environment sensors by key, in manifest order. Empty when the file has none. */
+  readonly environment_sensors: Readonly<Record<string, Sensor>>;
 
-  constructor(version: number, sensors: Sensor[], encodings: Map<string, Encoding>) {
+  constructor(version: number, sensors: Sensor[], encodings: Map<string, Encoding>,
+    environmentSensors: Sensor[] = [], environmentEncodings: Map<string, Encoding> = new Map()) {
     this.version = version;
     this.sensors = Object.freeze(Object.fromEntries(sensors.map((s) => [s.key, s])));
+    this.environment_sensors = Object.freeze(Object.fromEntries(environmentSensors.map((s) => [s.key, s])));
     ENCODINGS.set(this, encodings);
+    ENVIRONMENT_ENCODINGS.set(this, environmentEncodings);
     Object.freeze(this);
   }
 }
 
-/** A lap's bytes that don't decode. Callers turn it into a CorruptedTelemetryError. */
+/** A lap's or the environment telemetry's bytes that don't decode. Callers turn it into a Corrupted*Error. */
 export class LapDecodeError extends Error {}
 
 // Kept off the Manifest so callers never see scale or order
 const ENCODINGS = new WeakMap<Manifest, Map<string, Encoding>>();
+// The encoding of every array environment_telemetry.npz may hold: its channels' and its sensors'
+const ENVIRONMENT_ENCODINGS = new WeakMap<Manifest, Map<string, Encoding>>();
 const DEFAULT_ENCODING: Encoding = Object.freeze({ scale: 1, order: 0 });
 // npyjs drops the byte order character and throws on big-endian, so "i2" is "<i2"
 const LAP_DTYPES: Record<number, readonly string[]> = { 1: ["f4"], 2: ["i1", "i2", "i4"], 3: ["i1", "i2", "i4"] };
 const NAN_INDEX_DTYPE = "u4";
 const INT32_MAX = 2 ** 31 - 1;
 const MANDATORY_CHANNELS = "mandatory_channels";
+const ENVIRONMENT_CHANNELS = "environment_channels";
+const ENVIRONMENT_SENSORS = "environment_sensors";
+const FRAME_ID = "frame_id";
 const NAN_SUFFIX = ".nan";
 const SENSOR_TYPES: readonly string[] = ["continuous", "discrete"];
 
-/** A lap's .npz, its array names checked against the manifest. */
+/** A lap's .npz or the environment telemetry's, its array names checked against the manifest. */
 export interface LapNpz {
   readonly bytes: Uint8Array;
   readonly names: ReadonlySet<string>;
@@ -73,6 +83,30 @@ export function listsKey(manifest: Manifest, key: string): boolean {
 
 /** Lists a lap's .npz without inflating it. Throws LapDecodeError. */
 export function openLapNpz(bytes: Uint8Array, manifest: Manifest): LapNpz {
+  return openNpz(bytes, ENCODINGS.get(manifest)!);
+}
+
+/** One array of a lap, decoded to float32 with NaN restored. `key` is one listsKey() accepts. Throws LapDecodeError. */
+export function decodeLapKey(npz: LapNpz, manifest: Manifest, key: string): Float32Array {
+  return decodeKey(npz, manifest.version, ENCODINGS.get(manifest)!.get(key)!, key);
+}
+
+/**
+ * Every array of environment_telemetry.npz by key: frame_id and each environment sensor, all the same length.
+ * Throws LapDecodeError.
+ */
+export function decodeEnvironmentTelemetry(bytes: Uint8Array, manifest: Manifest): Record<string, Float32Array> {
+  const encodings = ENVIRONMENT_ENCODINGS.get(manifest)!;
+  const npz = openNpz(bytes, encodings);
+  const arrays = Object.fromEntries([...encodings].map(([key, encoding]) =>
+    [key, decodeKey(npz, manifest.version, encoding, key)]));
+  if (new Set(Object.values(arrays).map((array) => array.length)).size > 1) {
+    throw new LapDecodeError("its arrays differ in length");
+  }
+  return arrays;
+}
+
+function openNpz(bytes: Uint8Array, encodings: Map<string, Encoding>): LapNpz {
   const names = new Set<string>();
   try {
     unzipSync(bytes, { filter: ({ name }) => { names.add(name); return false; } });
@@ -82,19 +116,18 @@ export function openLapNpz(bytes: Uint8Array, manifest: Manifest): LapNpz {
   for (const name of names) {
     const key = name.slice(0, -".npy".length);
     const isNanIndex = key.endsWith(NAN_SUFFIX) && names.has(`${key.slice(0, -NAN_SUFFIX.length)}.npy`);
-    if (name.endsWith(".npy") && !isNanIndex && !listsKey(manifest, key)) {
+    if (name.endsWith(".npy") && !isNanIndex && !encodings.has(key)) {
       throw new LapDecodeError(`'${key}' has no manifest entry`);
     }
   }
   return { bytes, names };
 }
 
-/** One array of a lap, decoded to float32 with NaN restored. `key` is one listsKey() accepts. Throws LapDecodeError. */
-export function decodeLapKey(npz: LapNpz, manifest: Manifest, key: string): Float32Array {
+function decodeKey(npz: LapNpz, version: number, encoding: Encoding, key: string): Float32Array {
   const name = `${key}.npy`;
   const nanName = `${key}${NAN_SUFFIX}.npy`;
   if (!npz.names.has(name)) {
-    throw new LapDecodeError(`the lap has no '${key}' array`);
+    throw new LapDecodeError(`no '${key}' array`);
   }
   let entries: Record<string, Uint8Array>;
   try {
@@ -110,13 +143,13 @@ export function decodeLapKey(npz: LapNpz, manifest: Manifest, key: string): Floa
   } catch (err) {
     throw err instanceof LapDecodeError ? err : new LapDecodeError(`not a readable .npz: ${message(err)}`);
   }
-  const allowed = LAP_DTYPES[manifest.version] ?? [];
+  const allowed = LAP_DTYPES[version] ?? [];
   const stored = readNpy(entries, name);
   if (!allowed.includes(stored.dtype) || stored.shape.length !== 1 || stored.fortranOrder) {
     throw new LapDecodeError(`'${key}' is stored as ${stored.dtype} (${stored.shape.join(", ")}); version ` +
-      `${manifest.version} allows 1-D ${allowed.join(", ")}`);
+      `${version} allows 1-D ${allowed.join(", ")}`);
   }
-  const decoded = decodeArray(storedValues(stored, name), ENCODINGS.get(manifest)!.get(key)!);
+  const decoded = decodeArray(storedValues(stored, name), encoding);
   if (npz.names.has(nanName)) {
     const indices = readNpy(entries, nanName);
     if (indices.dtype !== NAN_INDEX_DTYPE || storedValues(indices, nanName).some((i) => i >= decoded.length)) {
@@ -158,7 +191,39 @@ export function buildManifest(raw: unknown, version: unknown, path: string): Man
     encodings.set(key, encoding);
     return sensor;
   });
-  return new Manifest(version, sensors, encodings);
+  const environmentEncodings = new Map<string, Encoding>();
+  const environmentSensors = parseEnvironmentSections(raw, environmentEncodings, path);
+  return new Manifest(version, sensors, encodings, environmentSensors, environmentEncodings);
+}
+
+/**
+ * manifest.json's environment sensors, filling `encodings` with every environment telemetry array's. None when
+ * absent.
+ */
+function parseEnvironmentSections(
+  raw: Record<string, unknown>,
+  encodings: Map<string, Encoding>,
+  path: string,
+): Sensor[] {
+  if (!Object.hasOwn(raw, ENVIRONMENT_SENSORS) || raw[ENVIRONMENT_SENSORS] === null) {
+    return [];
+  }
+  const sensorsRaw = raw[ENVIRONMENT_SENSORS];
+  const channels = raw[ENVIRONMENT_CHANNELS];
+  if (!isObject(sensorsRaw) || !isObject(channels) || !Object.hasOwn(channels, FRAME_ID)) {
+    throw new InvalidManifestError(path,
+      `'${ENVIRONMENT_SENSORS}' needs an object, and '${ENVIRONMENT_CHANNELS}' with '${FRAME_ID}'`);
+  }
+  for (const [key, channel] of Object.entries(channels)) {
+    encodings.set(key, parseEncoding(isObject(channel) ? channel.encoding : undefined, key, path));
+  }
+  return Object.entries(sensorsRaw).map(([key, meta]) => {
+    const sensor = toSensor(key, meta, path);
+    const encoding = parseEncoding(isObject(meta) ? meta.encoding : undefined, key, path);
+    checkSensor(sensor, encoding, path);
+    encodings.set(key, encoding);
+    return sensor;
+  });
 }
 
 function toSensor(key: string, meta: unknown, path: string): Sensor {

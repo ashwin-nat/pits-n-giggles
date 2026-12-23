@@ -24,12 +24,13 @@
 
 import math
 from dataclasses import dataclass
-from typing import Optional
+from enum import Enum
+from typing import Optional, Union
 
 from lib.config import LapAnalyzerSensorSettings
-from lib.pngt import (BaseTelemetrySnapshot, RecordedSensor, Sensor,
-                      SensorEncoding, SensorType)
-from lib.f1_types import CarStatusData
+from lib.pngt import (BaseEnvironmentSnapshot, BaseTelemetrySnapshot,
+                      RecordedSensor, Sensor, SensorEncoding, SensorType)
+from lib.f1_types import CarStatusData, PacketSessionData
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -100,6 +101,30 @@ class TelemetrySnapshot(BaseTelemetrySnapshot):
     motion_pos_y: Optional[float] = None
     motion_pos_z: Optional[float] = None
     motion_yaw: Optional[float] = None
+
+@dataclass(slots=True)
+class EnvironmentSnapshot(BaseEnvironmentSnapshot):
+    """The environment sensors at one session packet, passed to lib.pngt.EnvironmentTelemetryRecorder.update().
+    F1_ENVIRONMENT_SENSORS (below) names the fields it records."""
+    weather: Optional[int] = None
+    track_temp: Optional[int] = None
+    air_temp: Optional[int] = None
+    safety_car_status: Optional[int] = None
+
+    @classmethod
+    def from_packet(cls, packet: PacketSessionData) -> "EnvironmentSnapshot":
+        """The snapshot of a session packet, at its overall frame. Its frame, which goes back on a rewind, finds the
+        samples the rewind undid."""
+        return cls(frame_id=packet.m_header.m_overallFrameIdentifier,
+                   timeline_frame=packet.m_header.m_frameIdentifier,
+                   weather=_enum_value(packet.m_weather),
+                   track_temp=packet.m_trackTemperature,
+                   air_temp=packet.m_airTemperature,
+                   safety_car_status=_enum_value(packet.m_safetyCarStatus))
+
+def _enum_value(value: Union[Enum, int]) -> int:
+    """An enum field's value. safeCast() leaves a value the enum doesn't name as a plain int."""
+    return value.value if isinstance(value, Enum) else value
 
 # -------------------------------------- CONSTANTS ----------------------------------------------------------------------
 
@@ -426,3 +451,41 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             encoding=SensorEncoding(scale=0.0001, order=2)),
         field="motion_yaw"),
 }
+
+# The environment sensors, recorded whenever lap recording is on. No toggles: they cost a few KB a session
+F1_ENVIRONMENT_SENSORS: tuple[RecordedSensor[EnvironmentSnapshot], ...] = (
+    RecordedSensor(
+        config=Sensor(
+            key="weather",
+            label="Weather",
+            unit="",
+            type=SensorType.DISCRETE,
+            range=(0, 6),
+            encoding=SensorEncoding(scale=1, order=0)),
+        field="weather"),
+    RecordedSensor(
+        config=Sensor(
+            key="track_temp",
+            label="Track Temperature",
+            unit="°C",
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1, order=1)),
+        field="track_temp"),
+    RecordedSensor(
+        config=Sensor(
+            key="air_temp",
+            label="Air Temperature",
+            unit="°C",
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1, order=1)),
+        field="air_temp"),
+    RecordedSensor(
+        config=Sensor(
+            key="safety_car_status",
+            label="Safety Car Status",
+            unit="",
+            type=SensorType.DISCRETE,
+            range=(0, 3),
+            encoding=SensorEncoding(scale=1, order=0)),
+        field="safety_car_status"),
+)
