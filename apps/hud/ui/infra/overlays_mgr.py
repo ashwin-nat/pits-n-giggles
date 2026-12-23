@@ -31,7 +31,8 @@ from lib.rate_limiter import RateLimiter
 from lib.wdt import WatchDogTimerSync
 
 from ...common import get_ref_row, get_ref_row_index, is_tt_session
-from ..hf_types import HudOverlayData, InputTelemetryData, LiveSessionMotionInfo
+from ..hf_types import (HudOverlayData, InputTelemetryData,
+                        LiveSessionMotionInfo, CircuitPosData)
 from ..overlays import (BaseOverlay, CircuitInfoOverlay, HudOverlay,
                         InputTelemetryOverlay, LapTimerOverlay, MfdOverlay,
                         PuOverlay, TimingTowerOverlay, TrackRadarOverlay)
@@ -171,6 +172,7 @@ class OverlaysMgr:
         self._input_telemetry_update(data)
         self._motion_update(data)
         self._hud_overlay_update(data)
+        self._track_positions_update(data)
         if self.rate_limiter.allows("stream-overlay-update"):
             self.window_manager.emit_event('stream_overlay_update', data)
 
@@ -360,6 +362,10 @@ class OverlaysMgr:
     def _hud_overlay_update(self, data: Dict[str, Any]):
         """Send HUD data to HUD overlay."""
         self.window_manager.send_high_freq_data(HudOverlayData, data)
+
+    def _track_positions_update(self, data: Dict[str, Any]):
+        """Send every car's lap position to the circuit info overlay."""
+        self.window_manager.send_high_freq_data(CircuitPosData, data)
 
     def _set_overlays_visibility(self, visible: bool):
         self.window_manager.emit_event("__set_visibility__", {"visible": visible}, high_prio=True)

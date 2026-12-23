@@ -22,6 +22,7 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
+import re
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -47,6 +48,31 @@ def get_ers_mode_color(ers_mode: str, is_f126: bool = False, overtake_active: bo
     if is_f126 and ers_mode == "Overtake":
         return "#41bff3" if overtake_active else "#ff1744"
     return ERS_MODE_COLORS[ers_mode]
+
+TEAM_COLOR_DEFAULT = "#808080"
+TEAM_COLORS: Dict[str, str] = {
+    "red bull":         "#3671c6",
+    "red bull racing":  "#3671c6",
+    "rb":               "#6692ff",
+    "vcarb":            "#6692ff",
+    "mercedes":         "#27f4d2",
+    "ferrari":          "#e8002d",
+    "mclaren":          "#ff8000",
+    "aston martin":     "#229971",
+    "alpine":           "#ff87bc",
+    "haas":             "#b6babd",
+    "williams":         "#64c4ff",
+    "sauber":           "#52e252",
+    "audi":             "#52e252",
+    "cadillac":         "#fbbf24",
+    "alpha tauri":      "#1e2850",
+    "alfa romeo":       "#9b0000",
+}
+_TEAM_SEASON_SUFFIX = re.compile(r"\s+'?\d{2,4}$")
+
+def get_team_color(team: str) -> str:
+    """Team colour by name, ignoring case and a season suffix ("Mclaren '26"). Grey for any other team."""
+    return TEAM_COLORS.get(_TEAM_SEASON_SUFFIX.sub("", team).lower(), TEAM_COLOR_DEFAULT)
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
 
