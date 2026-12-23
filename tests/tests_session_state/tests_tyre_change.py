@@ -815,16 +815,14 @@ async def test_undone_stop_before_the_line_leaves_no_tyre_change(weird_race: Rac
 
 
 @allure.story("Flashback within the stop lap")
-@pytest.mark.xfail(strict=True, reason="open: a flashback on the same lap keeps the stint the undone stop added. "
-                                       "Fix not applied until a recording shows the mechanism, see "
-                                       "plans/bugs/open/undone-stop-leaves-tyre-change.md")
 @allure.title("A stop undone by a flashback on the same lap, then made again, is one tyre change, line before the "
               "garage ({normal_race.track.name})")
 async def test_undone_stop_after_the_line_then_made_again_is_one_tyre_change(normal_race: Race) -> None:
     """Race on the soft set, on lap 10, on a track where the line is before the garage. The car crosses onto lap 11,
     pits onto the medium set and drives off. It flashes back to before the box but after the line, so the lap number
     stays 11, TYRE_SETS reports the soft set again, then it stops again for the medium set and drives half a lap.
-    Built from hand-made packets, no recording has it yet.
+    As in f1_26_sp_race_china_flashback_stop_undone_restop (car 21, lap 2): FLBK at overall frame 8137, TYRE_SETS
+    reports the old set 0.75 s after the landing, and the stop is made again at overall frame 8444.
 
     Expected: one tyre change message, soft to medium, and two stints, the soft one and the medium one from lap 11."""
     with allure.step("The car crosses the line onto lap 11, then stops for the medium set"):

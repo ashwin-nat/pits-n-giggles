@@ -71,12 +71,16 @@ class PendingTyreChange:
         awaiting_lap_change (bool): True while a lap change is still awaited. Only ever True if is_stop_before_line.
         target_idx (int): The fitted tyre set index this change is for. Used to spot the set changing again
                           before this change settled.
+        detected_lap_num (int): Lap the new set was first seen fitted on.
+        detected_lap_time_ms (int): Lap timer when the new set was first seen fitted.
         awaiting_car_dmg (bool): True while the next car damage packet (new tyre's wear) is still awaited.
     """
 
     is_stop_before_line: bool
     awaiting_lap_change: bool
     target_idx: int
+    detected_lap_num: int
+    detected_lap_time_ms: int
     awaiting_car_dmg: bool = True
 
     @property
@@ -619,6 +623,12 @@ class DataPerDriver:
         if lap_number < self.m_lap_info.m_current_lap:
             # Rewound back across the line: the laps from here on are being redone
             self._handleFlashBack(lap_number)
+        # A stop undone on the same lap: its stint goes, or the old set coming back reads as another change
+        if dropped := self.m_tyre_info.handleFlashbackLanding(lap_number, lap_time_ms):
+            self.m_logger.debug("Driver %s - flashback landed at lap %d %d ms. Dropped the stints detected after it "
+                                "(set, lap, ms): %s", str(self), lap_number, lap_time_ms,
+                                [(stint.m_fitted_index, stint.m_detected_lap_num, stint.m_detected_lap_time_ms)
+                                 for stint in dropped])
 
         # Abandon a tyre set change still waiting on packets, over the line or not: its wear state was rewound.
         # Detection re-fires on the next TYRE_SETS if the new set is still on.
@@ -811,7 +821,9 @@ class DataPerDriver:
                 is_racing_lap=True,
                 desc=f"tyre set change found at the line. key={fitted_key}",
                 weather_id=self.m_state_ref.m_session_info.curr_weather
-            ))
+            ),
+            detected_lap_num=old_lap_number + 1,
+            detected_lap_time_ms=0)
 
     def _getPitLapFlags(self, lap_number: int) -> Tuple[bool, bool]:
         """(pit_in_lap, pit_out_lap) for lap_number, as it stands now: an in-lap ends in the pits, an out-lap
@@ -999,6 +1011,8 @@ class DataPerDriver:
                         is_stop_before_line=stop_before_line,
                         awaiting_lap_change=stop_before_line and not line_crossed_since_old_set_seen,
                         target_idx=fitted_index,
+                        detected_lap_num=self.m_lap_info.m_current_lap,
+                        detected_lap_time_ms=self.m_lap_info.m_curr_lap_ms,
                     )
                     self.m_logger.debug("Driver %s - lap %d tyre set change detected. Registering for delayed "
                                         "handling. weird=%s race=%s line already crossed=%s", str(self),
@@ -1011,7 +1025,8 @@ class DataPerDriver:
                 self.m_current_set_last_seen_lap = self.m_lap_info.m_current_lap
 
     def onTyreSetChange(self, fitted_index: int, fitted_tyre_set_key: str, lap_number: int,
-                        initial_tyre_wear: TyreWearPerLap) -> None:
+                        initial_tyre_wear: TyreWearPerLap, detected_lap_num: int,
+                        detected_lap_time_ms: int) -> None:
         """Update the tyre set history list, if required.
 
         Args:
@@ -1019,6 +1034,8 @@ class DataPerDriver:
             fitted_tyre_set_key (str): The fitted tyre set key
             lap_number (int): The lap number
             initial_tyre_wear (TyreWearPerLap): The initial tyre wear
+            detected_lap_num (int): Lap the set was first seen fitted on
+            detected_lap_time_ms (int): Lap timer when the set was first seen fitted
         """
 
         entry = TyreSetHistoryEntry(
@@ -1026,6 +1043,8 @@ class DataPerDriver:
                                     index=fitted_index,
                                     tyre_set_key=fitted_tyre_set_key,
                                     initial_tyre_wear=initial_tyre_wear,
+                                    detected_lap_num=detected_lap_num,
+                                    detected_lap_time_ms=detected_lap_time_ms,
         )
         self.m_tyre_info.m_tyre_set_history_manager.add(entry)
 
@@ -1150,7 +1169,9 @@ class DataPerDriver:
             fitted_index=self.m_packet_copies.m_packet_tyre_sets.m_fittedIdx,
             fitted_tyre_set_key=fitted_tyre_set_key,
             lap_number=self.m_lap_info.m_current_lap,
-            initial_tyre_wear=initial_tyre_wear
+            initial_tyre_wear=initial_tyre_wear,
+            detected_lap_num=pending.detected_lap_num,
+            detected_lap_time_ms=pending.detected_lap_time_ms,
         )
         self.m_logger.debug("Driver %s - completed processing delayed tyre set change. New tyre wear: [%s]. "
                             "History: [%s]", str(self), str(initial_tyre_wear),
