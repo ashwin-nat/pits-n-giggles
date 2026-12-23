@@ -82,7 +82,7 @@ class CaptureSettings(ConfigDiffMixin, BaseModel):
         }
     )
     unified_save_format: bool = Field(
-        default=False,
+        default=True,
         description="Unified save format",
         json_schema_extra={
             "ui": {
