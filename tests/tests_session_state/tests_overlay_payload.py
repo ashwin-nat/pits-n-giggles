@@ -30,7 +30,7 @@ import pytest
 from apps.backend.state_mgmt_layer import SessionState
 from apps.backend.state_mgmt_layer.intf import StreamOverlayData
 from apps.hud.ui.hf_types import DriverMotionInfo, LiveSessionMotionInfo
-from lib.f1_types import TrackID
+from lib.f1_types import LapData, ResultStatus, TrackID
 
 from .harness import LAP_TRACK_LENGTHS, RACE, InjectingTelemetryManager
 from .packet_helpers import ALL_FORMATS, Packets, ai, car, player, world_position
@@ -38,6 +38,7 @@ from .packet_helpers import ALL_FORMATS, Packets, ai, car, player, world_positio
 # ------------------------- CONSTANTS ----------------------------------------------------------------------------------
 
 SESSION_UID = 100
+MOTION_KEYS = {"index", "x", "z", "yaw", "lap-distance", "is-pitting", "dnf-status", "team"}
 
 pytestmark = [allure.feature("Overlay payload"),
               pytest.mark.parametrize("packet_format", ALL_FORMATS, indirect=True)]
@@ -79,4 +80,63 @@ async def test_radar_positions(manager: InjectingTelemetryManager, packets: Pack
     ]
     # This goes out at 60 Hz for every car, so a new key should be a deliberate choice
     for row in StreamOverlayData(state).toJSON()["motion"]:
-        assert row.keys() == {"index", "x", "z", "yaw"}
+        assert row.keys() == MOTION_KEYS
+
+
+async def _race_with_cars(manager: InjectingTelemetryManager, packets: Packets, track_length: int) -> None:
+    """Five cars (one an empty slot) on a race, each with a MOTION entry."""
+    await manager.inject(packets.session(
+        session_uid=SESSION_UID, session_type=RACE.name, track=TrackID.Silverstone, total_laps=5,
+        track_length=track_length))
+    await manager.inject(packets.participants(
+        player("Player"), ai("Wrapped"), ai("Pitting"), ai("Retired"), session_uid=SESSION_UID))
+    await manager.inject(packets.lap(
+        car(0, 2, 1000.0),
+        car(1, 1, -120.0),
+        car(2, 1, 300.0, pit_status=LapData.PitStatus.PITTING.value),
+        car(3, 1, 400.0, result_status=ResultStatus.RETIRED.value),
+        session_uid=SESSION_UID))
+    await manager.inject(packets.motion(
+        *(world_position(index, x=float(index), y=0.0, z=0.0, yaw=0.0) for index in range(4)),
+        session_uid=SESSION_UID))
+
+
+@allure.story("Circuit info bar")
+@allure.title("Each car's lap distance, pit and DNF status and team reach the bar ({packet_format})")
+async def test_car_track_positions(manager: InjectingTelemetryManager, packets: Packets, state: SessionState) -> None:
+    """Four cars on a known track length: one at 1000 m, one 120 m behind the line, one in the pit lane and one
+    retired. The rest of the grid is empty slots.
+
+    Expected: a row per car with a MOTION, none for the empty slots. The 1000 m car reports 1000, the -120 m car
+    reports the track length less 120, only the pit lane car is pitting, only the retired car has a DNF status,
+    and each car carries its team name.
+    """
+    track_length = LAP_TRACK_LENGTHS[TrackID.Silverstone]
+    await _race_with_cars(manager, packets, track_length)
+
+    rows = StreamOverlayData(state).toJSON()["motion"]
+
+    assert [row["index"] for row in rows] == [0, 1, 2, 3]
+    assert [row["lap-distance"] for row in rows] == [1000.0, track_length - 120.0, 300.0, 400.0]
+    assert [row["is-pitting"] for row in rows] == [False, False, True, False]
+    assert [row["dnf-status"] for row in rows] == ["", "", "", "DNF"]
+    assert all(row["team"] for row in rows)
+
+
+@allure.story("Circuit info bar")
+@allure.title("Without a track length no car has a lap distance ({packet_format})")
+async def test_car_track_positions_unknown_track_length(
+        manager: InjectingTelemetryManager, packets: Packets, state: SessionState) -> None:
+    """The same four cars, then a SESSION packet that reports a track length of 0. LAP_DATA can't be processed with
+    that length, so it is sent after the cars are already in place.
+
+    Expected: every row's lap distance is None, not the raw distance the game sent.
+    """
+    await _race_with_cars(manager, packets, LAP_TRACK_LENGTHS[TrackID.Silverstone])
+    await manager.inject(packets.session(
+        session_uid=SESSION_UID, session_type=RACE.name, track=TrackID.Silverstone, total_laps=5, track_length=0))
+
+    rows = StreamOverlayData(state).toJSON()["motion"]
+
+    assert len(rows) == 4
+    assert [row["lap-distance"] for row in rows] == [None] * 4

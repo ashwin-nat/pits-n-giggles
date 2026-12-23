@@ -221,14 +221,19 @@ class StreamOverlayData(BaseAPI):
         self.__populatePaceCompDataForDriver(self.m_pace_comp_json["next"], next_data)
 
     def __initMotion(self, drivers_data: List[DataPerDriver]) -> None:
-        """Prepares the track radar's data: each car's world position and heading. A car with no motion data yet is
-        left out."""
+        """Prepares the track radar's and circuit info bar's data: each car's world position, heading, lap distance,
+        pit and DNF status and team. A car with no motion data yet is left out."""
         self.m_motion_json = [
             {
                 "index": driver.m_index,
                 "x": motion.m_worldPositionX,
                 "z": motion.m_worldPositionZ,
                 "yaw": motion.m_yaw,
+                # Without a track length the wrapped distance is the raw one
+                "lap-distance": driver.m_lap_info.m_lap_dist_wrapped if self.m_circuit_len else None,
+                "is-pitting": bool(driver.m_lap_info.m_is_pitting),
+                "dnf-status": driver.m_driver_info.m_dnf_status_code,
+                "team": driver.m_driver_info.team or "",
             }
             for driver in drivers_data
             if driver and driver.is_valid and (motion := driver.m_packet_copies.m_packet_motion)
