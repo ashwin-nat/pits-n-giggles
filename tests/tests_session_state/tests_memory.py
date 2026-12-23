@@ -61,11 +61,15 @@ class Race:
         self.track = track
         self.lap = 1
 
-    async def start(self) -> None:
-        """SESSION and PARTICIPANTS."""
+    async def session(self) -> None:
+        """A SESSION packet on the next frame."""
         await self.manager.inject(self.packets.session(
             session_uid=UID, session_type="RACE", track=self.track, total_laps=20,
             track_length=LAP_TRACK_LENGTHS[self.track]))
+
+    async def start(self) -> None:
+        """SESSION and PARTICIPANTS."""
+        await self.session()
         drivers = [player("Player")] + [ai(f"AI {index}") for index in range(1, NUM_CARS)]
         await self.manager.inject(self.packets.participants(*drivers, session_uid=UID))
 
@@ -92,6 +96,8 @@ class Race:
                                                               session_uid=UID))
             if self.packets.packet_format >= 2026:
                 await self.manager.inject(self.packets.car_telemetry_2(session_uid=UID))
+            # The game sends one every 30 frames, too few for the bound below to catch a per-sample store
+            await self.session()
         self.lap += 1
 
 
@@ -111,7 +117,7 @@ async def growth_per_lap(race: Race, state: SessionState, frames: int) -> float:
 async def test_state_growth_does_not_scale_with_samples(manager: InjectingTelemetryManager, packets: Packets,
                                                         state: SessionState, track: TrackID) -> None:
     """Drives 20 cars through a race, sending LAP_DATA, CAR_TELEMETRY, CAR_STATUS, MOTION, CAR_DAMAGE (and
-    CAR_TELEMETRY_2 in 2026) every frame. After 4 warm-up laps at 400 frames a lap, which fill the bounded
+    CAR_TELEMETRY_2 in 2026) and SESSION every frame. After 4 warm-up laps at 400 frames a lap, which fill the bounded
     histories, it measures what a full collection walks through the session state (gc_visits) over 2 laps at 100
     frames a lap, then over 2 laps at 400 frames a lap.
 

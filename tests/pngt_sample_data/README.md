@@ -38,6 +38,11 @@ the script, and point `reject_future_version` at the next unused version.
       "lap_distance": { "values": [0.5, 31.75], "written": [0.5, 31.75], "bound": 0.005 },
       "speed": { "values": [null, 181.5] }
     }
+  },
+  "environment_sensors": { "weather": { "label": "Weather", "...": "as in sensors" } },
+  "environment_telemetry": {
+    "frame_id": { "values": [990, 1020], "written": [990, 1020], "bound": 0.5 },
+    "weather": { "values": [0, 1], "written": [0, 1], "bound": 0.5 }
   }
 }
 ```
@@ -66,6 +71,10 @@ each to float32 and compare exactly. Arrays from version 2 on also carry
 `written`, the float32 values the producer recorded, and `bound`, half the encoding's scale; `values` are
 within `bound` of `written`, plus float32 rounding. `same_lap_v1` and `same_lap_v2` hold the same lap.
 
+`environment_sensors` and `environment_telemetry` are left out of a case whose file has none: a reader then returns no
+environment sensors, and no array for any environment telemetry key, `frame_id` included. `environment_telemetry` lists
+`frame_id` and every environment sensor, in the same shape as a lap's arrays.
+
 ## Rejected cases
 
 ```json
@@ -73,5 +82,6 @@ within `bound` of `written`, plus float32 rounding. `same_lap_v1` and `same_lap_
 ```
 
 `error` is the error class name, shared by every reader. `at` is `"open"` when opening the file must
-fail (header, manifest, or session, driver and lap metadata), or `"lap"` when the file opens and only
-reading the arrays of the lap named by `lap` fails.
+fail (header, manifest, or session, driver and lap metadata), `"lap"` when the file opens and only
+reading the arrays of the lap named by `lap` fails, or `"environment_telemetry"` when only reading the session
+telemetry fails.

@@ -3,6 +3,12 @@
 Releases of the `@pits_n_giggles/pngt` package on npm. Changes to the file format itself are in the
 [format changelog](../../lib/pngt/CHANGELOG.md).
 
+## 0.4.0
+
+`f.environmentSensors` and `f.environmentTelemetry.getSensor(key)`: environment samples, such as weather and
+temperatures, keyed by `frame_id`. `{}` and `null` in files without them. Reading damaged environment telemetry throws
+`CorruptedEnvironmentTelemetryError`.
+
 ## 0.3.1
 
 Documentation only, the code is unchanged. In version 3 files `lap.getSensor("lap_time_ms")` can go back within a lap,

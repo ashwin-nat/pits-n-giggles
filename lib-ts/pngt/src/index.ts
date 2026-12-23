@@ -5,6 +5,7 @@ import {
   DRIVERS_ENTRY,
   MANIFEST_ENTRY,
   SESSION_ENTRY,
+  ENVIRONMENT_TELEMETRY_ENTRY,
   decodeText,
   isMetadataEntry,
   isObject,
@@ -27,6 +28,7 @@ import {
   LapDecodeError,
   buildManifest,
   decodeLapKey,
+  decodeEnvironmentTelemetry,
   listsKey,
   openLapNpz,
   type LapNpz,
@@ -34,6 +36,7 @@ import {
   type Sensor,
 } from "./encoding.js";
 import {
+  CorruptedEnvironmentTelemetryError,
   CorruptedTelemetryError,
   DriverNotFoundError,
   EntryTooLargeError,
@@ -46,6 +49,7 @@ import {
 export type { Contents, Driver, Session, SessionBest, SessionLaps, Track } from "./archive.js";
 export type { Manifest, Sensor, SensorType } from "./encoding.js";
 export {
+  CorruptedEnvironmentTelemetryError,
   CorruptedTelemetryError,
   DriverNotFoundError,
   EntryTooLargeError,
@@ -222,12 +226,75 @@ class Lap {
 }
 
 /**
+ * The samples of the environment sensors, from {@link PngtFile.environmentTelemetry}: getSensor() for each key of
+ * {@link PngtFile.environmentSensors}, plus frame_id. A file without environment sensors returns null for every key.
+ */
+class EnvironmentTelemetry {
+  readonly #path: string;
+  readonly #bytes: Uint8Array;
+  readonly #manifest: Manifest;
+  #arrays: Record<string, Float32Array> | null = null;
+
+  constructor(path: string, bytes: Uint8Array, manifest: Manifest) {
+    this.#path = path;
+    this.#bytes = bytes;
+    this.#manifest = manifest;
+  }
+
+  /**
+   * One environment sensor's samples. A sample holds until the next one, so the value at a lap sample is that of
+   * the last environment sample at or before its frame_id.
+   *
+   * The first call reads and decodes every environment sensor, and later calls return the same arrays. They are a
+   * shared cache, so don't write to them.
+   *
+   * @param key - A key of {@link PngtFile.environmentSensors}, or `frame_id`.
+   * @returns A Float32Array, the same length for every key, NaN where a sample has no value, or null for a key
+   * the file doesn't hold: every key in a file without environment sensors.
+   * @throws {@link CorruptedEnvironmentTelemetryError} if environment_telemetry.npz is missing or doesn't decode.
+   * @throws {@link EntryTooLargeError} if environment_telemetry.npz declares more than 256 MiB decompressed.
+   */
+  getSensor(key: string): Float32Array | null {
+    this.#arrays ??= this.#read();
+    return Object.hasOwn(this.#arrays, key) ? this.#arrays[key]! : null;
+  }
+
+  #read(): Record<string, Float32Array> {
+    if (Object.keys(this.#manifest.environment_sensors).length === 0) {
+      return {};
+    }
+    let raw: Uint8Array | undefined;
+    try {
+      const entries = readEntries(this.#bytes, (name) => name === ENVIRONMENT_TELEMETRY_ENTRY, this.#path);
+      raw = entries[ENVIRONMENT_TELEMETRY_ENTRY];
+    } catch (err) {
+      if (err instanceof EntryTooLargeError) {
+        throw err;
+      }
+      throw new CorruptedEnvironmentTelemetryError(this.#path, `unreadable entry: ${message(err)}`);
+    }
+    if (raw === undefined) {
+      throw new CorruptedEnvironmentTelemetryError(this.#path, `${ENVIRONMENT_TELEMETRY_ENTRY} is missing`);
+    }
+    try {
+      return decodeEnvironmentTelemetry(raw, this.#manifest);
+    } catch (err) {
+      if (err instanceof LapDecodeError) {
+        throw new CorruptedEnvironmentTelemetryError(this.#path, err.message);
+      }
+      throw err;
+    }
+  }
+}
+
+/**
  * An open .pngt file, from open(). The header, metadata and every driver's laps are read and checked on
  * open; a lap's telemetry is read on its first getSensor(). The whole file is held in memory, so nothing
  * needs closing.
  *
- * A file without lap telemetry opens too: `session`, `drivers`, `sensors`, `manifest`, lap(), laps() and
- * the is*Available() checks then throw SectionNotPresentError.
+ * A file without lap telemetry opens too: `session`, `drivers`, `sensors`, `environmentSensors`,
+ * `environmentTelemetry`, `manifest`, lap(), laps() and the is*Available() checks then throw
+ * SectionNotPresentError.
  */
 class PngtFile {
   readonly name: string;
@@ -237,6 +304,7 @@ class PngtFile {
   readonly #lapTelemetry: LapTelemetrySection | null;
   /** By driver_index, for drivers with telemetry: the lap source and the rows by lap_number. */
   readonly #rows = new Map<number, { source: LapSource; byNumber: Map<number, LapRow> }>();
+  #environmentTelemetry: EnvironmentTelemetry | null = null;
 
   constructor(bytes: Uint8Array, name: string) {
     const header = readHeader(bytes, name);
@@ -269,7 +337,27 @@ class PngtFile {
     return this.#section().manifest.sensors;
   }
 
-  /** The parsed manifest: the format version and the sensors. */
+  /**
+   * The environment sensors by key, in manifest order: ones that belong to no driver or lap, such as the
+   * weather. Empty when the file has none. {@link PngtFile.environmentTelemetry} holds their samples.
+   */
+  get environmentSensors(): Readonly<Record<string, Sensor>> {
+    return this.#section().manifest.environment_sensors;
+  }
+
+  /**
+   * The samples of the environment sensors, read on the first getSensor(). There even when the file has no
+   * environment sensors, giving null for every key then.
+   *
+   * @throws {@link SectionNotPresentError} if the file holds no lap telemetry.
+   */
+  get environmentTelemetry(): EnvironmentTelemetry {
+    const { manifest } = this.#section();
+    this.#environmentTelemetry ??= new EnvironmentTelemetry(this.name, this.#bytes, manifest);
+    return this.#environmentTelemetry;
+  }
+
+  /** The parsed manifest: the format version, the sensors and the environment sensors. */
   get manifest(): Manifest {
     return this.#section().manifest;
   }
@@ -403,7 +491,7 @@ class PngtFile {
   }
 }
 
-export type { Drivers, Lap, PngtFile };
+export type { Drivers, Lap, PngtFile, EnvironmentTelemetry };
 
 /**
  * Opens a .pngt file, checking its header and metadata. The whole file is held in memory. Rejects if the

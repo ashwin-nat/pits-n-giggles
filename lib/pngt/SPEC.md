@@ -23,7 +23,7 @@ A `.pngt` file is a ZIP archive.
 | Entry | ZIP compression |
 |---|---|
 | JSON entries | `ZIP_DEFLATED` |
-| Lap `.npz` entries | `ZIP_STORED`. The `.npz` compresses its own arrays, and a stored entry can be read without inflating anything else |
+| Lap `.npz` entries, `environment_telemetry.npz` | `ZIP_STORED`. The `.npz` compresses its own arrays, and a stored entry can be read without inflating anything else |
 | `session_data/*` | `ZIP_DEFLATED` |
 
 ```
@@ -39,11 +39,12 @@ drivers/
   16/
     laps.json
     lap_001.npz
+environment_telemetry.npz           optional
 session_data/<name>.json        optional
 ```
 
 Driver folders use the two-digit driver index (`00`-`99`). Lap files use the three-digit lap number
-(`lap_001.npz`). `manifest.json`, `session.json`, `drivers.json` and `drivers/` make up the
+(`lap_001.npz`). `manifest.json`, `session.json`, `drivers.json`, `drivers/` and `environment_telemetry.npz` make up the
 **lap telemetry** section; `session_data/` is the **session data** section. A file holds either or both.
 
 The filename is cosmetic and may be changed freely. Nothing reads it.
@@ -149,6 +150,8 @@ lap array is stored.
 | `sensors.<key>.should_display` | all, optional | `false` asks viewers to leave the sensor out of their sensor list. The data is still in the file. Default `true` |
 | `sensors.<key>.range` | all, optional | `[min, max]`, the sensor's known fixed range, e.g. `[0, 100]` for throttle. A display hint; recorded values are not clamped to it |
 | `sensors.<key>.encoding` | 2 and 3, required | `{"scale", "order"}`, how the sensor's lap arrays are stored. `scale` is a number above 0, `order` is `0`, `1` or `2` |
+| `environment_channels` | 3, optional | The encodings of the [environment telemetry](#environment-telemetry-environment_telemetrynpz)'s columns that are not sensors, as in `mandatory_channels`. Lists `frame_id` |
+| `environment_sensors` | 3, optional | The environment sensors, which belong to no driver or lap, e.g. the weather. Entries as in `sensors`, `encoding` required. Present only when the file holds `environment_telemetry.npz` |
 
 A version 2 or 3 manifest without `mandatory_channels`, or a sensor or mandatory channel without a valid
 `encoding`, is invalid. A version 1 manifest has no encodings: every v1 array is float32 as stored.
@@ -156,6 +159,9 @@ A version 2 or 3 manifest without `mandatory_channels`, or a sensor or mandatory
 `mandatory_channels` always lists `lap_distance` and `lap_time_ms`, and a file without them is invalid. Readers
 take any other column from what the file lists, and must open a file that lacks one they know or has one they
 don't. They must not list these columns among the sensors.
+
+A manifest with `environment_sensors` and without a `environment_channels` that lists `frame_id` is invalid. `environment_sensors`
+and `sensors` are separate: a lap holds no environment sensor, and a key may be in both.
 
 ### Sensor types
 
@@ -380,6 +386,25 @@ missing.
 A lap's bytes do not say how they are encoded: the manifest does. A reader that receives a lap's bytes
 on their own (e.g. from a web API) needs the file's manifest too.
 
+## Environment telemetry: environment_telemetry.npz
+
+Optional. Samples of the sensors in the manifest's `environment_sensors`, which describe the conditions rather than a car:
+weather, track temperature and the like. A standard `.npz` like a lap's, stored and decoded the same way, with one
+array per key, all the same length:
+
+| Array | Meaning |
+|---|---|
+| `frame_id` | The sim's frame counter at each sample, as in the laps. Never goes back |
+| `<environment sensor key>` | One per key of `environment_sensors`. Always present |
+
+`frame_id` lines the samples up with the laps' samples and the session data's events. A sample holds until the
+next one, so the value at a lap sample is that of the last environment sample at or before its `frame_id`. Samples a
+flashback undid are not in the file, as in the laps.
+
+The file holds the entry exactly when the manifest lists `environment_sensors`. With them listed, a missing entry, an
+array the manifest doesn't list, a missing array, or arrays of different lengths make the environment telemetry
+invalid; the rest of the file is still readable.
+
 ## session_data/
 
 An optional entry the producer owns, e.g. pits-n-giggles's own session summary as JSON. The format does
@@ -395,6 +420,8 @@ producer's library:
 | Rename | `session.json` `session_name` |
 | Mark a lap good | One lap's `is_good` becomes `true`. There is no unmark |
 | Delete laps | The laps' entries in `laps.json` and their `.npz` files go. `laps.count` and `session_best` are recomputed. A driver left with no laps loses their folder but stays in `drivers.json`. No other lap becomes good |
+
+No edit changes the environment telemetry.
 
 ## Version 1 fields to treat with care
 

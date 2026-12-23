@@ -37,6 +37,7 @@ LAP_TIME_MS = "lap_time_ms"
 FRAME_ID = "frame_id"
 MANDATORY_TELEMETRY_KEYS = (LAP_DISTANCE, LAP_TIME_MS, FRAME_ID)
 SESSION_DATA_DIR = "session_data"
+ENVIRONMENT_TELEMETRY_ENTRY = "environment_telemetry.npz"
 INT32_MAX = 2**31 - 1
 ENCODING_ORDERS = (0, 1, 2)
 
@@ -72,6 +73,11 @@ DEFAULT_ENCODING = SensorEncoding(scale=1, order=0)
 MANDATORY_TELEMETRY_ENCODINGS = {
     LAP_DISTANCE: SensorEncoding(scale=0.01, order=2),
     LAP_TIME_MS: SensorEncoding(scale=1, order=1),
+    FRAME_ID: SensorEncoding(scale=1, order=1),
+}
+
+# How the environment telemetry's columns that are not sensors are stored
+ENVIRONMENT_CHANNEL_ENCODINGS = {
     FRAME_ID: SensorEncoding(scale=1, order=1),
 }
 
@@ -242,6 +248,25 @@ class CompletedLap:
                 and all(np.array_equal(np.asarray(values, dtype=np.float64),
                                        np.asarray(other.telemetry[key], dtype=np.float64), equal_nan=True)
                         for key, values in self.telemetry.items()))
+
+@dataclass(frozen=True)
+class EnvironmentTelemetryData:
+    """Samples of the environment sensors, which belong to no driver or lap, e.g. the weather.
+    `telemetry` holds "frame_id" and each sensor's key, all equal length. The recorder gives float32 arrays."""
+    sensors: list[Sensor]
+    telemetry: dict[str, Sequence[float]]
+
+    def __post_init__(self) -> None:
+        keys = [sensor.key for sensor in self.sensors]
+        if not keys or len(keys) != len(set(keys)) or FRAME_ID in keys:
+            raise ValueError(f"Environment sensors must be one or more unique keys other than {FRAME_ID!r}, "
+                             f"got {keys!r}")
+        if set(self.telemetry) != {FRAME_ID, *keys}:
+            raise ValueError(f"Environment telemetry holds {sorted(self.telemetry)}, expected "
+                             f"{sorted({FRAME_ID, *keys})}")
+        lengths = {key: len(values) for key, values in self.telemetry.items()}
+        if len(set(lengths.values())) > 1:
+            raise ValueError(f"Mismatched environment telemetry array lengths: {lengths}")
 
 @dataclass(frozen=True)
 class DriverExportData:

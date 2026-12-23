@@ -27,17 +27,20 @@ import zipfile
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
-from typing import Generator, Optional, Union
+from typing import Generator, Optional, Sequence, Union
 
 import numpy as np
 
-from .archive import (MANIFEST_MANDATORY_CHANNELS, NAN_SUFFIX, build_header,
+from .archive import (MANIFEST_MANDATORY_CHANNELS, MANIFEST_ENVIRONMENT_CHANNELS,
+                      MANIFEST_ENVIRONMENT_SENSORS, NAN_SUFFIX, build_header,
                       recompute_totals, session_laps_to_dict, write_json)
 from .completeness import measure_lap_coverage
 from .dto import (MANDATORY_TELEMETRY_ENCODINGS, MANDATORY_TELEMETRY_KEYS,
+                  ENVIRONMENT_CHANNEL_ENCODINGS, ENVIRONMENT_TELEMETRY_ENTRY,
                   CompletedLap, DriverExportData, DriverRecord,
                   LapTelemetryPaths, Sensor, SensorEncoding,
-                  SessionDataEntry, SessionLaps, SessionMetadata)
+                  SessionDataEntry, SessionLaps, SessionMetadata,
+                  EnvironmentTelemetryData)
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
@@ -53,6 +56,7 @@ def write_session(
     sensors: list[Sensor],
     drivers: list[DriverRecord],
     driver_data: dict[int, DriverExportData],
+    environment_telemetry: Optional[EnvironmentTelemetryData] = None,
     session_data: Optional[SessionDataEntry] = None,
 ) -> Path:
     """Writes a complete .pngt file to dest_path.
@@ -60,6 +64,9 @@ def write_session(
     `session_data`, when given, is stored as its own opaque entry next to the lap
     telemetry and listed in header.json's `contents`. `contents` is always written,
     with `session_data` null when omitted.
+
+    `environment_telemetry`, when given, is stored as environment_telemetry.npz, its sensors and
+    channels listed in manifest.json's `environment_sensors` and `environment_channels`.
 
     Each array is stored by its sensor's `encoding` (the mandatory columns by
     MANDATORY_TELEMETRY_ENCODINGS), recorded in manifest.json. A sample the encoding can't
@@ -97,11 +104,16 @@ def write_session(
         write_json(zf, "header.json", build_header(session_data, has_lap_telemetry=True))
         if session_data is not None:
             _write_session_data(zf, session_data)
-        write_json(zf, paths.sensor_manifest, _manifest(sensors))
+        write_json(zf, paths.sensor_manifest, _manifest(sensors, environment_telemetry))
         write_json(zf, paths.session, _session_to_dict(session, laps))
         write_json(zf, paths.drivers,
                    {"drivers": [_driver_to_dict(d, d.driver_index in driver_data) for d in drivers]})
         unencodable = _write_driver_laps(zf, paths, driver_laps, lap_dicts, _lap_encodings(sensors))
+        if environment_telemetry is not None:
+            encodings = {**ENVIRONMENT_CHANNEL_ENCODINGS,
+                         **{sensor.key: sensor.encoding for sensor in environment_telemetry.sensors}}
+            unencodable.extend(("environment telemetry", key, count) for key, count in _write_npz(
+                zf, ENVIRONMENT_TELEMETRY_ENTRY, environment_telemetry.telemetry, encodings).items())
 
     if unencodable:
         _print_unencodable(dest_path, unencodable)
@@ -169,25 +181,25 @@ def _laps_with_good_flags(data: DriverExportData) -> list[tuple[CompletedLap, bo
 
 def _write_driver_laps(zf: zipfile.ZipFile, paths: LapTelemetryPaths,
                        driver_laps: dict[int, list[tuple[CompletedLap, bool]]], lap_dicts: dict[int, list[dict]],
-                       encodings: dict[str, SensorEncoding]) -> list[tuple[int, int, str, int]]:
+                       encodings: dict[str, SensorEncoding]) -> list[tuple[str, str, int]]:
     """Each driver's laps.json and lap npz files. Returns the unencodable samples as
-    (driver_index, lap_number, key, count)."""
+    (where, key, count)."""
     unencodable = []
     for driver_index, laps in driver_laps.items():
         write_json(zf, paths.laps_entry(driver_index), {"laps": lap_dicts[driver_index]})
         for lap, _ in laps:
             lap_number = lap.metadata.lap_number
             name = paths.lap_entry(driver_index, lap_number)
-            unencodable.extend((driver_index, lap_number, key, count)
-                               for key, count in _write_lap_npz(zf, name, lap, encodings).items())
+            unencodable.extend((f"driver {driver_index} lap {lap_number}", key, count)
+                               for key, count in _write_npz(zf, name, lap.telemetry, encodings).items())
     return unencodable
 
 
-def _print_unencodable(dest_path: Path, unencodable: list[tuple[int, int, str, int]]) -> None:
-    """One stdout line: the total, then (driver_index, lap_number, key, count) for up to _UNENCODABLE_PRINT_LIMIT
+def _print_unencodable(dest_path: Path, unencodable: list[tuple[str, str, int]]) -> None:
+    """One stdout line: the total, then (where, key, count) for up to _UNENCODABLE_PRINT_LIMIT
     arrays. Flushed, as a process pool worker may exit before stdout would be."""
     shown = unencodable[:_UNENCODABLE_PRINT_LIMIT]
-    details = ", ".join(f"driver {driver} lap {lap} {key} x{count}" for driver, lap, key, count in shown)
+    details = ", ".join(f"{where} {key} x{count}" for where, key, count in shown)
     if len(unencodable) > len(shown):
         details += f", and {len(unencodable) - len(shown)} more"
     total = sum(count for *_, count in unencodable)
@@ -207,13 +219,22 @@ def _default_good_flags(laps: list[CompletedLap]) -> list[bool]:
     return [lap is fastest for lap in laps]
 
 
-def _manifest(sensors: list[Sensor]) -> dict:
-    """manifest.json's content: the mandatory columns' encodings, and each sensor's entry."""
-    return {
-        MANIFEST_MANDATORY_CHANNELS: {key: {"encoding": _encoding_dict(encoding)}
-                                      for key, encoding in MANDATORY_TELEMETRY_ENCODINGS.items()},
+def _manifest(sensors: list[Sensor], environment_telemetry: Optional[EnvironmentTelemetryData]) -> dict:
+    """manifest.json's content: the mandatory columns' encodings, and each sensor's entry. With session
+    telemetry, its columns' encodings and its sensors too."""
+    manifest = {
+        MANIFEST_MANDATORY_CHANNELS: _channels_dict(MANDATORY_TELEMETRY_ENCODINGS),
         "sensors": {sensor.key: _sensor_manifest_entry(sensor) for sensor in sensors},
     }
+    if environment_telemetry is not None:
+        manifest[MANIFEST_ENVIRONMENT_CHANNELS] = _channels_dict(ENVIRONMENT_CHANNEL_ENCODINGS)
+        manifest[MANIFEST_ENVIRONMENT_SENSORS] = {sensor.key: _sensor_manifest_entry(sensor)
+                                              for sensor in environment_telemetry.sensors}
+    return manifest
+
+
+def _channels_dict(encodings: dict[str, SensorEncoding]) -> dict:
+    return {key: {"encoding": _encoding_dict(encoding)} for key, encoding in encodings.items()}
 
 
 def _sensor_manifest_entry(sensor: Sensor) -> dict:
@@ -378,14 +399,14 @@ def _forward_fill(values: np.ndarray) -> np.ndarray:
     return filled
 
 
-def _write_lap_npz(zf: zipfile.ZipFile, name: str, lap: CompletedLap,
-                   encodings: dict[str, SensorEncoding]) -> dict[str, int]:
+def _write_npz(zf: zipfile.ZipFile, name: str, telemetry: dict[str, Sequence[float]],
+               encodings: dict[str, SensorEncoding]) -> dict[str, int]:
     """A standard npz of the encoded arrays and, for those with any, their NaN indices. Writes
     unencodable samples as NaN, and returns how many each array had (only arrays with any)."""
     unencodable = {}
     buf = BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=_LAP_DEFLATE_LEVEL) as npz:
-        for key, values in lap.telemetry.items():
+        for key, values in telemetry.items():
             values = np.asarray(values, dtype=np.float32).astype(np.float64)
             encoding = encodings[key]
             bad = _unencodable(values, encoding)

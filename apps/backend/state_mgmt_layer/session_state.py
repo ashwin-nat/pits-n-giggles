@@ -29,6 +29,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from apps.backend.app_ctx import AppCtx
 from apps.backend.state_mgmt_layer.data_per_driver import DataPerDriver
+from apps.backend.state_mgmt_layer.data_per_driver.telemetry_recorder.telemetry_recorder import (
+    F1_ENVIRONMENT_SENSORS, EnvironmentSnapshot)
 from apps.backend.state_mgmt_layer.external_api import handleExternalApiUpdate
 from apps.backend.state_mgmt_layer.overtakes import (GetOvertakesStatus,
                                                      OvertakesHistory)
@@ -50,6 +52,7 @@ from lib.f1_types import (MAX_DRIVERS, CarStatusData, F1Utils,
                           PacketTyreSetsData)
 from lib.overtake_analyzer import (OvertakeAnalyzer, OvertakeAnalyzerMode,
                                    OvertakeRecord)
+from lib.pngt import EnvironmentTelemetryRecorder
 from lib.race_analyzer import getFastestTimesJson, getTyreStintRecordsDict
 from lib.race_ctrl import (DriverAiStatusChange, MessageType,
                            OvertakeRaceCtrlMsg, SessionRaceControlManager,
@@ -118,6 +121,7 @@ class SessionState:
         'm_track_segments_db',
         'm_subsystem',
         'm_lap_analyzer_settings',
+        'm_env_tel_rec',
     )
 
     def __init__(self, ctx: AppCtx) -> None:
@@ -159,6 +163,8 @@ class SessionState:
         self.m_tyre_wear_window_size: Optional[int] = ctx.settings.Prediction.tyre_wear_window_size
         self.m_power_filter_window_size: int = ctx.settings.Prediction.harvest_power_window_size
         self.m_lap_analyzer_settings: LapAnalyzerSettings = ctx.settings.LapAnalyzer
+        self.m_env_tel_rec: EnvironmentTelemetryRecorder[EnvironmentSnapshot] = \
+            EnvironmentTelemetryRecorder(F1_ENVIRONMENT_SENSORS)
 
         self.m_custom_markers_history = CustomMarkersHistory()
         self.m_connected_to_sim: bool = False
@@ -197,6 +203,7 @@ class SessionState:
         self.m_custom_markers_history.clear()
         self.m_race_ctrl.clear()
         self.m_flashback_occurred = False
+        self.m_env_tel_rec = EnvironmentTelemetryRecorder(F1_ENVIRONMENT_SENSORS)
 
         self.m_pkt_count = 0
         self.m_pkt_fmt = None
@@ -291,6 +298,15 @@ class SessionState:
             session_time (float): The packet's session time (seconds)
         """
         self.m_race_ctrl.session_time = session_time
+
+    def setFrame(self, frame: int, overall_frame: int) -> None:
+        """Set the packet's frames. Call for every packet of a session, before it's processed.
+
+        Args:
+            frame (int): The packet's frame identifier, which goes back on a rewind
+            overall_frame (int): The packet's overall frame identifier
+        """
+        self.m_env_tel_rec.on_frame(frame, overall_frame)
 
     def setConnectedToSim(self, connected: bool) -> None:
         """Set whether the client is connected to the simulator. Based on WDT
@@ -1018,6 +1034,8 @@ class SessionState:
 
         session_changed = self._processSessionUpdateHelper(packet)
         self.m_session_info.processSessionUpdate(packet)
+        if self.m_lap_analyzer_settings.enable:
+            self.m_env_tel_rec.update(EnvironmentSnapshot.from_packet(packet))
         if session_changed:
             self._notifyExternalApiTask()
 

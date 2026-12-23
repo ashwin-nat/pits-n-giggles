@@ -266,5 +266,7 @@
         "bound": 0.25
       }
     }
-  }
+  },
+  "environment_sensors": {},
+  "environment_telemetry": null
 }

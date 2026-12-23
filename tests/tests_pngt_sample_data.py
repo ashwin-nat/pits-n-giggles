@@ -95,6 +95,11 @@ def _all_arrays(f: pngt.PngtFile, lap: pngt.Lap) -> dict[str, np.ndarray]:
     return arrays
 
 
+def _sensors_view(sensors: dict[str, pngt.Sensor]) -> dict:
+    return {key: {"label": s.label, "unit": s.unit, "type": s.type.value, "should_display": s.should_display,
+                  "range": s.range} for key, s in sensors.items()}
+
+
 def _row(lap: pngt.Lap) -> dict:
     return dataclasses.asdict(lap)
 
@@ -140,11 +145,11 @@ def _assert_arrays(decoded: dict[str, np.ndarray], expected: dict) -> None:
 @pytest.mark.parametrize("case", READABLE)
 def test_reads_case(case: str) -> None:
     """Open a readable sample file with pngt.open() and read every section it holds: the header's contents, session
-    data, and for lap telemetry the version, session, sensors, drivers, each driver's laps and every array of every
-    lap.
+    data, and for lap telemetry the version, session, sensors, drivers, each driver's laps, every array of every
+    lap, and the environment sensors and their telemetry.
 
     Expected: each matches the case's expected.json, arrays value for value after rounding to float32. A field or
-    array expected.json doesn't mention is None."""
+    array expected.json doesn't mention is None, and environment sensors it doesn't mention are none."""
     expected = EXPECTED[case]
     with pngt.open(_path(case)) as f:
         _assert_fields(dataclasses.asdict(f.contents), expected["contents"])
@@ -156,8 +161,7 @@ def test_reads_case(case: str) -> None:
 
         assert f.version == expected["version"]
         _assert_fields(_session_view(f.session), expected["session"])
-        _assert_fields({key: {"label": s.label, "unit": s.unit, "type": s.type.value, "should_display": s.should_display,
-                              "range": s.range} for key, s in f.sensors.items()}, expected["sensors"])
+        _assert_fields(_sensors_view(f.sensors), expected["sensors"])
         _assert_fields([dataclasses.asdict(d) for d in f.drivers], expected["drivers"])
         for driver, laps in expected["laps"].items():
             _assert_fields([dataclasses.asdict(lap) for lap in f.laps(int(driver))], laps)
@@ -166,6 +170,13 @@ def test_reads_case(case: str) -> None:
             row = f.lap(driver, lap)
             # A column no reader knows yet is only read when asked for, by the key expected.json names
             _assert_arrays({**{key: row.get_sensor(key) for key in arrays}, **_all_arrays(f, row)}, arrays)
+        _assert_fields(_sensors_view(f.environment_sensors), expected.get("environment_sensors", {}))
+        keys = ("frame_id", *f.environment_sensors)
+        environment_telemetry = {key: f.environment_telemetry.get_sensor(key) for key in keys}
+        if expected.get("environment_telemetry") is None:
+            assert environment_telemetry == {"frame_id": None}
+        else:
+            _assert_arrays(environment_telemetry, expected["environment_telemetry"])
 
 
 @allure.story("Rejected files")
@@ -173,14 +184,20 @@ def test_reads_case(case: str) -> None:
 @pytest.mark.parametrize("case", REJECTED)
 def test_rejects_case(case: str) -> None:
     """Open a sample file that breaks the spec with pngt.open(), and when the case says the break is in a lap, read
-    every array of that lap.
+    every array of that lap, or when it says it is in the environment telemetry, read that.
 
-    Expected: the error the case names, raised where it says: on opening, or only when the lap's arrays are read."""
+    Expected: the error the case names, raised where it says: on opening, or only when the lap's arrays or the
+    environment telemetry are read."""
     expected = EXPECTED[case]
     error = getattr(pngt, expected["error"])
     if expected["at"] == "open":
         with pytest.raises(error):
             pngt.open(_path(case))
+        return
+    if expected["at"] == "environment_telemetry":
+        with pngt.open(_path(case)) as f:
+            with pytest.raises(error):
+                f.environment_telemetry.get_sensor("frame_id")
         return
     driver, lap_number = map(int, expected["lap"].split("/"))
     with pngt.open(_path(case)) as f:
@@ -505,3 +522,28 @@ def test_get_sensor_arrays_are_read_only() -> None:
         speed = f.lap(0, 1).get_sensor("speed")
     with pytest.raises(ValueError):
         speed[0] = 0.0
+
+
+@allure.story("Environment telemetry")
+@allure.title("Environment telemetry arrays are read-only, and the environment sensors aren't lap sensors")
+def test_environment_telemetry_is_read_only_and_apart_from_laps() -> None:
+    """Open v3_session, which has environment sensors, and read its environment telemetry and a lap.
+
+    Expected: each environment telemetry array is read-only. The environment sensors are not in f.sensors, and a lap
+    returns None for their keys."""
+    with pngt.open(_path("v3_session")) as f:
+        arrays = [f.environment_telemetry.get_sensor(key) for key in ("frame_id", *f.environment_sensors)]
+        assert all(not array.flags.writeable for array in arrays)
+        assert not set(f.environment_sensors) & set(f.sensors)
+        assert all(f.lap(0, 1).get_sensor(key) is None for key in f.environment_sensors)
+
+
+@allure.story("Environment telemetry")
+@allure.title("A file without environment sensors has no environment telemetry")
+def test_no_environment_telemetry() -> None:
+    """Open v3_nan_samples, written without environment telemetry.
+
+    Expected: environment_sensors is empty and environment_telemetry.get_sensor() returns None, for frame_id too."""
+    with pngt.open(_path("v3_nan_samples")) as f:
+        assert f.environment_sensors == {}
+        assert f.environment_telemetry.get_sensor("frame_id") is None

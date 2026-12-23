@@ -232,7 +232,8 @@ class SaveRecorder:
     recorded as a JSON or .pngt request.
 
     requests are recorded when each save task is created (a separate-files manual JSON when it's written), and so
-    is pngt_args, each .pngt save's write_session() args (dest_path, session, sensors, drivers, driver_data).
+    is pngt_args, each .pngt save's write_session() args (dest_path, session, sensors, drivers, driver_data,
+    environment_telemetry).
     json_debug (the JSON's debug block: final classification only on separate files) and pngt_names (the .pngt
     file name) are recorded when the task runs, after the test yields."""
 

@@ -3,6 +3,12 @@
 Releases of the `pngt` package on PyPI. Changes to the file format itself are in the
 [format changelog](../CHANGELOG.md).
 
+## 0.5.0
+
+`f.environment_sensors` and `f.environment_telemetry.get_sensor(key)`: environment samples, such as weather and
+temperatures, keyed by `frame_id`. `{}` and `None` in files without them. Reading damaged environment telemetry raises
+`pngt.CorruptedEnvironmentTelemetryError`.
+
 ## 0.4.0
 
 - Reads `.pngt` version 3, which 0.3.2 and older refuse with `UnsupportedVersionError`.

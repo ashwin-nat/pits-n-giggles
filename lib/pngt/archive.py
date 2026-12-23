@@ -47,6 +47,9 @@ CONTENT_LAP_TELEMETRY = "lap_telemetry"
 CONTENT_SESSION_DATA = "session_data"
 # manifest.json section, from v2 on, holding the mandatory columns' encodings
 MANIFEST_MANDATORY_CHANNELS = "mandatory_channels"
+# manifest.json sections, optional, describing environment_telemetry.npz
+MANIFEST_ENVIRONMENT_CHANNELS = "environment_channels"
+MANIFEST_ENVIRONMENT_SENSORS = "environment_sensors"
 # Inside a lap .npz, from v2 on, `<key>.nan.npy` holds an array's NaN indices
 NAN_SUFFIX = ".nan"
 # Largest decompressed size an entry may declare. zipfile stops at the declared size, so this bounds a zip bomb

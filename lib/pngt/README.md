@@ -18,12 +18,14 @@ The full format, versions 1 to 3, is in [SPEC.md](SPEC.md). A `.pngt` file is a 
 ```
 header.json                      # {"format": "pngt", "version": 3, "contents": {...}} -- format identity + which sections exist
 manifest.json                    # sensor registry: {"mandatory_channels": {...}, "sensors": {key: {label, unit, type, should_display, encoding, range?}, ...}}
+                                 # plus optional "environment_channels"/"environment_sensors" for environment_telemetry.npz
 session.json                     # session facts: track, timestamp, laps count/best, track length, player index,
                                  # sector starts, ERS capacity (all nullable; see CHANGELOG.md)
 drivers.json                     # all drivers, including Restricted ones
 drivers/{driver_index:02d}/
     laps.json                    # this driver's lap metadata (completed + in-progress), incl. distance coverage and sector ends
     lap_{lap_number:03d}.npz     # this lap's telemetry arrays
+environment_telemetry.npz            # optional: environment samples (weather, temperatures, ...) keyed by frame_id
 ```
 
 `write_session(..., session_data=SessionDataEntry(name, payload))` adds one opaque,
@@ -54,14 +56,14 @@ is the only missing value. The library writes the newest version only, and reads
 | `writer.py` | `write_session()` — validates, derives `laps` (count, session best)/`is_telemetry_public`/`num_points`/`is_good`, then writes the ZIP |
 | `reader.py` | `open()` -> `PngtFile`, the read API, and `Lap` (a `LapRow` plus `get_sensor()`). The older one-call functions (`read_session()`, `read_driver_laps()`, `read_lap_telemetry()`, ...) open the file each call. Lap reads and `mutate.py` raise `SectionNotPresentError` on a file with no lap telemetry |
 | `mutate.py` | `delete_laps()` / `mark_lap_good()` / `rename_session()` — in-place archive rebuilds |
-| `recorder.py` | `BaseTelemetrySnapshot` (mandatory `lap_distance`/`lap_time_ms`/`frame_id`), `RecordedSensor` (a sensor's manifest entry + the snapshot field it reads), `DriverTelemetryRecorder` (accumulation, lap rollover, flashback rollback, export; lap events are reported by the caller) |
+| `recorder.py` | `BaseTelemetrySnapshot` (mandatory `lap_distance`/`lap_time_ms`/`frame_id`), `RecordedSensor` (a sensor's manifest entry + the snapshot field it reads), `DriverTelemetryRecorder` (accumulation, lap rollover, flashback rollback, export; lap events are reported by the caller), and `BaseEnvironmentSnapshot` + `EnvironmentTelemetryRecorder` for environment samples |
 | `exceptions.py` | `PngtError` base and its subclasses — one per failure mode |
 
 ## Usage
 
 ```python
 from lib.pngt import (
-    SessionMetadata, Track, Sensor, SensorType,
+    SessionMetadata, Track, Sensor, SensorType, SensorEncoding,
     DriverRecord, DriverExportData, CompletedLap, LapMetadata,
     write_session, delete_laps, mark_lap_good, rename_session,
 )
@@ -72,7 +74,8 @@ session = SessionMetadata(
     timestamp="2026-08-27T14:32:00Z",
     track=Track(id=10, name="Circuit de Spa-Francorchamps"),  # id = the sim's own TrackID
 )
-sensors = [Sensor(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS)]
+sensors = [Sensor(key="speed", label="Speed", unit="km/h", type=SensorType.CONTINUOUS,
+                  encoding=SensorEncoding(scale=0.1, order=1))]
 drivers = [DriverRecord(driver_index=0, name="Driver 1", team="Red Bull Racing",
                          car_number=1, nationality="NL", platform="Steam")]
 lap = CompletedLap(
@@ -104,6 +107,8 @@ with pngt.open("race.pngt") as f:
     speed = best.get_sensor("speed")                # read-only float32, NaN where missing
     f.lap(3, 12)                                    # LapNotFoundError(.available) when not stored
     f.session_data()                                # the session_data JSON, or None
+    f.environment_sensors                               # environment sensors by key; {} when the file has none
+    f.environment_telemetry.get_sensor("track_temp")   # read-only float32 by frame_id; None if the file lacks it
 ```
 
 `laps()` and `lap()` list only laps with a `.npz`. A `Lap` read for the first time after `close()` raises
@@ -125,8 +130,8 @@ class TelemetrySnapshot(BaseTelemetrySnapshot):
     gear: int | None = None
 
 SENSORS = (
-    RecordedSensor(Sensor("speed", "Speed", "km/h", SensorType.CONTINUOUS), field="speed"),
-    RecordedSensor(Sensor("gear", "Gear", "", SensorType.DISCRETE), field="gear"),
+    RecordedSensor(Sensor("speed", "Speed", "km/h", SensorType.CONTINUOUS, SensorEncoding(0.1, 1)), field="speed"),
+    RecordedSensor(Sensor("gear", "Gear", "", SensorType.DISCRETE, SensorEncoding(1, 0)), field="gear"),
 )
 
 recorder = DriverTelemetryRecorder(driver_index=0, sensors=SENSORS)
@@ -145,6 +150,30 @@ A sensor's `field` holding `None` means "unavailable this packet" — stored as
 `export()` hands out each telemetry column as a read-only float32 array, without copying. numpy refuses to make
 one writeable again, so a consumer can't change what a later export returns. `CompletedLap` compares by value,
 column by column, with `NaN` equal to `NaN`.
+
+### Recording environment telemetry
+
+`EnvironmentTelemetryRecorder` keeps environment samples that belong to no lap, keyed by `frame_id` alone. Its
+`export()` gives a `EnvironmentTelemetryData` for `write_session(..., environment_telemetry=...)`, or `None` before any update:
+
+```python
+from lib.pngt import BaseEnvironmentSnapshot, EnvironmentTelemetryRecorder
+
+@dataclass(slots=True)
+class EnvironmentSnapshot(BaseEnvironmentSnapshot):
+    track_temp: int | None = None
+
+session_rec = EnvironmentTelemetryRecorder((
+    RecordedSensor(Sensor("track_temp", "Track Temperature", "°C", SensorType.CONTINUOUS, SensorEncoding(1, 1)),
+                   field="track_temp"),
+))
+session_rec.update(EnvironmentSnapshot(frame_id=990, timeline_frame=990, track_temp=31))
+# A rewind: timeline_frame went back, so the samples at or past it are dropped first
+session_rec.update(EnvironmentSnapshot(frame_id=1020, timeline_frame=960, track_temp=30))
+dest = write_session("session.pngt", session, sensors, drivers, driver_data, session_rec.export())
+```
+
+The F1 environment sensors (`F1_ENVIRONMENT_SENSORS`) sit beside `F1_SENSORS`.
 
 ## Notes
 

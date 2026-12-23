@@ -25,8 +25,10 @@ interface Expected {
   drivers?: unknown;
   laps?: Record<string, unknown>;
   telemetry?: Record<string, Record<string, ExpectedArray>>;
+  environment_sensors?: unknown;
+  environment_telemetry?: Record<string, ExpectedArray> | null;
   error?: string;
-  at?: "open" | "lap";
+  at?: "open" | "lap" | "environment_telemetry";
   lap?: string;
 }
 
@@ -67,6 +69,11 @@ function lapIds(name: string): [number, number][] {
 function allArrays(f: pngt.PngtFile, lap: pngt.Lap): Record<string, Float32Array> {
   const keys = [...COLUMNS, ...Object.keys(f.sensors)].filter((key) => key !== "frame_id" || lap.getSensor(key) !== null);
   return Object.fromEntries(keys.map((key) => [key, lap.getSensor(key)!]));
+}
+
+function sensorsView(sensors: Readonly<Record<string, pngt.Sensor>>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(sensors).map(([key, s]) =>
+    [key, { label: s.label, unit: s.unit, type: s.type, should_display: s.should_display, range: s.range }]));
 }
 
 /** Equal as JSON text with sorted keys, so 1 and true differ. */
@@ -175,9 +182,7 @@ describe("readable sample files", () => {
 
       assert.equal(f.version, expected.version);
       assertFields(f.session, expected.session);
-      assertFields(Object.fromEntries(Object.entries(f.sensors).map(([key, s]) =>
-        [key, { label: s.label, unit: s.unit, type: s.type, should_display: s.should_display, range: s.range }])),
-        expected.sensors);
+      assertFields(sensorsView(f.sensors), expected.sensors);
       assertFields([...f.drivers], expected.drivers);
       for (const [driver, laps] of Object.entries(expected.laps!)) {
         assertFields(f.laps(Number(driver)), laps);
@@ -189,6 +194,15 @@ describe("readable sample files", () => {
         const named = Object.fromEntries(Object.keys(arrays).map((key) => [key, row.getSensor(key)!]));
         assertArrays({ ...named, ...allArrays(f, row) }, arrays);
       }
+      // Environment sensors a frozen case doesn't mention are none
+      assertFields(sensorsView(f.environmentSensors), expected.environment_sensors ?? {});
+      const keys = ["frame_id", ...Object.keys(f.environmentSensors)];
+      const environmentTelemetry = Object.fromEntries(keys.map((key) => [key, f.environmentTelemetry.getSensor(key)]));
+      if (expected.environment_telemetry == null) {
+        assert.deepEqual(environmentTelemetry, { frame_id: null });
+      } else {
+        assertArrays(environmentTelemetry as Record<string, Float32Array>, expected.environment_telemetry);
+      }
     });
   }
 });
@@ -199,6 +213,11 @@ describe("rejected sample files", () => {
       const expected = EXPECTED[name]!;
       if (expected.at === "open") {
         await assert.rejects(openCase(name), isError(expected.error!));
+        return;
+      }
+      if (expected.at === "environment_telemetry") {
+        const f = await openCase(name);
+        assert.throws(() => f.environmentTelemetry.getSensor("frame_id"), isError(expected.error!));
         return;
       }
       const [driver, lapNumber] = expected.lap!.split("/").map(Number) as [number, number];
@@ -414,6 +433,33 @@ describe("inputs", () => {
     await assert.rejects(pngt.open(new File([new Uint8Array(8)], "dropped.pngt")), /dropped\.pngt/);
     await assert.rejects(pngt.open(new Uint8Array(8), { name: "mine.pngt" }), /mine\.pngt/);
     await assert.rejects(openPath(`${SAMPLE_DIR}reject_not_a_zip.pngt`), /reject_not_a_zip\.pngt/);
+  });
+});
+
+describe("environment telemetry", () => {
+  test("the environment sensors aren't lap sensors", async () => {
+    const f = await openCase("v3_session");
+    assert.ok(Object.keys(f.environmentSensors).length > 0);
+    for (const key of Object.keys(f.environmentSensors)) {
+      assert.ok(!Object.hasOwn(f.sensors, key));
+      assert.equal(f.lap(0, 1).getSensor(key), null);
+    }
+  });
+
+  test("a file without environment sensors has no environment telemetry", async () => {
+    const f = await openCase("v3_nan_samples");
+    assert.deepEqual(f.environmentSensors, {});
+    assert.equal(f.environmentTelemetry.getSensor("frame_id"), null);
+  });
+
+  test("getSensor() caches, and returns null for a key the file doesn't hold", async () => {
+    const f = await openCase("v3_session");
+    const weather = f.environmentTelemetry.getSensor("weather");
+    assert.ok(weather instanceof Float32Array);
+    assert.equal(f.environmentTelemetry.getSensor("weather"), weather);
+    assert.equal(f.environmentTelemetry, f.environmentTelemetry);
+    assert.equal(f.environmentTelemetry.getSensor("speed"), null);
+    assert.equal(f.environmentTelemetry.getSensor("toString"), null);
   });
 });
 

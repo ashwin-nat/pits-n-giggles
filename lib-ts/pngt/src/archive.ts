@@ -21,6 +21,7 @@ export const CONTENT_SESSION_DATA = "session_data";
 export const MANIFEST_ENTRY = "manifest.json";
 export const SESSION_ENTRY = "session.json";
 export const DRIVERS_ENTRY = "drivers.json";
+export const ENVIRONMENT_TELEMETRY_ENTRY = "environment_telemetry.npz";
 /** Largest decompressed size an entry may declare. fflate inflates no further than that, so this bounds a zip bomb. */
 export const MAX_ENTRY_BYTES = 256 * 1024 * 1024;
 const HEADER_ENTRY = "header.json";
