@@ -480,6 +480,12 @@ class PlayerCar:
         await self.manager.inject(self.packets.motion(world_position(0, x=x, y=y, z=z, yaw=yaw),
                                                       session_uid=self.session_uid))
 
+    async def session_tick(self) -> None:
+        """A SESSION packet, as the game sends twice a second. It gives the lap in progress its safety car status,
+        which makes it a racing lap for the fuel and wear projections."""
+        with allure.step("Session tick"):
+            await self._session_packet()
+
     async def _session_packet(self) -> None:
         await self.manager.inject(self.packets.session(
             session_uid=self.session_uid, session_type=self.session_type, track=self.track, total_laps=5,

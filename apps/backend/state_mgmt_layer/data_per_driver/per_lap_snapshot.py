@@ -22,6 +22,7 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
+from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 from lib.f1_types import (CarDamageData, CarStatusData, PacketTyreSetsData,
@@ -30,6 +31,24 @@ from lib.f1_types import (CarDamageData, CarStatusData, PacketTyreSetsData,
 # -------------------------------------- GLOBALS -----------------------------------------------------------------------
 
 # -------------------------------------- CLASS DEFINITIONS -------------------------------------------------------------
+
+@dataclass(slots=True)
+class LapStartSnapshot:
+    """
+    The car's state when a lap started at the line. After a practice garage visit that is the timed lap's start, not
+    the previous lap's end. To track something else from the lap start, add a field here and to toJSON().
+
+    Attributes:
+        m_fuel_in_tank (float): Fuel in the tank in kg
+    """
+
+    m_fuel_in_tank: float
+
+    def toJSON(self) -> Dict[str, Any]:
+        """Dump this object into JSON"""
+        return {
+            "fuel-in-tank" : self.m_fuel_in_tank,
+        }
 
 class PerLapSnapshotEntry:
     """
@@ -43,6 +62,7 @@ class PerLapSnapshotEntry:
         m_max_sc_status (PacketSessionData.SafetyCarStatus): The lap's maximum safety car status value
         m_top_speed_kmph (float): The lap's top speed in kmph
         m_in_pits (bool): Whether the lap ended in the pits
+        m_lap_start (Optional[LapStartSnapshot]): The car's state when the lap started at the line, None if not seen
     """
 
     def __init__(self,
@@ -56,7 +76,8 @@ class PerLapSnapshotEntry:
         ers_harv_mguk_j: float,
         ers_deployed_j: float,
         ers_harv_limit_mguk_j: Optional[float],
-        in_pits: bool
+        in_pits: bool,
+        lap_start: Optional[LapStartSnapshot]
         ):
         """Init the snapshot entry object
 
@@ -73,6 +94,7 @@ class PerLapSnapshotEntry:
             ers_harv_limit_mguk_j (Optional[float]): The lap's MGU-K harvest limit in joules, None outside F1.
                     May change per lap in 2026 regs, fixed in older regs
             in_pits (bool): Whether the lap ended in the pits
+            lap_start (Optional[LapStartSnapshot]): The car's state when the lap started at the line
         """
 
         self.m_car_damage_packet: CarDamageData = car_damage
@@ -86,6 +108,7 @@ class PerLapSnapshotEntry:
         self.m_ers_deployed_j: float = ers_deployed_j
         self.m_ers_harv_limit_mguk_j: Optional[float] = ers_harv_limit_mguk_j
         self.m_in_pits: bool = in_pits
+        self.m_lap_start: Optional[LapStartSnapshot] = lap_start
 
     def toJSON(self, lap_number : int) -> Dict[str, Any]:
         """Dump this object into JSON
@@ -101,6 +124,7 @@ class PerLapSnapshotEntry:
             "lap-number" : lap_number,
             "car-damage-data" : self.m_car_damage_packet.toJSON() if self.m_car_damage_packet else None,
             "car-status-data" : self.m_car_status_packet.toJSON() if self.m_car_status_packet else None,
+            "lap-start" : self.m_lap_start.toJSON() if self.m_lap_start else None,
             "max-safety-car-status" : str(self.m_max_sc_status) if self.m_max_sc_status else None,
             "tyre-sets-data" : self.m_tyre_sets_packet.toJSON() if self.m_tyre_sets_packet else None,
             "track-position" : self.m_track_position or None,

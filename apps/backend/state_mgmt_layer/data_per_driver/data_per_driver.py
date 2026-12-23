@@ -45,7 +45,7 @@ from .car_info import CarInfo
 from .driver_info import DriverInfo
 from .lap_info import LapInfo
 from .packet_copies import PacketCopies
-from .per_lap_snapshot import PerLapSnapshotEntry
+from .per_lap_snapshot import LapStartSnapshot, PerLapSnapshotEntry
 from .pit_info import PitInfo
 from .telemetry_recorder.telemetry_recorder import F1_SENSORS, TelemetrySnapshot
 from .tyre_info import TyreInfo, TyreSetHistoryEntry, TyreSetInfo
@@ -109,6 +109,7 @@ class DataPerDriver:
         m_warning_penalty_history (WarningPenaltyHistory): History of warnings and penalties received by the driver.
         m_packet_copies (PacketCopies): Copies of various data packets related to the driver's performance.
         m_per_lap_snapshots (Dict[int, PerLapSnapshotEntry]): Snapshots of the driver's performance per lap
+        m_lap_start_snapshots (Dict[int, LapStartSnapshot]): The car's state when each lap started at the line
         m_position_history (Dict[int, int]): Game-sent position at the start of each lap index (0 = grid)
         m_pending_tyre_change (Optional[PendingTyreChange]): Tyre set change awaiting further packets, if any.
         m_current_set_last_seen_lap (Optional[int]): Lap at which a tyre sets packet last confirmed the fitted
@@ -132,6 +133,7 @@ class DataPerDriver:
         "m_warning_penalty_history",
         "m_packet_copies",
         "m_per_lap_snapshots",
+        "m_lap_start_snapshots",
         "m_position_history",
         "m_pending_tyre_change",
         "m_current_set_last_seen_lap",
@@ -212,6 +214,7 @@ class DataPerDriver:
 
         # Per lap snapshot
         self.m_per_lap_snapshots: Dict[int, PerLapSnapshotEntry] = {}
+        self.m_lap_start_snapshots: Dict[int, LapStartSnapshot] = {}
 
         # Positions history (F1 25+)
         self.m_position_history: Dict[int, int] = {}
@@ -649,7 +652,9 @@ class DataPerDriver:
 
         # Lap 0 is only a baseline, so it can be taken again. A later run's lap N-1 is a real lap's end
         if lap_number == 1 and 0 in self.m_per_lap_snapshots and 1 not in self.m_per_lap_snapshots:
-            self.m_per_lap_snapshots[0] = self._buildPerLapSnapshot()
+            self.m_per_lap_snapshots[0] = self._buildPerLapSnapshot(0)
+        # After a garage visit the lap starts here, not where lap N-1 ended
+        self._recordLapStart(lap_number)
 
         self._rebaselineFreshTyreStint(lap_number)
         self._resetPerLapStats()
@@ -752,7 +757,8 @@ class DataPerDriver:
             ))
 
         # Store the snapshot data for the old lap
-        self.m_per_lap_snapshots[old_lap_number] = self._buildPerLapSnapshot()
+        self.m_per_lap_snapshots[old_lap_number] = self._buildPerLapSnapshot(old_lap_number)
+        self._recordLapStart(old_lap_number + 1)
 
         self._startStintIfSetChangedUnseen(old_lap_number)
 
@@ -782,11 +788,14 @@ class DataPerDriver:
 
         # Fuel stuff
         if self.m_packet_copies.m_packet_car_status:
+            lap_start = self.m_lap_start_snapshots.get(old_lap_number)
+            fuel_at_start = lap_start.m_fuel_in_tank if lap_start else None
             self.m_car_info.m_fuel_rate_recommender.add(
                 self.m_packet_copies.m_packet_car_status.m_fuelInTank,
                 old_lap_number,
                 self.m_driver_info.is_curr_lap_racing,
-                desc=f"end of lap {old_lap_number} snapshot {tyre_set_key}"
+                desc=f"end of lap {old_lap_number} snapshot {tyre_set_key}",
+                fuel_at_start=fuel_at_start
             )
 
         self._resetPerLapStats()
@@ -843,8 +852,8 @@ class DataPerDriver:
         # Pre 2026 cars had a fixed limit
         return CarStatusData.MAX_MGUK_HARV_PER_LAP
 
-    def _buildPerLapSnapshot(self) -> PerLapSnapshotEntry:
-        """The per lap snapshot of the car's state right now"""
+    def _buildPerLapSnapshot(self, lap_number: int) -> PerLapSnapshotEntry:
+        """The per lap snapshot of the car's state right now, at the end of lap_number"""
         return PerLapSnapshotEntry(
             car_damage=self.m_packet_copies.m_packet_car_damage,
             car_status=self.m_packet_copies.m_packet_car_status,
@@ -857,7 +866,13 @@ class DataPerDriver:
             ers_harv_mguk_j=self.m_car_info.m_curr_lap_ers_harv_mguk_j,
             ers_harv_limit_mguk_j=self._getMgukHarvLimitPerLapJ(),
             in_pits=bool(self.m_lap_info.m_is_pitting),
+            lap_start=self.m_lap_start_snapshots.get(lap_number),
         )
+
+    def _recordLapStart(self, lap_number: int) -> None:
+        """Record the car's state now as lap_number's start, once a car status packet has been seen"""
+        if car_status := self.m_packet_copies.m_packet_car_status:
+            self.m_lap_start_snapshots[lap_number] = LapStartSnapshot(m_fuel_in_tank=car_status.m_fuelInTank)
 
     def _resetPerLapStats(self) -> None:
         """Clear the stats accumulated over the lap, for the lap that starts now"""

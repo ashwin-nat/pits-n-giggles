@@ -198,8 +198,11 @@ class DriverModalPopulator {
             // Prepare graph data
             let previousFuelLoad = null;
             rawLaps.forEach((lapData, index) => {
-                if (previousFuelLoad !== null) {
-                    const usage = previousFuelLoad - lapData["car-status-data"]["fuel-in-tank"];
+                // After a practice garage visit the lap starts with its own fuel load; older saves lack the field
+                const lapStartFuel = lapData["lap-start"]?.["fuel-in-tank"] ?? previousFuelLoad;
+                const usage = lapStartFuel === null ? null : lapStartFuel - lapData["car-status-data"]["fuel-in-tank"];
+                // Older saves can read zero or less across a garage visit
+                if (usage !== null && usage > 0) {
                     graphPoints.push({
                         x: lapData["lap-number"],
                         y: usage
