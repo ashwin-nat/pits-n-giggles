@@ -454,6 +454,17 @@ class HudSettings(ConfigDiffMixin, BaseModel):
             }
         }
     )
+    circuit_info_show_other_cars: bool = Field(
+        default=False,
+        description="Show every car on the circuit info bar, not just the reference car",
+        json_schema_extra={
+            "ui": {
+                "type": "check_box",
+                "visible": False,
+                "group": "Circuit Info",
+            }
+        }
+    )
 
     # ============== PU OVERLAY ==============
     show_pu_info: bool = overlay_enable_field(description="Enable power unit overlay", group="Power Unit",

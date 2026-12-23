@@ -528,6 +528,7 @@ class HudAppMgr(PngAppMgrBase):
                 "track_radar_show_track",
                 "circuit_info_length",
                 "circuit_info_minimal",
+                "circuit_info_show_other_cars",
                 "pu_display_harvest_info",
                 "lap_timer_minimal",
                 "timing_tower_max_rows",

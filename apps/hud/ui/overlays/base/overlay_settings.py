@@ -41,11 +41,13 @@ class Toggle:
     value: Callable[[], bool]
     on_change: Optional[Callable[[bool], None]] = None
     field: Optional[str] = None
+    enabled: Callable[[], bool] = lambda: True
 
     @classmethod
-    def for_config_field(cls, name: str, label: str, value: Callable[[], bool]) -> "Toggle":
+    def for_config_field(cls, name: str, label: str, value: Callable[[], bool],
+                         enabled: Callable[[], bool] = lambda: True) -> "Toggle":
         """A checkbox that commits to a config field."""
-        return cls(label, value, field=name)
+        return cls(label, value, field=name, enabled=enabled)
 
 
 @dataclass(frozen=True)

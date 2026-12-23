@@ -348,6 +348,7 @@ class OverlayPopover(QWidget):
                 widget.blockSignals(True)
                 widget.setChecked(setting.value())
                 widget.blockSignals(False)
+                widget.setEnabled(setting.enabled())
             elif isinstance(setting, Choice):
                 widget = cast(_ChoiceRow, widget)
                 widget.combo.setCurrentIndex(setting.options.index(setting.value()))

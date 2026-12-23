@@ -99,6 +99,7 @@ _DEFAULTS = {
     "circuit_info_toggle_udp_action_code": None,
     "circuit_info_length": 800,
     "circuit_info_minimal": False,
+    "circuit_info_show_other_cars": False,
     "show_pu_info": True,
     "pu_display_harvest_info": False,
     "pu_toggle_udp_action_code": None,
