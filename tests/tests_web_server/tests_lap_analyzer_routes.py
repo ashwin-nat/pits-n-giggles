@@ -27,6 +27,7 @@ telemetry route's lap decoding, the logic in this module worth unit testing dire
 convention -- see apps/web/test_viewer_api.py).
 """
 
+import asyncio
 import dataclasses
 import logging
 import shutil
@@ -41,7 +42,7 @@ import pytest
 
 import apps.web.lap_analyzer_routes as routes
 from apps.web.pngt_discovery import PngtSessionEntry
-from lib.pngt import (CompletedLap, DriverExportData, DriverRecord,
+from lib.pngt import (CompletedLap, DriverExportData, DriverRecord, EnvironmentTelemetryData,
                       LapMetadata, Session, Sensor,
                       SensorEncoding, SensorType, SessionLaps, SessionMetadata, Track,
                       read_lap_telemetry, write_session)
@@ -167,7 +168,7 @@ def test_unrelated_recording_and_a_far_stamp_do_not_pair():
 SAMPLE_DIR = Path(__file__).resolve().parents[1] / "pngt_sample_data"
 
 
-def _write_recording(session_dir):
+def _write_recording(session_dir, environment_telemetry=None):
     """One public driver (index 1) with one lap."""
     session = SessionMetadata(
         session_uid=1, session_name="Spa Race", session_type="race", app_version="1.0", game_year=2026,
@@ -181,7 +182,8 @@ def _write_recording(session_dir):
         telemetry={"lap_distance": [0.0, 50.0, 100.0, 150.0], "lap_time_ms": [0.0, 10.0, 20.0, 30.0],
                    "frame_id": [1, 2, 3, 4], "speed": [100.0, float("nan"), 120.0, 130.0]})
     path = session_dir / "spa.pngt"
-    write_session(path, session, sensors, drivers, {1: DriverExportData(driver_index=1, completed_laps=[lap])})
+    write_session(path, session, sensors, drivers, {1: DriverExportData(driver_index=1, completed_laps=[lap])},
+                  environment_telemetry)
     return path
 
 
@@ -224,3 +226,103 @@ def test_unrecorded_lap_is_lap_not_found(tmp_path):
         routes._read_lap_json(_server(tmp_path), entry, 1, 99)
 
     assert (exc.value.code, exc.value.status) == ("LAP_NOT_FOUND", HTTPStatus.NOT_FOUND)
+
+
+# -------------------------------------- environment route ---------------------------------------------------------------
+
+def _environment_entry():
+    return dataclasses.replace(_entry("spa", "Spa Race"), rel_path="spa.pngt")
+
+
+@allure.title("The environment route sends every sample of every environment sensor, as recorded")
+@allure.story("Environment telemetry")
+def test_environment_samples_are_sent_as_recorded(tmp_path):
+    """Read a recording with a weather and a track temperature sensor, one temperature sample missing and the
+    weather unchanged between two samples.
+
+    Expected: exactly frame_id and the two sensors, one value per recorded sample with repeats kept, null for the
+    missing one."""
+    sensors = [Sensor(key="weather", label="Weather", unit="", type=SensorType.DISCRETE,
+                      encoding=SensorEncoding(scale=1, order=0)),
+               Sensor(key="track_temp", label="Track Temperature", unit="C", type=SensorType.CONTINUOUS,
+                      encoding=SensorEncoding(scale=1, order=1))]
+    _write_recording(tmp_path, EnvironmentTelemetryData(sensors=sensors, telemetry={
+        "frame_id": [10, 40, 70], "weather": [0, 0, 3], "track_temp": [31, float("nan"), 30]}))
+
+    body = routes._read_environment_json(_server(tmp_path), _environment_entry())
+
+    assert orjson.loads(body) == {"frame_id": [10.0, 40.0, 70.0], "weather": [0.0, 0.0, 3.0],
+                                  "track_temp": [31.0, None, 30.0]}
+
+
+@allure.title("The environment route sends an empty object for a recording without environment sensors")
+@allure.story("Environment telemetry")
+def test_recording_without_environment_sensors_sends_an_empty_object(tmp_path):
+    """Read a recording written without environment telemetry.
+
+    Expected: an empty JSON object, not an error."""
+    _write_recording(tmp_path)
+
+    assert orjson.loads(routes._read_environment_json(_server(tmp_path), _environment_entry())) == {}
+
+
+@allure.title("The environment route answers an unreadable recording with INTERNAL_ERROR")
+@allure.story("Environment telemetry")
+def test_unreadable_recording_is_internal_error(tmp_path):
+    """Read a file that is not a .pngt.
+
+    Expected: the route's INTERNAL_ERROR with status 500."""
+    (tmp_path / "spa.pngt").write_bytes(b"not a zip")
+
+    with pytest.raises(routes._TelemetryRequestError) as caught:
+        routes._read_environment_json(_server(tmp_path), _environment_entry())
+
+    assert (caught.value.code, caught.value.status) == ("INTERNAL_ERROR", HTTPStatus.INTERNAL_SERVER_ERROR)
+
+
+def _environment_route(monkeypatch, session_dir):
+    """The registered environment route handler and the registrar it was registered with, over one cached session."""
+    registered = {}
+
+    class _Server:
+        m_session_dir = session_dir
+        m_logger = logging.getLogger("test_lap_analyzer_routes")
+
+        def __getattr__(self, name):
+            if not name.startswith("http_route"):
+                raise AttributeError(name)
+            return lambda path, **_: lambda handler: registered.setdefault(path, (name, handler))
+
+    ready = asyncio.Event()
+    ready.set()
+    monkeypatch.setattr(routes, "_cache_ready", ready)
+    monkeypatch.setattr(routes, "_by_slug", {"spa": _environment_entry()})
+    routes.define_lap_analyzer_routes(_Server())
+    return registered["/lap-analyzer/api/v1/sessions/<session_id>/environment"]
+
+
+@allure.title("The environment route is compressed and answers a known session with JSON")
+@allure.story("Environment telemetry")
+async def test_environment_route_answers_a_known_session(tmp_path, monkeypatch):
+    """Call the registered handler for a recording without environment sensors.
+
+    Expected: registered as a compressed route, answering 200 with an empty JSON object."""
+    _write_recording(tmp_path)
+    registrar, handler = _environment_route(monkeypatch, tmp_path)
+
+    assert registrar == "http_route_compressed"
+    assert await handler("spa") == (b"{}", HTTPStatus.OK, {"Content-Type": "application/json"})
+
+
+@allure.title("The environment route answers an unknown session with SESSION_NOT_FOUND")
+@allure.story("Environment telemetry")
+async def test_environment_route_unknown_session(tmp_path, monkeypatch):
+    """Call the registered handler with a session id that isn't cached.
+
+    Expected: a 404 naming SESSION_NOT_FOUND."""
+    _, handler = _environment_route(monkeypatch, tmp_path)
+
+    body, status = await handler("monza")
+
+    assert status == HTTPStatus.NOT_FOUND
+    assert "SESSION_NOT_FOUND" in str(body)
