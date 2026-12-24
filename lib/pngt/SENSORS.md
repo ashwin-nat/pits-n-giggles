@@ -73,6 +73,8 @@ game's safety car event by up to 2 s.
 | `track_temp` | Track Temperature | °C | continuous |  | ±0.5 | yes |
 | `air_temp` | Air Temperature | °C | continuous |  | ±0.5 | yes |
 | `safety_car_status` | Safety Car Status |  | discrete | 0 to 3 | exact | yes |
+| `session_time_left` | Session Time Left | s | continuous |  | ±0.5 | yes |
+| `time_of_day` | Time of Day | min | continuous | 0 to 1439 | ±0.5 | yes |
 
 ## Values of discrete sensors
 
