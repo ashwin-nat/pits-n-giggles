@@ -238,6 +238,7 @@ class Packets:
                 formula: PacketSessionData.FormulaType = PacketSessionData.FormulaType.F1_MODERN,
                 is_spectating: bool = False, spectator_car_index: int = 255, track_temp: int = 0, air_temp: int = 0,
                 safety_car_status: SafetyCarType = SafetyCarType.NO_SAFETY_CAR,
+                session_time_left: int = 0, time_of_day: int = 0,
                 **header_kwargs: Optional[int]) -> PacketSessionData:
         """A SESSION packet. session_type is the enum member name (e.g. "RACE", "SHORT_QUALIFYING",
         "TIME_TRIAL"), resolved per format, since the numeric values differ between SessionType23 and
@@ -258,6 +259,8 @@ class Packets:
         packet.m_trackTemperature = track_temp
         packet.m_airTemperature = air_temp
         packet.m_safetyCarStatus = safety_car_status
+        packet.m_sessionTimeLeft = session_time_left
+        packet.m_timeOfDay = time_of_day
         return packet
 
     def participants(self, *drivers: DriverSpec, session_uid: int, **header_kwargs: Optional[int]) -> PacketParticipantsData:

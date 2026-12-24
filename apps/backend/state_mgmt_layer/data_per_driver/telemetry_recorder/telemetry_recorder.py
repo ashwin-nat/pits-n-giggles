@@ -110,6 +110,8 @@ class EnvironmentSnapshot(BaseEnvironmentSnapshot):
     track_temp: Optional[int] = None
     air_temp: Optional[int] = None
     safety_car_status: Optional[int] = None
+    session_time_left: Optional[int] = None
+    time_of_day: Optional[int] = None
 
     @classmethod
     def from_packet(cls, packet: PacketSessionData) -> "EnvironmentSnapshot":
@@ -120,7 +122,9 @@ class EnvironmentSnapshot(BaseEnvironmentSnapshot):
                    weather=_enum_value(packet.m_weather),
                    track_temp=packet.m_trackTemperature,
                    air_temp=packet.m_airTemperature,
-                   safety_car_status=_enum_value(packet.m_safetyCarStatus))
+                   safety_car_status=_enum_value(packet.m_safetyCarStatus),
+                   session_time_left=packet.m_sessionTimeLeft,
+                   time_of_day=packet.m_timeOfDay)
 
 def _enum_value(value: Union[Enum, int]) -> int:
     """An enum field's value. safeCast() leaves a value the enum doesn't name as a plain int."""
@@ -488,4 +492,21 @@ F1_ENVIRONMENT_SENSORS: tuple[RecordedSensor[EnvironmentSnapshot], ...] = (
             range=(0, 3),
             encoding=SensorEncoding(scale=1, order=0)),
         field="safety_car_status"),
+    RecordedSensor(
+        config=Sensor(
+            key="session_time_left",
+            label="Session Time Left",
+            unit="s",
+            type=SensorType.CONTINUOUS,
+            encoding=SensorEncoding(scale=1, order=1)),
+        field="session_time_left"),
+    RecordedSensor(
+        config=Sensor(
+            key="time_of_day",
+            label="Time of Day",
+            unit="min",
+            type=SensorType.CONTINUOUS,
+            range=(0, 1439),
+            encoding=SensorEncoding(scale=1, order=1)),
+        field="time_of_day"),
 )

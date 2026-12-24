@@ -205,12 +205,14 @@ def _environment_telemetry_view(environment_telemetry: EnvironmentTelemetryData)
 
 
 async def _conditions(manager: InjectingTelemetryManager, packets: Packets, session_uid: int, weather: Weather,
-                      track_temp: int, air_temp: int, safety_car_status: SafetyCarType) -> None:
+                      track_temp: int, air_temp: int, safety_car_status: SafetyCarType, session_time_left: int = 0,
+                      time_of_day: int = 0) -> None:
     """A race SESSION packet at Silverstone with these conditions."""
     await manager.inject(packets.session(
         session_uid=session_uid, session_type=RACE.name, track=TrackID.Silverstone, total_laps=5,
         track_length=LAP_TRACK_LENGTHS[TrackID.Silverstone], weather=weather, track_temp=track_temp,
-        air_temp=air_temp, safety_car_status=safety_car_status))
+        air_temp=air_temp, safety_car_status=safety_car_status,
+        session_time_left=session_time_left, time_of_day=time_of_day))
 
 
 def _overall_frames(manager: InjectingTelemetryManager, session_uid: int) -> List[int]:
@@ -221,8 +223,8 @@ def _overall_frames(manager: InjectingTelemetryManager, session_uid: int) -> Lis
 @allure.story("Environment telemetry")
 @pytest.mark.parametrize("packet_format", ALL_FORMATS, indirect=True)
 @pytest.mark.parametrize("trigger", [*TRIGGERS, "restart"])
-@allure.title("The .pngt on {trigger} holds the weather, temperatures and safety car status of every SESSION packet "
-              "({packet_format})")
+@allure.title("The .pngt on {trigger} holds the weather, temperatures, safety car status and clocks of every SESSION "
+              "packet ({packet_format})")
 async def test_pngt_holds_environment_telemetry(manager: InjectingTelemetryManager, packets: Packets,
                                             handler: F1TelemetryHandler, saves: SaveRecorder, trigger: str) -> None:
     """Race in which the player completes lap 1, then three SESSION packets: a virtual safety car comes and goes, as
@@ -232,22 +234,28 @@ async def test_pngt_holds_environment_telemetry(manager: InjectingTelemetryManag
     f1_26_sp_monza_restricted_5lap.
 
     Expected: the .pngt's environment telemetry has a sample per SESSION packet, the first one included, at its overall
-    frame, with the game's raw weather, temperatures and safety car status."""
+    frame, with the game's raw weather, temperatures, safety car status, time left and time of day."""
     await _session_with_a_lap(manager, packets, RACE, [player("Player")])
-    await _conditions(manager, packets, UID, Weather.LIGHT_CLOUD, 28, 20, SafetyCarType.NO_SAFETY_CAR)
-    await _conditions(manager, packets, UID, Weather.LIGHT_CLOUD, 28, 20, SafetyCarType.VIRTUAL_SAFETY_CAR)
-    await _conditions(manager, packets, UID, Weather.OVERCAST, 27, 19, SafetyCarType.NO_SAFETY_CAR)
+    await _conditions(manager, packets, UID, Weather.LIGHT_CLOUD, 28, 20, SafetyCarType.NO_SAFETY_CAR,
+                      session_time_left=7000, time_of_day=840)
+    await _conditions(manager, packets, UID, Weather.LIGHT_CLOUD, 28, 20, SafetyCarType.VIRTUAL_SAFETY_CAR,
+                      session_time_left=6999, time_of_day=840)
+    await _conditions(manager, packets, UID, Weather.OVERCAST, 27, 19, SafetyCarType.NO_SAFETY_CAR,
+                      session_time_left=6998, time_of_day=841)
     await _end(handler, packets, trigger, num_cars=1)
 
     environment_telemetry = saves.pngt_args[0][5]
     assert [sensor.key for sensor in environment_telemetry.sensors] == ["weather", "track_temp", "air_temp",
-                                                                    "safety_car_status"]
+                                                                    "safety_car_status",
+                                                                    "session_time_left", "time_of_day"]
     assert _environment_telemetry_view(environment_telemetry) == {
         "frame_id": _overall_frames(manager, UID),
         "weather": [0, 1, 1, 2],
         "track_temp": [0, 28, 28, 27],
         "air_temp": [0, 20, 20, 19],
         "safety_car_status": [0, 0, 2, 0],
+        "session_time_left": [0, 7000, 6999, 6998],
+        "time_of_day": [0, 840, 840, 841],
     }
 
 
@@ -279,4 +287,4 @@ async def test_new_session_uid_starts_environment_telemetry_over(manager: Inject
 
     assert _environment_telemetry_view(state.m_env_tel_rec.export()) == {
         "frame_id": _overall_frames(manager, NEXT_UID), "weather": [4], "track_temp": [25], "air_temp": [18],
-        "safety_car_status": [0]}
+        "safety_car_status": [0], "session_time_left": [0], "time_of_day": [0]}
