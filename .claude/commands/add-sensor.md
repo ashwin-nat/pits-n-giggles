@@ -1,9 +1,14 @@
 ---
-description: Add a recordable lap analyzer sensor (config toggle, snapshot field, manifest entry), optionally wired to a packet field
+description: Add a recordable sensor to .pngt recording - a per-driver lap sensor (config toggle, snapshot field, manifest entry) or an environment sensor (weather-like, from the SESSION packet) - optionally wired to a packet field
 allowed-tools: Read, Glob, Grep, Edit, Write, Bash, AskUserQuestion
 ---
 
-Add one or more lap analyzer sensors end-to-end. A sensor is the user-facing toggle in the launcher's Lap Analyzer page plus the manifest entry and per-sample array written to `.pngt` files.
+Add one or more sensors to `.pngt` recording end-to-end. There are two kinds:
+
+- **Lap sensor:** per driver, sampled on every LAP_DATA into each lap's arrays. It has a user-facing toggle in the launcher's Lap Analyzer page plus a manifest entry under `sensors`.
+- **Environment sensor:** belongs to no car, sampled on every SESSION packet into `environment_telemetry.npz`, listed under the manifest's `environment_sensors`. No toggle: recorded whenever lap recording is on.
+
+Steps 1 to 5 below are for lap sensors. An environment sensor follows **Environment sensors** at the end instead, after the kind question in Step 1.
 
 > The launcher settings page and the lap-analyzer frontend are both built from metadata (`sensor_field` annotations and the `.pngt` manifest). Neither needs editing for a new sensor.
 
@@ -12,6 +17,8 @@ Add one or more lap analyzer sensors end-to-end. A sensor is the user-facing tog
 ## Step 1 — Gather info
 
 Read `lib/config/schema/lap_analyzer.py` and `apps/backend/state_mgmt_layer/data_per_driver/telemetry_recorder/telemetry_recorder.py` first, so you can offer the existing groups/presets as choices and spot key collisions.
+
+**First, the kind.** A value the same for every car, which the game sends in the SESSION packet (weather, temperatures, safety car, rain), is an environment sensor: go to **Environment sensors**. A value per car is a lap sensor: carry on here. If it's the same for every car but comes from another packet, stop and ask: environment samples are taken once per SESSION packet, so another source needs a design decision first. Ask the user only if the value fits neither description.
 
 Ask the user (use `AskUserQuestion` for the enumerable ones, plain questions for the free-text ones) for anything not already given. Batch all sensors into one round of questions.
 
@@ -159,3 +166,49 @@ Do not edit `png_config.json`; missing keys are filled with the Pydantic default
 |---|---|---|---|---|---|---|---|---|---|---|---|
 
 List anything left unwired, and any encoding marked unmeasured, so they are visible as follow-up. Do not commit; present the diff for review.
+
+---
+
+## Environment sensors
+
+The same five steps, shorter: no config toggle, no presets, no group. The recorder is `EnvironmentTelemetryRecorder`, owned by `SessionState` and fed by `processSessionUpdate()`; nothing there changes for a new sensor.
+
+**Gather** (Step 1, the same table minus Group, Restricted, Presets and Tooltip): field name, label, manifest key, unit, type, encoding (by **Choosing the encoding**; a recording's environment arrays aren't measured by the estimator yet, so mark it unmeasured unless it's discrete), optional range and hidden, and the source: a `PacketSessionData` field in `lib/f1_types/packet_1_session_data.py`, plus any transform. The key must be unique among the environment sensors and not `frame_id`; it may repeat a lap sensor's key, but don't. Then present the plan (Step 2) and wait for approval.
+
+**Implement**, in `telemetry_recorder.py`:
+
+1. **Snapshot field** in `EnvironmentSnapshot`: `rain_percentage: Optional[int] = None` (`Optional[int]` for discrete values and whole-number fields).
+2. **Wire it** in `EnvironmentSnapshot.from_packet()`. An enum field goes through `_enum_value()`, since `safeCast()` leaves a value the enum doesn't name as a plain int:
+
+   ```python
+                      safety_car_status=_enum_value(packet.m_safetyCarStatus),
+   ```
+
+3. **Manifest entry** in `F1_ENVIRONMENT_SENSORS`, a tuple. There is no config field, so write the label out rather than `_label()`:
+
+   ```python
+       RecordedSensor(
+           config=Sensor(
+               key="rain_percentage",
+               label="Rain Percentage",
+               unit="%",
+               type=SensorType.CONTINUOUS,
+               range=(0, 100),
+               encoding=SensorEncoding(scale=1, order=1)),
+           field="rain_percentage"),
+   ```
+
+4. **Catalogue:** regenerate `lib/pngt/SENSORS.md` (Step 3e). A discrete sensor whose values have names gets a value table in `scripts/pngt_sensor_catalogue.py`, labelled `` "`<key>` (environment)" `` like `weather`.
+
+**Verify:**
+
+- `test_pngt_holds_environment_telemetry` in `tests/tests_session_state/tests_pngt_save_gate.py` checks every environment sensor's recorded values and the sensor key list. Add the new key to its key list and a column to its expected values, varying across the three SESSION packets.
+- To send the field, add a kwarg to `Packets.session()` in `tests/tests_session_state/packet_helpers.py`, and to `_conditions()` in the save gate test. `PacketSessionData.from_values()` hardcodes many fields, so set the attribute on the packet after building it, as `track_temp` does.
+- Run:
+
+  ```bash
+  poetry run pytest tests/tests_session_state/ tests/tests_pngt.py tests/tests_lap_telemetry_export.py -q
+  poetry run pylint --rcfile scripts/.pylintrc apps lib
+  ```
+
+**Report** with the columns Field, Label, Key, Unit, Type, Range, Source, Scale, Order. Do not commit; present the diff for review.
