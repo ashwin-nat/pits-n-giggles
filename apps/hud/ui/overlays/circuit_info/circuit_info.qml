@@ -87,8 +87,10 @@ OverlayWindow {
             slot.visible = true;
         }
         for (let i = 0; i < maxCars; i++) {
-            if (!seen[i]) {
-                carPool.itemAt(i).visible = false;
+            // itemAt is null until the Repeater has built its delegates, which cars can beat at startup
+            const slot = carPool.itemAt(i);
+            if (slot && !seen[i]) {
+                slot.visible = false;
                 lastDist[i] = undefined;
             }
         }
