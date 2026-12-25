@@ -48,18 +48,18 @@ from .utils import ConflictError, PortConflictError, UdpActionCodeConflictError
 class PngSettings(ConfigDiffMixin, BaseModel):
     Network: NetworkSettings = Field(default_factory=NetworkSettings, description="Network")
     Capture: CaptureSettings = Field(default_factory=CaptureSettings, description="Save Data")
+    HUD: HudSettings = Field(default_factory=HudSettings, description="Overlays")
+    LapAnalyzer: LapAnalyzerSettings = Field(default_factory=LapAnalyzerSettings, description="Lap Analyzer")
+    SaveViewer: SaveViewerSettings = Field(default_factory=SaveViewerSettings, description="Save Viewer")
     Display: DisplaySettings = Field(default_factory=DisplaySettings, description="Display")
     Privacy: PrivacySettings = Field(default_factory=PrivacySettings, description="Privacy")
     Forwarding: ForwardingSettings = Field(default_factory=ForwardingSettings, description="UDP Forwarding")
     StreamOverlay: StreamOverlaySettings = Field(default_factory=StreamOverlaySettings, description="Stream Overlay")
     HTTPS: HttpsSettings = Field(default_factory=HttpsSettings, description="HTTPS")
-    HUD: HudSettings = Field(default_factory=HudSettings, description="Overlays")
     TimeLossInPitsF1: PitTimeLossF1 = Field(default_factory=PitTimeLossF1, description="Pit Time Loss F1")  # type: ignore[valid-type]
     TimeLossInPitsF2: PitTimeLossF2 = Field(default_factory=PitTimeLossF2, description="Pit Time Loss F2")  # type: ignore[valid-type]
     Prediction: PredictionSettings = Field(default_factory=PredictionSettings, description="Prediction")
     MCP: McpSettings = Field(default_factory=McpSettings, description="MCP")
-    LapAnalyzer: LapAnalyzerSettings = Field(default_factory=LapAnalyzerSettings, description="Lap Analyzer")
-    SaveViewer: SaveViewerSettings = Field(default_factory=SaveViewerSettings, description="Save Viewer")
     model_config = ConfigDict(str_strip_whitespace=True)
 
     @model_validator(mode="after")
