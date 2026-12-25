@@ -369,6 +369,7 @@ def _parse_session_metadata(path: Path, logger: PngLogger) -> Optional[Dict[str,
     result: Dict[str, Any] = {
         'session_info': session_info,
         'is_spectator': is_spectator,
+        'game_year': data.get('game-year'),
         # Authoritative save time, written by every save path. Preferred over the
         # filename's date so renaming a save doesn't lose it.
         'saved_at': (data.get('debug') or {}).get('timestamp'),
@@ -516,6 +517,9 @@ def _make_session_entry(
     }
     if 'formula' in meta:
         entry['formula'] = meta['formula']
+    # The viewer builds its URL scope (e.g. f2-25) from this, so it must agree with the save
+    if game_year := outcome.get('game_year'):
+        entry['gameYear'] = game_year
     if lap_indicators := outcome.get('lap_indicators'):
         entry['lapIndicators'] = lap_indicators
     if best_ms := outcome.get('best_lap_time_ms'):
