@@ -46,15 +46,11 @@ def test_default_values():
     """
     Builds LapAnalyzerSettings with no arguments.
 
-    Expected: the analyzer is on and records race and qualifying laps, not free practice or time trial.
+    Expected: the analyzer is on.
     """
     settings = LapAnalyzerSettings()
 
     assert settings.enable is True
-    assert settings.record_in_race is True
-    assert settings.record_in_quali is True
-    assert settings.record_in_fp is False
-    assert settings.record_in_tt is False
 
 # -------------------------------------- SENSORS -----------------------------------------------------------------------
 

@@ -56,31 +56,29 @@ class SaveReason(Enum):
 @dataclass(frozen=True)
 class SaveRequest:
     """Everything one unified save writes, snapshotted from session_state. Built synchronously,
-    before any await and before the state is cleared. At least one of the two payloads is set.
+    before any await and before the state is cleared.
 
     Attributes:
         stem (str): Shared name of the container and its inner JSON entry, computed once.
         dest_path (Path): The .pngt to write; its directory already exists.
         reason (SaveReason): Why this save happened.
         session_uid (int): For the write's own log messages.
-        session_data (Optional[Dict]): The session data, debug block filled. None if not saved.
+        session_data (Dict): The session data, debug block filled.
         lap_telemetry_args (Optional[Tuple]): write_session()'s args. None if lap telemetry is not saved.
     """
     stem: str
     dest_path: Path
     reason: SaveReason
     session_uid: int
-    session_data: Optional[Dict[str, Any]]
+    session_data: Dict[str, Any]
     lap_telemetry_args: Optional[Tuple]
 
     def __str__(self) -> str:
-        return f"lap_telemetry={self.lap_telemetry_args is not None} | session_data={self.session_data is not None}"
+        return f"lap_telemetry={self.lap_telemetry_args is not None}"
 
-    def session_data_entry(self) -> Optional[SessionDataEntry]:
+    def session_data_entry(self) -> SessionDataEntry:
         """The session JSON as the container's session_data entry, byte-identical to what the loose
         file holds. CPU-heavy for a race (~100 ms), so call it off the event loop."""
-        if self.session_data is None:
-            return None
         payload = json.dumps(self.session_data, separators=(",", ":")).encode("utf-8")
         return SessionDataEntry(f"{self.stem}.json", payload)
 
@@ -111,26 +109,22 @@ def build_save_request(
     session_state: "SessionState",
     reason: SaveReason,
     *,
-    include_session_data: bool,
-    include_lap_telemetry: bool,
     logger: logging.Logger,
     final_json: Optional[Dict[str, Any]] = None,
 ) -> Optional[SaveRequest]:
-    """Snapshots session_state into a SaveRequest. The include_* flags are the caller's gating
-    decisions; this does not re-check them.
+    """Snapshots session_state into a SaveRequest. Session data is mandatory; lap telemetry is added
+    if the lap analyzer is on with sensors selected. Whether to save at all is the caller's decision.
 
     Args:
         session_state (SessionState): The session to save.
         reason (SaveReason): Why this save is happening.
-        include_session_data (bool): Save the session data.
-        include_lap_telemetry (bool): Save the lap telemetry.
         logger (logging.Logger): Logger
         final_json (Optional[Dict]): The session data if the caller already built it (autosave
             does, when the final classification arrives). Built from session_state if omitted.
 
     Returns:
-        Optional[SaveRequest]: None if the session has no event info to name it by, or nothing
-            ended up to write (e.g. no data to build the JSON from, and no sensors selected).
+        Optional[SaveRequest]: None if the session has no event info to name it by, or no data to
+            build the JSON from.
     """
     event_str = session_state.getEventInfoStr()
     if not event_str:
@@ -143,18 +137,13 @@ def build_save_request(
 
     request = None
     try:
-        session_data = None
-        if include_session_data:
-            session_data = _build_session_data(session_state, reason, stem, now, logger, final_json)
-
-        lap_telemetry_args = None
-        if include_lap_telemetry:
-            args = build_lap_telemetry_write_args(session_state, dest_path, session_state.m_lap_analyzer_settings)
-            # An empty sensor list means settings were hot-swapped to no sensors after the caller's gating
-            lap_telemetry_args = args if args[2] else None
-
-        if session_data is None and lap_telemetry_args is None:
+        session_data = _build_session_data(session_state, reason, stem, now, logger, final_json)
+        if session_data is None:
             return None
+
+        args = build_lap_telemetry_write_args(session_state, dest_path, session_state.m_lap_analyzer_settings)
+        # An empty sensor list means the lap analyzer is off, or no sensors are selected
+        lap_telemetry_args = args if args[2] else None
 
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         request = SaveRequest(
@@ -183,7 +172,7 @@ def _build_session_data(
         if session_state.is_data_available:
             final_json = session_state.buildFinalClassificationJSON()
         if not final_json:
-            logger.warning("No session data available for the JSON. Saving without it.")
+            logger.warning("No session data available for the JSON. Nothing saved.")
             return None
 
     final_json["debug"] = {

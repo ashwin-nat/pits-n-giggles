@@ -672,7 +672,7 @@ class SessionState:
             # F1 2026 onwards
             obj_to_be_updated.m_car_info.m_ers_harv_limit_per_lap_j = car_status_data.m_ersHarvestedLimitPerLap
 
-    def processFinalClassificationUpdate(self, packet: PacketFinalClassificationData) -> Dict[str, Any]:
+    def processFinalClassificationUpdate(self, packet: PacketFinalClassificationData) -> Optional[Dict[str, Any]]:
         """
         Updates internal state with data from final classification packet.
 
@@ -752,13 +752,14 @@ class SessionState:
         ]
         return packet
 
-    def buildFinalClassificationJSON(self) -> Dict[str, Any]:
+    def buildFinalClassificationJSON(self) -> Optional[Dict[str, Any]]:
         """
         Constructs the final classification JSON from internal state.
         If no final classification packet is available, uses an empty skeleton object and fills it.
 
         Returns:
-            Dict[str, Any]: JSON-compatible dict with full final classification info.
+            Optional[Dict[str, Any]]: JSON-compatible dict with full final classification info. None if no
+                driver has data to put in it.
         """
         # --- Determine session info and packet format
         session_info = self.m_session_info
@@ -850,7 +851,7 @@ class SessionState:
             final_json['race-control'] = self.getRaceControlMessagesJSON(driver_info_dict)
         final_json['version'] = self.m_png_version
         final_json['game-version'] = self.m_game_version
-        return final_json
+        return final_json if final_json["classification-data"] else None
 
     def processCarDamageUpdate(self, packet: PacketCarDamageData) -> None:
         """Process the car damage update packet and update the necessary fields

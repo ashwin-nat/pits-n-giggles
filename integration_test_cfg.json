@@ -383,10 +383,6 @@
     },
     "LapAnalyzer": {
         "enable": true,
-        "record_in_race": true,
-        "record_in_quali": true,
-        "record_in_fp": true,
-        "record_in_tt": true,
         "Sensors": {
             "throttle": true,
             "brake": true,

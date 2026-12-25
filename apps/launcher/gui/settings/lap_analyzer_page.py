@@ -410,9 +410,7 @@ class LapAnalyzerPage(QWidget):
     def _update_estimate(self) -> None:
         settings = self._settings
         enabled = [f for f in _SENSOR_FIELDS if getattr(settings.Sensors, f)]
-        any_session_type = (settings.record_in_race or settings.record_in_quali
-                            or settings.record_in_fp or settings.record_in_tt)
-        if not settings.enable or not enabled or not any_session_type:
+        if not settings.enable or not enabled:
             text = "Estimated size: nothing will be recorded"
         else:
             full_grid = _format_size(estimate_bytes_per_car(enabled) * FULL_GRID_CARS)

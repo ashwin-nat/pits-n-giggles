@@ -112,15 +112,14 @@ def unified_save(request: pytest.FixtureRequest) -> bool:
 
 @pytest.fixture
 def settings(unified_save: bool) -> PngSettings:
-    """Every session type autosaves and records laps, every lap analyzer sensor is on, and just-in-case saves
+    """Every session type autosaves, every lap analyzer sensor is on, and just-in-case saves
     are on. Capture.unified_save_format comes from unified_save."""
     all_sensors = LapAnalyzerSensorSettings(**{name: True for name in LapAnalyzerSensorSettings.model_fields})
     return PngSettings(
         Capture=CaptureSettings(post_race_data_autosave=True, post_quali_data_autosave=True,
                                 post_fp_data_autosave=True, post_tt_data_autosave=True,
                                 just_in_case_autosave=True, unified_save_format=unified_save),
-        LapAnalyzer=LapAnalyzerSettings(enable=True, record_in_race=True, record_in_quali=True,
-                                        record_in_fp=True, record_in_tt=True, Sensors=all_sensors),
+        LapAnalyzer=LapAnalyzerSettings(enable=True, Sensors=all_sensors),
     )
 
 
