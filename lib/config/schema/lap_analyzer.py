@@ -63,7 +63,7 @@ SENSOR_GROUP_BYTES_PER_SAMPLE: Dict[SensorGroup, float] = {
     SensorGroup.CAR_STATE: 0.5,
     SensorGroup.ERS: 0.12,
     SensorGroup.TYRE_WEAR: 0.1,
-    SensorGroup.MOTION: 0.95,
+    SensorGroup.MOTION: 0.45,
     SensorGroup.TYRE_STATUS: 0.07,
 }
 

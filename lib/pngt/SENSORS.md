@@ -54,10 +54,10 @@ the sensor by default (`should_display`).
 | `surface_type.fr` | Surface Type FR |  | discrete | 0 to 11 | exact | yes |
 | `surface_type.rl` | Surface Type RL |  | discrete | 0 to 11 | exact | yes |
 | `surface_type.rr` | Surface Type RR |  | discrete | 0 to 11 | exact | yes |
-| `motion.position.x` | Position X | m | continuous |  | ±0.0005 | no |
-| `motion.position.y` | Position Y | m | continuous |  | ±0.0005 | no |
-| `motion.position.z` | Position Z | m | continuous |  | ±0.0005 | no |
-| `motion.yaw` | Yaw | rad | continuous | -3.142 to 3.142 | ±0.00005 | no |
+| `motion.position.x` | Position X | m | continuous |  | ±0.005 | no |
+| `motion.position.y` | Position Y | m | continuous |  | ±0.005 | no |
+| `motion.position.z` | Position Z | m | continuous |  | ±0.005 | no |
+| `motion.yaw` | Yaw | rad | continuous | -3.142 to 3.142 | ±0.0005 | no |
 
 ## Environment sensors
 

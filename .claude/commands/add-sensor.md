@@ -55,7 +55,7 @@ If the user wants it wired, resolve the source in this order and put the chosen 
 
 `.pngt` v2 stores each sensor as `round(v / scale)`, differenced `order` times, in the narrowest of int8/int16/int32 that holds the lap. The worst error is `scale / 2`, so the scale is a precision decision, and it is fixed per sensor in code and recorded in the file's manifest. A value must fit int32 max halved once per order (`max_steps`) at the scale, or it is saved as NaN and printed to stdout, which the launcher logs, so check the range too.
 
-**Scale.** If the source is a whole number (an integer packet field, an enum `.value`, a count), use `1`: lossless. Otherwise use the largest power of ten no viewer would notice, given the unit (0.1 for a percentage, 0.01 m for a distance). If a consumer differentiates the value (velocity from position), go finer: world position uses 0.001. Check that `max(|range|) / scale` fits in int32.
+**Scale.** If the source is a whole number (an integer packet field, an enum `.value`, a count), use `1`: lossless. Otherwise use the largest power of ten no viewer would notice, given the unit (0.1 for a percentage, 0.01 m for a distance). If a consumer differentiates the value (velocity from position), go finer: world position uses 0.01 m, as nothing derives velocity from it. Check that `max(|range|) / scale` fits in int32.
 
 **Order.** From the signal's shape: `0` for discrete values (gear, modes, flags; `Sensor` enforces scale 1, order 0), `1` for steps and ramps (pedals, speed, timers), `2` for smooth physical motion (position, heading, distance).
 
@@ -66,6 +66,8 @@ poetry run python -m apps.dev_tools.pngt_sensor_encoding <recording.pngt> --sens
 ```
 
 Its scale is a starting point, from the typical change between samples (`--steps-per-change`, default 20). Use the rules above to accept or override it, and `--scale <key>=<value>` to see the cost of the value you pick. A sensor that is new or not yet wired has no recording, so propose from the rules, mark it **unmeasured** in the plan and report, and suggest re-running the estimator once a recording exists.
+
+**Size estimate.** The launcher's settings page estimates file size from `SENSOR_GROUP_BYTES_PER_SAMPLE` in `lib/config/schema/lap_analyzer.py`, one average per group. After adding a sensor or changing an encoding, run the estimator with `--scale <key>=<value>` for each recorded sensor of the group and compare the mean of its `B/sample` column with the group's value; update the value if it is off. A new group needs an entry. An unmeasured sensor leaves the value alone: say so in the report.
 
 ---
 
