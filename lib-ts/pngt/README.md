@@ -54,8 +54,8 @@ In a page with no build step, import the single-file build:
 The [Python reader](https://pypi.org/project/pngt/) has the same API and passes the same sample files.
 
 - Docs: <https://www.pitsngiggles.com/docs/pngt/>
-- Format spec: [SPEC.md](https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-js-v0.4.0/lib/pngt/SPEC.md)
-- Changelog: [CHANGELOG.md](https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-js-v0.4.0/lib-ts/pngt/CHANGELOG.md)
+- Format spec: [SPEC.md](https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-js-v0.5.0/lib/pngt/SPEC.md)
+- Changelog: [CHANGELOG.md](https://github.com/ashwin-nat/pits-n-giggles/blob/pngt-js-v0.5.0/lib-ts/pngt/CHANGELOG.md)
 - Issues: <https://github.com/ashwin-nat/pits-n-giggles/issues/new?template=pngt.yml>
 
 ## Development

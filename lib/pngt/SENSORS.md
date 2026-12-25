@@ -24,10 +24,10 @@ the sensor by default (`should_display`).
 |---|---|---|---|---|---|---|
 | `throttle` | Throttle | % | continuous | 0 to 100 | ±0.05 | yes |
 | `brake` | Brake | % | continuous | 0 to 100 | ±0.05 | yes |
-| `steering` | Steering | % | continuous | -100 to 100 | ±0.005 | yes |
+| `steering` | Steering | % | continuous | -100 to 100 | ±0.05 | yes |
 | `gear` | Gear |  | discrete |  | exact | yes |
 | `speed` | Speed | kmph | continuous |  | ±0.5 | yes |
-| `engine_rpm` | Engine RPM | rpm | continuous |  | ±0.5 | yes |
+| `engine_rpm` | Engine RPM | rpm | continuous |  | ±5 | yes |
 | `ers.deploy_mode` | ERS Deploy Mode |  | discrete | 0 to 3 | exact | yes |
 | `ers.store_energy_j` | ERS Store (J) | J | continuous | 0 to 4,000,000 | ±0.5 | yes |
 | `ers.store_energy` | ERS Store Percentage | % | continuous | 0 to 100 | ±0.0005 | yes |
@@ -54,10 +54,10 @@ the sensor by default (`should_display`).
 | `surface_type.fr` | Surface Type FR |  | discrete | 0 to 11 | exact | yes |
 | `surface_type.rl` | Surface Type RL |  | discrete | 0 to 11 | exact | yes |
 | `surface_type.rr` | Surface Type RR |  | discrete | 0 to 11 | exact | yes |
-| `motion.position.x` | Position X | m | continuous |  | ±0.0005 | no |
-| `motion.position.y` | Position Y | m | continuous |  | ±0.0005 | no |
-| `motion.position.z` | Position Z | m | continuous |  | ±0.0005 | no |
-| `motion.yaw` | Yaw | rad | continuous | -3.142 to 3.142 | ±0.00005 | no |
+| `motion.position.x` | Position X | m | continuous |  | ±0.005 | no |
+| `motion.position.y` | Position Y | m | continuous |  | ±0.005 | no |
+| `motion.position.z` | Position Z | m | continuous |  | ±0.005 | no |
+| `motion.yaw` | Yaw | rad | continuous | -3.142 to 3.142 | ±0.0005 | no |
 
 ## Environment sensors
 

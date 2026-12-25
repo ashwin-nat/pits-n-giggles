@@ -58,6 +58,8 @@ class CarInfo:
 
     # F1 2026 onwards
     m_ers_harv_limit_per_lap_j: Optional[float] = None
+    m_curr_lap_overtake_active: Optional[bool] = None
+    m_curr_lap_overtake_locked: bool = False
 
     m_active_aero_mode: Optional[CarTelemetry2Data.ActiveAeroMode] = None
     m_active_aero_avlb: Optional[bool] = None
@@ -85,6 +87,12 @@ class CarInfo:
         self.m_curr_lap_ers_harv_mguk_j = None
         self.m_curr_lap_ers_harv_mguh_j = None
         self.m_curr_lap_ers_deployed_j = None
+        self.resetOvertake()
+
+    def resetOvertake(self):
+        """Forget the current lap's overtake mode"""
+        self.m_curr_lap_overtake_active = None
+        self.m_curr_lap_overtake_locked = False
 
     def updateDamage(self, car_damage: CarDamageData) -> None:
         """Update the car damage data fields

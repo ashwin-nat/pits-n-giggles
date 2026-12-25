@@ -166,7 +166,7 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             unit="%",
             type=SensorType.CONTINUOUS,
             range=(-100, 100),
-            encoding=SensorEncoding(scale=0.01, order=1)),
+            encoding=SensorEncoding(scale=0.1, order=2)),
         field="steering"),
 
     # ---- CAR STATE -----
@@ -192,7 +192,7 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             label=_label("engine_rpm"),
             unit="rpm",
             type=SensorType.CONTINUOUS,
-            encoding=SensorEncoding(scale=1, order=2)),
+            encoding=SensorEncoding(scale=10, order=1)),
         field="engine_rpm"),
 
     # ------ ERS --------
@@ -424,7 +424,7 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             unit="m",
             type=SensorType.CONTINUOUS,
             should_display=False,
-            encoding=SensorEncoding(scale=0.001, order=2)),
+            encoding=SensorEncoding(scale=0.01, order=2)),
         field="motion_pos_x"),
     "motion_pos_y": RecordedSensor(
         config=Sensor(
@@ -433,7 +433,7 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             unit="m",
             type=SensorType.CONTINUOUS,
             should_display=False,
-            encoding=SensorEncoding(scale=0.001, order=2)),
+            encoding=SensorEncoding(scale=0.01, order=2)),
         field="motion_pos_y"),
     "motion_pos_z": RecordedSensor(
         config=Sensor(
@@ -442,7 +442,7 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             unit="m",
             type=SensorType.CONTINUOUS,
             should_display=False,
-            encoding=SensorEncoding(scale=0.001, order=2)),
+            encoding=SensorEncoding(scale=0.01, order=2)),
         field="motion_pos_z"),
     "motion_yaw": RecordedSensor(
         config=Sensor(
@@ -452,7 +452,7 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             type=SensorType.CONTINUOUS,
             should_display=False,
             range=(-math.pi, math.pi),
-            encoding=SensorEncoding(scale=0.0001, order=2)),
+            encoding=SensorEncoding(scale=0.001, order=2)),
         field="motion_yaw"),
 }
 

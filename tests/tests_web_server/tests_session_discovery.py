@@ -242,6 +242,22 @@ async def test_filename_date_is_used_when_the_save_has_no_timestamp(tmp_path):
     assert entry['date'] == _EXPECTED_DATE
 
 
+@allure.story("Session list")
+@allure.title("Session list entry carries the save's game year ({game_year})")
+@pytest.mark.parametrize('game_year', [25, None])
+async def test_entry_carries_game_year(tmp_path, game_year):
+    """The save viewer scopes session URLs by game year. Expected: `gameYear` matches the save's
+    `game-year`, and is left out when the save has none."""
+    payload = _save()
+    if game_year is not None:
+        payload['game-year'] = game_year
+    _write(tmp_path, _GOOD_NAME, payload)
+
+    entry = (await _build(tmp_path))[0]
+
+    assert entry.get('gameYear') == game_year
+
+
 # -------------------------------------- .pngt containers --------------------------------------------------------------
 
 def _container(directory: Path, name: str, payload=None, *, lap_telemetry: bool = False) -> Path:

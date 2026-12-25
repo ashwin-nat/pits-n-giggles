@@ -40,11 +40,11 @@ import allure
 import orjson
 import pytest
 
-from apps.web.pngt_discovery import (CACHE_FILE, build_pngt_session_list,
+from apps.web.pngt_discovery import (CACHE_FILE, _dict_to_lap, _lap_to_dict, build_pngt_session_list,
                                      find_pngt_files, slugify)
 from lib.logger import PngLogger
 from lib.pngt import (DEFAULT_ENCODING, CompletedLap, DriverExportData, DriverRecord,
-                      LapMetadata, Sensor, SensorType, SessionDataEntry,
+                      LapMetadata, LapRow, Sensor, SensorType, SessionDataEntry,
                       SessionMetadata, Track, write_session,
                       write_session_data_only)
 
@@ -194,6 +194,19 @@ async def test_corrupt_file_skipped_without_aborting_scan(tmp_path):
 # ----------------------------------------------------------------------------------------------------------------------
 # Caching behaviour
 # ----------------------------------------------------------------------------------------------------------------------
+
+@allure.story("Caching")
+@allure.title("A cached lap reads back with overtake_active {overtake_active}")
+@pytest.mark.parametrize("overtake_active", [True, False, None])
+def test_cached_lap_keeps_overtake_active(overtake_active):
+    """Puts a lap row through the discovery cache's dict form and back.
+
+    Expected: the same row, overtake_active included."""
+    lap = LapRow(lap_number=3, lap_time_ms=90000, valid=True, tyre_compound="Soft", tyre_laps=1, pit_in_lap=False,
+                 pit_out_lap=False, ers_harvest_limit_j=None, num_points=10, is_good=True,
+                 overtake_active=overtake_active)
+    assert _dict_to_lap(json.loads(json.dumps(_lap_to_dict(lap)))) == lap
+
 
 @allure.story("Caching")
 async def test_second_run_uses_cache_not_reparse(tmp_path, monkeypatch):

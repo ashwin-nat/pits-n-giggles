@@ -16,6 +16,7 @@ version they landed in; see the versioning policy in [README.md](README.md).
 - Added later, optional: `environment_telemetry.npz`, samples of the environment sensors (weather, temperatures,
   safety car status) by `frame_id`, described by the manifest's new `environment_sensors` and `environment_channels`.
   Older version 3 files have neither, and readers that don't know them ignore both.
+- Added later, optional: `laps.json` `overtake_active`, whether the car had overtake mode on the lap.
 
 ## Version 2
 

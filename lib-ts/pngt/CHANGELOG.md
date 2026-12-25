@@ -3,6 +3,11 @@
 Releases of the `@pits_n_giggles/pngt` package on npm. Changes to the file format itself are in the
 [format changelog](../../lib/pngt/CHANGELOG.md).
 
+## 0.5.0
+
+`Lap` and `LapRow` gain `overtake_active`: the car had overtake mode on this lap (2026 regulations). `null` when
+unknown, and in files written before it.
+
 ## 0.4.0
 
 `f.environmentSensors` and `f.environmentTelemetry.getSensor(key)`: environment samples, such as weather and

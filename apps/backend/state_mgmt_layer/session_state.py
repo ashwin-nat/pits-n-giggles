@@ -1019,6 +1019,7 @@ class SessionState:
             obj_to_be_updated.m_car_info.m_overtake_active = car_telemetry_data.m_overtakeActive
             obj_to_be_updated.m_car_info.m_overtake_dist = car_telemetry_data.m_overtakeActivationDistance
             obj_to_be_updated.m_car_info.m_2026_regs = car_telemetry_data.m_2026Regulations
+            obj_to_be_updated.updateLapOvertakeState(car_telemetry_data)
 
     async def processSessionUpdate(self, packet: PacketSessionData) -> None:
         """Update the data strctures with session data.

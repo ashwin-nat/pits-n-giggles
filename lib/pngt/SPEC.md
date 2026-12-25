@@ -281,7 +281,7 @@ One driver's laps, completed and in progress.
       "ers_harvest_limit_j": 2000000.0, "sector_ends_ms": [27104, 55218],
       "num_points": 4487, "is_good": true,
       "start_distance_m": 0.4, "end_distance_m": 5275.8, "max_gap_m": 6.1,
-      "standing_start": false
+      "standing_start": false, "overtake_active": true
     }
   ]
 }
@@ -304,6 +304,7 @@ One driver's laps, completed and in progress.
 | `end_distance_m` | The furthest `lap_distance` sample. Optional, `null` as above |
 | `max_gap_m` | The largest step forward past the furthest distance reached so far, so going backwards adds no gap. Optional, `null` as above |
 | `standing_start` | The lap started from rest on the grid: a race's lap 1, or a restart after a red flag. Optional, `null` in older files. See below |
+| `overtake_active` | The car had overtake mode on this lap. Optional, `null` for cars not on the 2026 regulations, when it was not seen at the start of the lap, and in older files |
 
 Invalid laps are included. An in-progress lap (the one the driver was on when the file was written) has
 `lap_time_ms: null` and `valid: false`. An entry whose `lap_NNN.npz` is missing has no telemetry, and

@@ -175,6 +175,7 @@ describe("LocalFileProvider", () => {
           ersHarvestLimitJ: l.ers_harvest_limit_j,
           isGood: l.is_good,
           standingStart: l.standing_start,
+          overtakeActive: l.overtake_active ?? null,
           sectorEndsMs: l.sector_ends_ms,
         })));
       }

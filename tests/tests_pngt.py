@@ -1492,6 +1492,38 @@ def test_write_persists_coverage_and_old_files_read_as_none(tmp_path):
     assert (old.start_distance_m, old.end_distance_m, old.max_gap_m, old.standing_start) == (None, None, None, None)
 
 
+@allure.story("Overtake mode")
+@allure.title("The writer persists overtake_active, and files without it read as None")
+def test_write_persists_overtake_active(tmp_path):
+    """Writes laps with overtake_active True, False and None, then strips the key from a copy's laps.json.
+
+    Expected: the written file reads back all three; the stripped copy reads None for every lap."""
+    def lap(number, overtake_active):
+        return CompletedLap(
+            metadata=LapMetadata(lap_number=number, lap_time_ms=95000, valid=True, tyre_compound="Soft",
+                                 tyre_laps=0, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None,
+                                 overtake_active=overtake_active),
+            telemetry={"lap_distance": [0.5, 2000.0], "lap_time_ms": [10.0, 30000.0], "frame_id": [0, 1]})
+
+    path = tmp_path / "s.pngt"
+    write_session(path, sample_session(), [], sample_drivers()[:1],
+                  {1: DriverExportData(driver_index=1,
+                                       completed_laps=[lap(1, True), lap(2, False), lap(3, None)])})
+    assert [row.overtake_active for row in read_driver_laps(path, 1)] == [True, False, None]
+
+    def _drop(name, data):
+        if not name.endswith("laps.json"):
+            return data
+        doc = json.loads(data)
+        for row in doc["laps"]:
+            row.pop("overtake_active")
+        return json.dumps(doc).encode()
+
+    stripped = tmp_path / "old.pngt"
+    _rebuild_zip(path, stripped, _drop)
+    assert [row.overtake_active for row in read_driver_laps(stripped, 1)] == [None, None, None]
+
+
 @allure.story("Standing start")
 @allure.title("The writer persists standing_start, which makes a lap past the line complete")
 def test_write_persists_standing_start(tmp_path):
