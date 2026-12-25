@@ -24,10 +24,10 @@ the sensor by default (`should_display`).
 |---|---|---|---|---|---|---|
 | `throttle` | Throttle | % | continuous | 0 to 100 | ±0.05 | yes |
 | `brake` | Brake | % | continuous | 0 to 100 | ±0.05 | yes |
-| `steering` | Steering | % | continuous | -100 to 100 | ±0.005 | yes |
+| `steering` | Steering | % | continuous | -100 to 100 | ±0.05 | yes |
 | `gear` | Gear |  | discrete |  | exact | yes |
 | `speed` | Speed | kmph | continuous |  | ±0.5 | yes |
-| `engine_rpm` | Engine RPM | rpm | continuous |  | ±0.5 | yes |
+| `engine_rpm` | Engine RPM | rpm | continuous |  | ±5 | yes |
 | `ers.deploy_mode` | ERS Deploy Mode |  | discrete | 0 to 3 | exact | yes |
 | `ers.store_energy_j` | ERS Store (J) | J | continuous | 0 to 4,000,000 | ±0.5 | yes |
 | `ers.store_energy` | ERS Store Percentage | % | continuous | 0 to 100 | ±0.0005 | yes |

@@ -166,7 +166,7 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             unit="%",
             type=SensorType.CONTINUOUS,
             range=(-100, 100),
-            encoding=SensorEncoding(scale=0.01, order=1)),
+            encoding=SensorEncoding(scale=0.1, order=2)),
         field="steering"),
 
     # ---- CAR STATE -----
@@ -192,7 +192,7 @@ F1_SENSORS: dict[str, RecordedSensor[TelemetrySnapshot]] = {
             label=_label("engine_rpm"),
             unit="rpm",
             type=SensorType.CONTINUOUS,
-            encoding=SensorEncoding(scale=1, order=2)),
+            encoding=SensorEncoding(scale=10, order=1)),
         field="engine_rpm"),
 
     # ------ ERS --------
