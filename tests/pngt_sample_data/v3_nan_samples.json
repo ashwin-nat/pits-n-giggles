@@ -99,7 +99,8 @@
         "start_distance_m": 0.5,
         "end_distance_m": 219.25,
         "max_gap_m": 31.25,
-        "standing_start": false
+        "standing_start": false,
+        "overtake_active": null
       }
     ],
     "1": []

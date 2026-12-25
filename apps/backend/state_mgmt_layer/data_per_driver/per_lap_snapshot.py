@@ -63,6 +63,7 @@ class PerLapSnapshotEntry:
         m_top_speed_kmph (float): The lap's top speed in kmph
         m_in_pits (bool): Whether the lap ended in the pits
         m_lap_start (Optional[LapStartSnapshot]): The car's state when the lap started at the line, None if not seen
+        m_overtake_active (Optional[bool]): Whether the lap had overtake mode, None if unknown
     """
 
     def __init__(self,
@@ -77,7 +78,8 @@ class PerLapSnapshotEntry:
         ers_deployed_j: float,
         ers_harv_limit_mguk_j: Optional[float],
         in_pits: bool,
-        lap_start: Optional[LapStartSnapshot]
+        lap_start: Optional[LapStartSnapshot],
+        overtake_active: Optional[bool] = None
         ):
         """Init the snapshot entry object
 
@@ -95,6 +97,7 @@ class PerLapSnapshotEntry:
                     May change per lap in 2026 regs, fixed in older regs
             in_pits (bool): Whether the lap ended in the pits
             lap_start (Optional[LapStartSnapshot]): The car's state when the lap started at the line
+            overtake_active (Optional[bool]): Whether the lap had overtake mode
         """
 
         self.m_car_damage_packet: CarDamageData = car_damage
@@ -109,6 +112,7 @@ class PerLapSnapshotEntry:
         self.m_ers_harv_limit_mguk_j: Optional[float] = ers_harv_limit_mguk_j
         self.m_in_pits: bool = in_pits
         self.m_lap_start: Optional[LapStartSnapshot] = lap_start
+        self.m_overtake_active: Optional[bool] = overtake_active
 
     def toJSON(self, lap_number : int) -> Dict[str, Any]:
         """Dump this object into JSON

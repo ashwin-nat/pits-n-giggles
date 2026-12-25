@@ -104,7 +104,8 @@
         "start_distance_m": 0.5,
         "end_distance_m": 219.25,
         "max_gap_m": 31.25,
-        "standing_start": false
+        "standing_start": false,
+        "overtake_active": false
       },
       {
         "lap_number": 2,
@@ -121,7 +122,8 @@
         "start_distance_m": 18.75,
         "end_distance_m": 206.25,
         "max_gap_m": 31.25,
-        "standing_start": false
+        "standing_start": false,
+        "overtake_active": true
       }
     ],
     "1": [
@@ -140,7 +142,8 @@
         "start_distance_m": 0.5,
         "end_distance_m": 280.5,
         "max_gap_m": 40.0,
-        "standing_start": false
+        "standing_start": false,
+        "overtake_active": null
       }
     ]
   },

@@ -43,8 +43,12 @@ from apps.backend.state_mgmt_layer.data_per_driver.data_per_driver import DataPe
 from apps.backend.state_mgmt_layer.intf import ManualSaveRsp
 from apps.backend.state_mgmt_layer.save_request import SaveReason, SaveRequest
 from apps.backend.telemetry_layer.telemetry_handler import F1TelemetryHandler
-from lib.f1_types import (F1PacketBase, PacketEventData, PacketLapData,
-                          SessionType24, TrackID)
+from lib.f1_types import (F1PacketBase,
+                          PacketEventData,
+                          PacketLapData,
+                          PacketSessionData,
+                          SessionType24,
+                          TrackID)
 from lib.f1_types.packet_2_lap_data import LapData
 from lib.subsystem import AsyncSubsystem
 from lib.telemetry_manager import F1TelemetryManagerBase
@@ -407,15 +411,18 @@ class PlayerCar:
         self.track = track
         self.session_uid = session_uid
         self.session_type = ""
+        self.formula = PacketSessionData.FormulaType.F1_MODERN
 
     @property
     def driver(self) -> DataPerDriver:
         """The player's DataPerDriver."""
         return self.state.m_driver_data[0]
 
-    async def session(self, session_type: SessionType24) -> None:
-        """SESSION and PARTICIPANTS for a session_type session on this track."""
+    async def session(self, session_type: SessionType24,
+                      formula: PacketSessionData.FormulaType = PacketSessionData.FormulaType.F1_MODERN) -> None:
+        """SESSION and PARTICIPANTS for a session_type session of formula on this track."""
         self.session_type = session_type.name
+        self.formula = formula
         with allure.step(f"{session_type} at {self.track.name}"):
             await self._session_packet()
             await self.manager.inject(self.packets.participants(player("Player"), session_uid=self.session_uid))
@@ -461,6 +468,14 @@ class PlayerCar:
             await self.manager.inject(self.packets.tyre_sets(car_idx=0, fitted_idx=fitted_idx,
                                                              session_uid=self.session_uid))
 
+    async def overtake(self, active: bool) -> None:
+        """CAR_TELEMETRY_2 as the session's formula sends it: overtake mode on or off in F1_26. Every other formula
+        is on the old regulations, with the flag never set."""
+        regs = self.formula == PacketSessionData.FormulaType.F1_26
+        with allure.step(f"Overtake mode {'on' if active and regs else 'off'}, 2026 regulations {regs}"):
+            await self.manager.inject(self.packets.car_telemetry_2(
+                session_uid=self.session_uid, overtake_active=active and regs, regulations_2026=regs))
+
     async def speed(self, kmph: int) -> None:
         """CAR_TELEMETRY at kmph."""
         await self.manager.inject(self.packets.car_telemetry(speed(0, kmph), session_uid=self.session_uid))
@@ -490,17 +505,18 @@ class PlayerCar:
     async def _session_packet(self) -> None:
         await self.manager.inject(self.packets.session(
             session_uid=self.session_uid, session_type=self.session_type, track=self.track, total_laps=5,
-            track_length=LAP_TRACK_LENGTHS[self.track]))
+            track_length=LAP_TRACK_LENGTHS[self.track], formula=self.formula))
 
     async def drive(self, status: LapData.DriverStatus, lap: int, *distances: float, in_pits: bool = False,
-                    lap_time_ms: Optional[int] = None) -> None:
+                    sector: LapData.Sector = LapData.Sector.SECTOR1, lap_time_ms: Optional[int] = None) -> None:
         """One LAP_DATA per distance, in status on lap. in_pits sends the PITTING pit status. The lap timer counts up
         unless lap_time_ms is given: see Packets.drive()."""
         where = " in the pits" if in_pits else ""
         pit_status = (LapData.PitStatus.PITTING if in_pits else LapData.PitStatus.NONE).value
         with allure.step(f"{status.name} lap {lap}{where}: {', '.join(str(d) for d in distances)}"):
             for packet in self.packets.drive(0, lap=lap, distances=list(distances), session_uid=self.session_uid,
-                                             status=status, pit_status=pit_status, lap_time_ms=lap_time_ms):
+                                             status=status, pit_status=pit_status, sector=sector,
+                                             lap_time_ms=lap_time_ms):
                 await self.manager.inject(packet)
 
     async def drive_timed(self, status: LapData.DriverStatus, lap: int, *samples: Tuple[float, int]) -> None:
@@ -513,13 +529,15 @@ class PlayerCar:
 
     async def flashback(self, status: LapData.DriverStatus, lap: int, distance: float,
                         overall_frame: Optional[int] = None, in_pits: bool = False,
+                        sector: LapData.Sector = LapData.Sector.SECTOR1,
                         after: Optional[PacketLapData] = None) -> None:
         """A FLBK event, on overall_frame if given, then the LAP_DATA the car lands in: status, on lap, at distance.
         It lands just past after, by default the last LAP_DATA at or before distance on that lap. See flashback()."""
         with allure.step(f"Flashback, landing {status.name} lap {lap} at {distance}"):
             pit_status = (LapData.PitStatus.PITTING if in_pits else LapData.PitStatus.NONE).value
             await flashback(self.manager, self.packets,
-                            car(0, lap=lap, lap_distance=distance, status=status, pit_status=pit_status),
+                            car(0, lap=lap, lap_distance=distance, status=status, pit_status=pit_status,
+                                sector=sector),
                             self.session_uid, overall_frame, after)
 
     def lap_data(self) -> List[PacketLapData]:
@@ -547,6 +565,12 @@ class PlayerCar:
         export = self.driver.exportTelemetry()
         laps = [*export.completed_laps, *([export.in_progress_lap] if export.in_progress_lap else [])]
         return {lap.metadata.lap_number: lap.metadata.standing_start for lap in laps}
+
+    def overtake_laps(self) -> Dict[int, Optional[bool]]:
+        """overtake_active as a save would write it, per lap number, the in-progress lap included."""
+        export = self.driver.exportTelemetry()
+        laps = [*export.completed_laps, *([export.in_progress_lap] if export.in_progress_lap else [])]
+        return {lap.metadata.lap_number: lap.metadata.overtake_active for lap in laps}
 
     def fuel(self, lap: int) -> float:
         """Fuel in the per-lap snapshot of lap, in kg to 0.001."""

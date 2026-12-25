@@ -151,6 +151,7 @@ def test_lap_to_api_completed_lap():
         'lapNumber': 12, 'lapTime': 75340, 'valid': True, 'tyreCompound': "Soft",
         'tyreLaps': 5, 'pitInLap': False, 'pitOutLap': False, 'ersHarvestLimitJ': 4_000_000.0, 'isGood': True,
         'sampleCount': 100, 'startDistanceM': None, 'endDistanceM': None, 'maxGapM': None, 'standingStart': None,
+        'overtakeActive': None,
         'complete': False, 'incompleteReason': "not recorded past the line",
         'sectorEndsMs': None,
     }

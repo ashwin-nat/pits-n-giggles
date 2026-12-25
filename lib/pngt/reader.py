@@ -727,6 +727,7 @@ def _dict_to_lap_row(raw: dict, path, pit_flags_known: bool) -> LapRow:
             pit_in_lap=raw["pit_in_lap"] if pit_flags_known else None,
             pit_out_lap=raw["pit_out_lap"] if pit_flags_known else None,
             ers_harvest_limit_j=raw.get("ers_harvest_limit_j"),
+            overtake_active=raw.get("overtake_active"),
             sector_ends_ms=None if raw.get("sector_ends_ms") is None else tuple(raw["sector_ends_ms"]),
             num_points=raw["num_points"],
             is_good=raw["is_good"],

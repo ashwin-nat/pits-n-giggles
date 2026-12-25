@@ -282,12 +282,12 @@ class Packets:
 
     def drive(self, index: int, *, lap: int, distances: List[float], session_uid: int,
               status: LapData.DriverStatus = LapData.DriverStatus.ON_TRACK,
-              pit_status: int = LapData.PitStatus.NONE.value,
+              pit_status: int = LapData.PitStatus.NONE.value, sector: LapData.Sector = LapData.Sector.SECTOR1,
               lap_time_ms: Optional[int] = None) -> List[PacketLapData]:
         """One LAP_DATA per distance, for car index on lap, frames counting up. Inject them in order. The lap timer is
         lap_time_ms if given. Otherwise it counts up by a second per LAP_DATA, from the car's last one on this lap. As
         in the game, it is 0 in the garage and on an out lap from there, but runs on through a race pit stop."""
-        return [self.lap(car(index, lap=lap, lap_distance=distance, status=status, pit_status=pit_status,
+        return [self.lap(car(index, lap=lap, lap_distance=distance, status=status, pit_status=pit_status, sector=sector,
                              lap_time_ms=self._next_lap_time(index, lap, status) if lap_time_ms is None else lap_time_ms),
                          session_uid=session_uid)
                 for distance in distances]
@@ -386,12 +386,13 @@ class Packets:
                 packet_format=self.packet_format))
         return PacketMotionData.from_values(self.header(F1PacketType.MOTION, session_uid, **header_kwargs), entries)
 
-    def car_telemetry_2(self, *, session_uid: int, **header_kwargs: Optional[int]) -> PacketCarTelemetry2Data:
-        """A CAR_TELEMETRY_2 packet (2026 only) with an all-zero entry for every car."""
+    def car_telemetry_2(self, *, session_uid: int, overtake_active: bool = False, regulations_2026: bool = False,
+                        **header_kwargs: Optional[int]) -> PacketCarTelemetry2Data:
+        """A CAR_TELEMETRY_2 packet (2026 only) with the same entry for every car, all zero but the arguments."""
         entry = CarTelemetry2Data.from_values(
             active_aero_mode=CarTelemetry2Data.ActiveAeroMode.CORNER_MODE, active_aero_available=False,
-            active_aero_activation_distance=0, overtake_available=False, overtake_active=False,
-            overtake_activation_distance=0, regulations_2026=False, driving_wrong_way=False)
+            active_aero_activation_distance=0, overtake_available=False, overtake_active=overtake_active,
+            overtake_activation_distance=0, regulations_2026=regulations_2026, driving_wrong_way=False)
         return PacketCarTelemetry2Data.from_values(
             self.header(F1PacketType.CAR_TELEMETRY_2, session_uid, **header_kwargs),
             [entry] * get_num_cars(self.packet_format))

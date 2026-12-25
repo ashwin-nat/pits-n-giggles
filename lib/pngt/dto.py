@@ -226,6 +226,8 @@ class LapMetadata:
     sector_ends_ms: Optional[tuple[int, int]] = field(default=None, kw_only=True)
     # The lap started from rest on the grid. The recorder fills it; see DriverTelemetryRecorder.on_start_lights()
     standing_start: bool = field(default=False, kw_only=True)
+    # The car had overtake mode on this lap (2026 regs). None when unknown or not applicable
+    overtake_active: Optional[bool] = field(default=None, kw_only=True)
 
 @dataclass(frozen=True)
 class CompletedLap:
@@ -329,6 +331,7 @@ class LapRow(LapMetadata):
         end_distance_m (Optional[float]): The furthest lap_distance sample.
         max_gap_m (Optional[float]): The largest step forward past the furthest distance so far.
         standing_start (Optional[bool]): The lap started from rest on the grid: the start lights came on it.
+        overtake_active (Optional[bool]): The car had overtake mode on this lap. None when unknown.
     """
     # None in v1 files: most v1 writers left both False whatever happened
     pit_in_lap: Optional[bool]

@@ -102,11 +102,12 @@ def _telemetry(start: float = 0.5, step: float = 31.25, **overrides) -> dict[str
 
 
 def _lap(number: int, telemetry: dict[str, list[float]], *, time_ms: int = 90_000, valid: bool = True,
-         pit_in: bool = False, pit_out: bool = False) -> CompletedLap:
+         pit_in: bool = False, pit_out: bool = False,
+         overtake: Optional[bool] = None) -> CompletedLap:
     return CompletedLap(
         metadata=LapMetadata(lap_number=number, lap_time_ms=time_ms, valid=valid, tyre_compound="Soft", tyre_laps=3,
                              pit_in_lap=pit_in, pit_out_lap=pit_out, ers_harvest_limit_j=2000000.0,
-                             sector_ends_ms=(30_000, 60_000)),
+                             sector_ends_ms=(30_000, 60_000), overtake_active=overtake),
         telemetry=telemetry)
 
 
@@ -114,9 +115,9 @@ def _driver_data() -> dict[int, DriverExportData]:
     """Both drivers drive lap 1 in the same frames. Driver 0's lap 2 has a flashback: frames 1012 to 4999 are gone."""
     after_flashback = [1008, 1009, 1010, 1011, 5000, 5001, 5002, 5003]
     return {
-        0: DriverExportData(0, [_lap(1, _telemetry(), pit_out=True),
+        0: DriverExportData(0, [_lap(1, _telemetry(), pit_out=True, overtake=False),
                                 _lap(2, _telemetry(start=-12.5, frame_id=after_flashback), time_ms=89_500,
-                                     pit_in=True)]),
+                                     pit_in=True, overtake=True)]),
         1: DriverExportData(1, [_lap(1, _telemetry(step=40.0), time_ms=91_250, valid=False)]),
     }
 
@@ -245,7 +246,7 @@ def _laps_view(entries: Entries, driver_index: int) -> list[dict]:
     if name not in entries:
         return []
     optional = ("lap_time_ms", "ers_harvest_limit_j", "sector_ends_ms", "start_distance_m", "end_distance_m",
-                "max_gap_m", "standing_start")
+                "max_gap_m", "standing_start", "overtake_active")
     return [{
         **{key: lap[key] for key in ("lap_number", "valid", "tyre_compound", "tyre_laps", "pit_in_lap", "pit_out_lap",
                                      "num_points", "is_good")},

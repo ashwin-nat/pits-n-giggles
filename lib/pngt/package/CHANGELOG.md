@@ -3,6 +3,11 @@
 Releases of the `pngt` package on PyPI. Changes to the file format itself are in the
 [format changelog](../CHANGELOG.md).
 
+## 0.6.0
+
+`Lap` and `LapRow` gain `overtake_active`: the car had overtake mode on this lap (2026 regulations). `None` when
+unknown, and in files written before it.
+
 ## 0.5.0
 
 `f.environment_sensors` and `f.environment_telemetry.get_sensor(key)`: environment samples, such as weather and

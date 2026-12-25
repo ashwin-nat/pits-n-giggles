@@ -348,6 +348,7 @@ def _lap_dict(lap: CompletedLap, is_good: bool) -> dict:
         "pit_in_lap": metadata.pit_in_lap,
         "pit_out_lap": metadata.pit_out_lap,
         "ers_harvest_limit_j": metadata.ers_harvest_limit_j,
+        "overtake_active": metadata.overtake_active,
         "num_points": len(lap.telemetry["lap_distance"]),
         "is_good": is_good,
         "sector_ends_ms": None if metadata.sector_ends_ms is None else list(metadata.sector_ends_ms),

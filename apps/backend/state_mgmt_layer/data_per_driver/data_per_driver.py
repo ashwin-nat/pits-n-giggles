@@ -30,9 +30,9 @@ from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Tuple
 from lib.collisions_analyzer import (CollisionAnalyzer, CollisionAnalyzerMode,
                                      CollisionRecord)
 from lib.delta import LapDeltaManager
-from lib.f1_types import (CarDamageData, CarStatusData, F1Utils, LapData,
-                          PacketLapPositionsData, SessionType,
-                          TrackID)
+from lib.f1_types import (CarDamageData, CarStatusData, CarTelemetry2Data,
+                          F1Utils, LapData, PacketLapPositionsData,
+                          SessionType, TrackID)
 from lib.last_corner_stats import LastCornerTracker, TelemetrySample
 from lib.pngt import CompletedLap, DriverExportData, DriverTelemetryRecorder, LapMetadata
 from lib.race_ctrl import (CarDamageRaceControlMessage,
@@ -602,6 +602,10 @@ class DataPerDriver:
 
         outdated_laps = [key for key in self.m_per_lap_snapshots if key >= old_lap_number]
 
+        # The redone lap gets its own value back: the current one belongs to a later lap
+        redone = self.m_per_lap_snapshots.get(old_lap_number)
+        self.m_car_info.m_curr_lap_overtake_active = redone.m_overtake_active if redone else None
+
         # Remove outdated laps from snapshot history
         for lap_num in outdated_laps:
             del self.m_per_lap_snapshots[lap_num]
@@ -693,6 +697,7 @@ class DataPerDriver:
         """The sim skipped the session to its end and moved the car to new_lap_number without it crossing the line.
         The lap it was on won't be finished, and nothing is booked for it."""
         self.m_tel_rec.discard_in_progress_lap(next_lap_number=new_lap_number)
+        self.m_car_info.resetOvertake()
 
     def onLapChange(self, old_lap_number: int) -> None:
         """
@@ -754,6 +759,7 @@ class DataPerDriver:
                 pit_in_lap=pit_in_lap,
                 pit_out_lap=pit_out_lap,
                 ers_harvest_limit_j=self._getMgukHarvLimitPerLapJ(),
+                overtake_active=self.m_car_info.m_curr_lap_overtake_active,
             ))
 
         # Store the snapshot data for the old lap
@@ -867,6 +873,7 @@ class DataPerDriver:
             ers_harv_limit_mguk_j=self._getMgukHarvLimitPerLapJ(),
             in_pits=bool(self.m_lap_info.m_is_pitting),
             lap_start=self.m_lap_start_snapshots.get(lap_number),
+            overtake_active=self.m_car_info.m_curr_lap_overtake_active,
         )
 
     def _recordLapStart(self, lap_number: int) -> None:
@@ -1703,6 +1710,22 @@ class DataPerDriver:
                 speed_kmph=pkt.m_speed
             ))
 
+    def updateLapOvertakeState(self, car_telemetry: CarTelemetry2Data) -> None:
+        """Note whether the current lap has overtake mode
+
+        Args:
+            car_telemetry (CarTelemetry2Data): This car's telemetry 2 data
+        """
+        if not car_telemetry.m_2026Regulations:
+            return
+        # Last sector 1 value wins: it can flip just after the line (Spa), and turns into the next lap's before it.
+        # Locked from sector 2 on: past the flag the sector goes back to 1 on the same lap number
+        sector = self.m_lap_info.m_curr_sector
+        if sector is LapData.Sector.SECTOR2:
+            self.m_car_info.m_curr_lap_overtake_locked = True
+        elif sector is LapData.Sector.SECTOR1 and not self.m_car_info.m_curr_lap_overtake_locked:
+            self.m_car_info.m_curr_lap_overtake_active = car_telemetry.m_overtakeActive
+
     def addTelemetrySnapshot(self, frame_id: int):
         """Record the snapshot at this point
 
@@ -1840,6 +1863,7 @@ class DataPerDriver:
                     pit_in_lap=pit_in_lap and not pit_out_lap,
                     pit_out_lap=pit_out_lap,
                     ers_harvest_limit_j=self._getMgukHarvLimitPerLapJ(),
+                    overtake_active=self.m_car_info.m_curr_lap_overtake_active,
                 ),
                 telemetry=in_progress_lap.telemetry,
             )
