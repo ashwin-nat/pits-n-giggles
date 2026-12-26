@@ -40,16 +40,16 @@ class CaptureSettings(ConfigDiffMixin, BaseModel):
     }
 
     post_race_data_autosave: bool = check_box_row_field(
-        "Autosave race data at the end of races", default=True,
+        "Autosave race data and lap telemetry at the end of races", default=True,
         row="Autosave data at the end of", row_label="Race")
     post_quali_data_autosave: bool = check_box_row_field(
-        "Autosave qualifying data at the end of qualifying sessions", default=True,
+        "Autosave qualifying data and lap telemetry at the end of qualifying sessions", default=True,
         row="Autosave data at the end of", row_label="Qualifying")
     post_fp_data_autosave: bool = check_box_row_field(
-        "Autosave free practice data at the end of free practice sessions", default=False,
+        "Autosave free practice data and lap telemetry at the end of free practice sessions", default=False,
         row="Autosave data at the end of", row_label="Free Practice")
     post_tt_data_autosave: bool = check_box_row_field(
-        "Autosave time trial data at the end of time trial sessions", default=False,
+        "Autosave time trial data and lap telemetry at the end of time trial sessions", default=False,
         row="Autosave data at the end of", row_label="Time Trial")
     save_race_ctrl_msg: bool = Field(
         default=True,

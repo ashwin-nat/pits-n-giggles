@@ -57,11 +57,7 @@ async def handleManualSave(
     """
 
     if telemetry_handler.unified_save_enabled:
-        # The session data has no autosave gate on a manual save
-        request = telemetry_handler.startUnifiedSave(
-            SaveReason.MANUAL,
-            include_session_data=True,
-            include_lap_telemetry=telemetry_handler.shouldSaveLapTelemetry())
+        request = telemetry_handler.startUnifiedSave(SaveReason.MANUAL)
         if request is None:
             return {"status": "error", "message": "No data available to save"}
         return {"status": "success", "message": str(request.dest_path)}
@@ -69,21 +65,21 @@ async def handleManualSave(
     # Captured now, synchronously, before ManualSaveRsp's own await -- a session change
     # landing on the ingress task mid-save must not be able to corrupt this write.
     session_uid = session_state.m_session_info.m_session_uid or 0
-    # prepareLapTelemetryWrite() no longer checks this itself -- every caller decides for itself,
-    # same as the auto-save paths' _shouldSaveJsonData()/shouldSaveLapTelemetry() split.
-    lap_telemetry_write = telemetry_handler.prepareLapTelemetryWrite() if telemetry_handler.shouldSaveLapTelemetry() else None
-
     try:
-        rsp = await ManualSaveRsp(logger, session_state).saveToDisk()
+        save_rsp = ManualSaveRsp(logger, session_state)
+        lap_telemetry_write = telemetry_handler.prepareLapTelemetryWrite()
+        rsp = await save_rsp.saveToDisk()
     except ValueError as e:
-        rsp = {"status": "error", "message": str(e)}
+        return {"status": "error", "message": str(e)}
     except Exception as e:  # pylint: disable=broad-except
         logger.exception("Unexpected error during manual save")
-        rsp = {"status": "error", "message": f"{e.__class__.__name__}: {e}"}
+        return {"status": "error", "message": f"{e.__class__.__name__}: {e}"}
 
     # This write can hog the IPC/mgmt task. This will cause heartbeats to miss and the
     # launcher to kill the core subsystem. Hence fire and forget in process worker pool
-    telemetry_handler.fireLapTelemetryWrite(lap_telemetry_write, session_uid)
+    # saveToDisk() reports a failed write in rsp rather than raising
+    if rsp["status"] == "success":
+        telemetry_handler.fireLapTelemetryWrite(lap_telemetry_write, session_uid)
     return rsp
 
 async def handleForwardingConfigChange(

@@ -35,8 +35,8 @@ from typing import (Any, Awaitable, Callable, Coroutine, Dict, List, Optional,
 from apps.backend.app_ctx import AppCtx
 from apps.backend.state_mgmt_layer import SessionState
 from apps.backend.state_mgmt_layer.intf import ManualSaveRsp
-from apps.backend.state_mgmt_layer.lap_telemetry_export import (
-    build_lap_telemetry_write_args, selected_sensors)
+from apps.backend.state_mgmt_layer.lap_telemetry_export import \
+    build_lap_telemetry_write_args
 from apps.backend.state_mgmt_layer.save_request import (SaveReason,
                                                         SaveRequest,
                                                         build_save_request,
@@ -189,9 +189,8 @@ class F1TelemetryHandler:
         self.m_manager_task: Optional[SubsystemTask] = None
         # Task handles because asyncio expects a handle to be saved, otherwise it is not
         # guaranteed to be run to completion without being garbage collected. Separate
-        # slots per format -- JSON and lap telemetry are independent writes (see
-        # _shouldSaveJsonData()/shouldSaveLapTelemetry()), so one can be in flight, timed
-        # out, or cancelled without affecting the other.
+        # slots per format -- JSON and lap telemetry are independent writes, so one
+        # can be in flight, timed out, or cancelled without affecting the other.
         self.m_json_save_task: Optional[asyncio.Task] = None
         self.m_lap_telemetry_save_task: Optional[asyncio.Task] = None
         # With Capture.unified_save_format on, both halves go into one container written by one task
@@ -518,23 +517,21 @@ class F1TelemetryHandler:
             # stop() can wait for them - a lap telemetry write especially is heavy enough (a
             # full session's telemetry) to still be running when the app is closed,
             # and an untracked task would just be killed mid-write with no error, no
-            # log, and no file. JSON and lap telemetry are independent decisions and independent
-            # tasks -- one being off/slow/failing must not affect the other.
-            if self.unified_save_enabled:
-                self.startUnifiedSave(
-                    SaveReason.AUTO,
-                    include_session_data=self._shouldSaveJsonData(),
-                    include_lap_telemetry=self.shouldSaveLapTelemetry(),
-                    final_json=final_json)
-            else:
-                if self._shouldSaveJsonData():
+            # log, and no file. On separate files, JSON and lap telemetry are independent tasks,
+            # so one being slow or failing doesn't affect the other.
+            if self._shouldAutosave():
+                if not final_json:
+                    self.m_logger.warning("No driver data at final classification. Nothing saved.")
+                    report_session_save_skipped_from_child("no-session-data")
+                elif self.unified_save_enabled:
+                    self.startUnifiedSave(SaveReason.AUTO, final_json=final_json)
+                else:
                     # Named now: the next session's UID change can clear the state before the task runs
                     if json_file_name := self.prepareJsonWrite(final_json):
                         self.m_json_save_task = asyncio.create_task(
                             self._autoSaveJsonTask(final_json, json_file_name, packet.m_header.m_sessionUID),
                             name="Auto-save Session Data (JSON)",
                         )
-                if self.shouldSaveLapTelemetry():
                     lap_telemetry_write = self.prepareLapTelemetryWrite()
                     if lap_telemetry_write is not None:
                         dest_path, args = lap_telemetry_write
@@ -811,20 +808,14 @@ class F1TelemetryHandler:
     def startUnifiedSave(
         self,
         reason: SaveReason,
-        include_session_data: bool,
-        include_lap_telemetry: bool,
         final_json: Optional[Dict[str, Any]] = None,
     ) -> Optional[SaveRequest]:
         """Snapshots the session and writes it as one container in the background, for
-        Capture.unified_save_format. The caller decides what to include, since each half has its own
-        gate (session data: Capture autosave settings, lap telemetry: LapAnalyzer ones) and the
-        manual save skips the first. Synchronous up to the task creation, and must run before any
-        await in the caller, since the state may be cleared next.
+        Capture.unified_save_format. The caller decides whether to save at all. Synchronous up to the
+        task creation, and must run before any await in the caller, since the state may be cleared next.
 
         Args:
             reason (SaveReason): Why the save is happening.
-            include_session_data (bool): Save the session data.
-            include_lap_telemetry (bool): Save the lap telemetry.
             final_json (Optional[Dict]): The session data, if the caller already built it.
 
         Returns:
@@ -832,8 +823,6 @@ class F1TelemetryHandler:
         """
         request = build_save_request(
             self.m_session_state_ref, reason,
-            include_session_data=include_session_data,
-            include_lap_telemetry=include_lap_telemetry,
             logger=self.m_logger,
             final_json=final_json)
         if request is None:
@@ -858,8 +847,7 @@ class F1TelemetryHandler:
                 write_container, request.dest_path, request.lap_telemetry_args, session_data)
             self.m_logger.info("Wrote %s [%s]. Session UID %d. took %.3f sec", request.dest_path, request,
                                request.session_uid, time.perf_counter() - start_time)
-            if request.session_data is not None:
-                report_session_saved_from_child(str(request.dest_path))
+            report_session_saved_from_child(str(request.dest_path))
         except Exception: # pylint: disable=broad-exception-caught
             # No need to crash the app just because write failed
             self.m_logger.exception("Failed to write %s [%s]", request.dest_path, request)
@@ -945,10 +933,8 @@ class F1TelemetryHandler:
 
     def prepareLapTelemetryWrite(self) -> Optional[Tuple[Path, tuple]]:
         """Captures everything postGameDumpLapTelemetry() needs from session_state.
-        Synchronous, and must run before any await in the caller. Does NOT check
-        shouldSaveLapTelemetry() -- that's the caller's job (same as JSON autosave's
-        _shouldSaveJsonData()), so a caller that wants to attempt a lap telemetry write
-        unconditionally (or has already decided) isn't forced through it.
+        Synchronous, and must run before any await in the caller. The caller decides whether to
+        save at all.
 
         Returns:
             Optional[Tuple[Path, tuple]]: (dest_path, write_session()'s args), or None if
@@ -968,7 +954,7 @@ class F1TelemetryHandler:
         args = build_lap_telemetry_write_args(self.m_session_state_ref, dest_path,
                                               self.m_session_state_ref.m_lap_analyzer_settings)
         if not args[2]:
-            # Settings were hot-swapped to no sensors after the caller's shouldSaveLapTelemetry()
+            # Lap analyzer off, or no sensors selected
             return None
         return dest_path, args
 
@@ -1024,13 +1010,13 @@ class F1TelemetryHandler:
             "manager": self.m_manager.getStats(),
         }
 
-    def _shouldSaveJsonData(self) -> bool:
+    def _shouldAutosave(self) -> bool:
         """
-        Check if the race-info JSON should be auto-saved, based on Capture settings
-        for the current session type.
+        Check if the current session type should be auto-saved, based on Capture settings.
+        Covers the session data and the lap telemetry alike.
 
         Returns:
-            bool: True if the JSON should be saved, False otherwise.
+            bool: True if the session should be saved, False otherwise.
         """
 
         curr_session_type = self.m_session_state_ref.m_session_info.m_session_type
@@ -1039,59 +1025,16 @@ class F1TelemetryHandler:
             report_session_save_skipped_from_child("session-type-unknown")
             return False
 
-        if curr_session_type.isFpTypeSession() and self.m_capture_settings.post_fp_data_autosave:
-            return True
-        if curr_session_type.isQualiTypeSession() and self.m_capture_settings.post_quali_data_autosave:
-            return True
-        if curr_session_type.isRaceTypeSession() and self.m_capture_settings.post_race_data_autosave:
-            return True
-        if curr_session_type.isTimeTrialTypeSession() and self.m_capture_settings.post_tt_data_autosave:
+        if ((curr_session_type.isFpTypeSession() and self.m_capture_settings.post_fp_data_autosave) or
+            (curr_session_type.isQualiTypeSession() and self.m_capture_settings.post_quali_data_autosave) or
+            (curr_session_type.isRaceTypeSession() and self.m_capture_settings.post_race_data_autosave) or
+            (curr_session_type.isTimeTrialTypeSession() and self.m_capture_settings.post_tt_data_autosave)):
             return True
 
         # Either autosave is off for this session type, or it is a mode we never save (movie,
         # story). Announce it, so a consumer can tell a deliberate skip from a failed save.
         self.m_logger.debug("Not autosaving %s data - disabled for this session type", curr_session_type)
         report_session_save_skipped_from_child(f"autosave-disabled:{curr_session_type}")
-        return False
-
-    def shouldSaveLapTelemetry(self) -> bool:
-        """
-        Check if the .pngt telemetry dump should be saved, based on LapAnalyzer
-        settings for the current session type. Deliberately separate from
-        _shouldSaveJsonData(): lap telemetry saving has its own settings, not the Capture
-        (JSON) autosave-by-session-type ones. Public (unlike _shouldSaveJsonData())
-        -- callers outside this class (e.g. command_handlers.handleManualSave) decide
-        with it too, the same way they already call prepareLapTelemetryWrite() directly.
-
-        Returns:
-            bool: True if the .pngt should be saved, False otherwise.
-        """
-        settings = self.m_session_state_ref.m_lap_analyzer_settings
-        if not settings.enable:
-            return False
-
-        if not selected_sensors(settings):
-            self.m_logger.info("Not saving lap telemetry - no sensors selected")
-            return False
-
-        curr_session_type = self.m_session_state_ref.m_session_info.m_session_type
-        if not curr_session_type:
-            self.m_logger.warning("Session type is None. Not saving lap telemetry. Ignore if first session.")
-            return False
-
-        if curr_session_type.isFpTypeSession() and settings.record_in_fp:
-            return True
-        if curr_session_type.isQualiTypeSession() and settings.record_in_quali:
-            return True
-        if curr_session_type.isRaceTypeSession() and settings.record_in_race:
-            return True
-        if curr_session_type.isTimeTrialTypeSession() and settings.record_in_tt:
-            return True
-
-        # Either recording is off for this session type, or it is a mode we never
-        # record (movie, story). Announce it, so a consumer can tell a deliberate
-        # skip from a failed save.
-        self.m_logger.debug("Not saving lap telemetry for %s - disabled for this session type", curr_session_type)
         return False
 
     def _notifyFrontend(self, message_type: str, message: Dict[str, Any]) -> None:
@@ -1172,11 +1115,7 @@ class F1TelemetryHandler:
         if self.m_final_classification_processed:
             return
 
-        # JSON and lap telemetry are independent decisions -- one being off for this session
-        # type must not silently skip the other.
-        should_save_json = self._shouldSaveJsonData()
-        should_save_lap_telemetry = self.shouldSaveLapTelemetry()
-        if not should_save_json and not should_save_lap_telemetry:
+        if not self._shouldAutosave():
             return
 
         # A UID change fires on any packet, so an outgoing "session" can be a lead-in blip of
@@ -1199,30 +1138,30 @@ class F1TelemetryHandler:
             outgoing_session_uid)
 
         if unified:
-            self.startUnifiedSave(SaveReason.JUST_IN_CASE, should_save_json, should_save_lap_telemetry)
+            self.startUnifiedSave(SaveReason.JUST_IN_CASE)
             return
 
-        if should_save_json:
-            try:
-                save_rsp = ManualSaveRsp(
-                    logger=self.m_logger,
-                    session_state=self.m_session_state_ref,
-                    reason="Just_in_case")
-                self.m_json_save_task = asyncio.create_task(
-                    self._saveJustInCaseJsonTask(outgoing_session_uid, save_rsp),
-                    name="Just in case save task (JSON)")
-            except ValueError as e:
-                self.m_logger.warning("Not saving just in case data for session %d: %s", outgoing_session_uid, e)
+        try:
+            save_rsp = ManualSaveRsp(
+                logger=self.m_logger,
+                session_state=self.m_session_state_ref,
+                reason="Just_in_case")
+        except ValueError as e:
+            # Lap telemetry is never saved without the session data
+            self.m_logger.warning("Not saving just in case data for session %d: %s", outgoing_session_uid, e)
+            return
+        self.m_json_save_task = asyncio.create_task(
+            self._saveJustInCaseJsonTask(outgoing_session_uid, save_rsp),
+            name="Just in case save task (JSON)")
 
-        if should_save_lap_telemetry:
-            # Captured now, synchronously - not inside the task, since
-            # clearAllDataStructures() runs right after this method returns.
-            lap_telemetry_write = self.prepareLapTelemetryWrite()
-            if lap_telemetry_write is not None:
-                dest_path, args = lap_telemetry_write
-                self.m_lap_telemetry_save_task = asyncio.create_task(
-                    self._autoSaveLapTelemetryTask(dest_path, args, outgoing_session_uid),
-                    name="Just in case save task (lap telemetry)")
+        # Captured now, synchronously - not inside the task, since
+        # clearAllDataStructures() runs right after this method returns.
+        lap_telemetry_write = self.prepareLapTelemetryWrite()
+        if lap_telemetry_write is not None:
+            dest_path, args = lap_telemetry_write
+            self.m_lap_telemetry_save_task = asyncio.create_task(
+                self._autoSaveLapTelemetryTask(dest_path, args, outgoing_session_uid),
+                name="Just in case save task (lap telemetry)")
 
     async def _saveJustInCaseJsonTask(self, session_uid: int, save_rsp: ManualSaveRsp) -> None:
         """Writes the just-in-case JSON via the pre-built ManualSaveRsp. Run as

@@ -392,7 +392,7 @@ FIELDS: Dict[Type[BaseModel], Dict[str, FieldSpec]] = {
                             "post_tt_data_autosave", "save_race_ctrl_msg", "just_in_case_autosave",
                             "unified_save_format"),
     SaveViewerSettings: _flags("enable_write_api"),
-    LapAnalyzerSettings: _flags("enable", "record_in_race", "record_in_quali", "record_in_fp", "record_in_tt"),
+    LapAnalyzerSettings: _flags("enable"),
     LapAnalyzerSensorSettings: _flags(*LapAnalyzerSensorSettings.model_fields),
     DisplaySettings: {
         "auto_open_dashboard": Choice(AutoOpenDashboardMode,

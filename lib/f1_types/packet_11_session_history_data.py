@@ -589,9 +589,10 @@ class PacketSessionHistoryData(F1PacketBase):
                     car_idx: int,
                     lap_history: List[LapHistoryData],
                     best_s1_lap_num: int = 0,
-                    best_s2_lap_num: int = 0) -> "PacketSessionHistoryData":
+                    best_s2_lap_num: int = 0,
+                    best_lap_num: int = 0) -> "PacketSessionHistoryData":
         """Create a PacketSessionHistoryData object from values. There are no tyre stints, and the
-        best lap and best sector 3 lap numbers are 0 (none yet).
+        best sector 3 lap number is 0 (none yet).
 
         Args:
             header (PacketHeader): Packet header
@@ -599,6 +600,7 @@ class PacketSessionHistoryData(F1PacketBase):
             lap_history (List[LapHistoryData]): One entry per lap, including the current partial lap
             best_s1_lap_num (int): Lap with the best sector 1 time. 0 for none yet
             best_s2_lap_num (int): Lap with the best sector 2 time. 0 for none yet
+            best_lap_num (int): Lap with the best lap time. 0 for none yet
 
         Returns:
             PacketSessionHistoryData: The created object
@@ -609,7 +611,7 @@ class PacketSessionHistoryData(F1PacketBase):
         obj.m_carIdx = car_idx
         obj.m_numLaps = len(lap_history)
         obj.m_numTyreStints = 0
-        obj.m_bestLapTimeLapNum = 0
+        obj.m_bestLapTimeLapNum = best_lap_num
         obj.m_bestSector1LapNum = best_s1_lap_num
         obj.m_bestSector2LapNum = best_s2_lap_num
         obj.m_bestSector3LapNum = 0

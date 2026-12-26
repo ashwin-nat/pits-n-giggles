@@ -44,6 +44,7 @@ poetry run pytest tests/tests_session_state/ -rx -q             # list the known
 | `tests_sector_status.py` | Current lap sector status: a finished sector is N/A until the car's session history covers it, then gets its colour |
 | `tests_undeclared_values.py` | Undeclared wire values: a status the enums don't declare yet is treated as no special state, not a failed packet |
 | `tests_race_control.py` | Race control messages: the overall frame each was issued on, each involved car's own lap, the frames of the recorded samples, and the messages left after a flashback |
+| `tests_warnings_penalties.py` | Warnings and penalties: the history entry for each counter change, where on the lap it happened, joining mid-session, flashbacks |
 | `tests_overlay_payload.py` | Overlay payload: the car positions in the stream overlay message, read back through the HUD's own types |
 
 ## Adding a test
@@ -153,7 +154,7 @@ await manager.inject(packets.lap(car(0, lap=1, lap_distance=1000), car(1, lap=1,
 | `frame_gate_enabled` | False by default. `@pytest.mark.parametrize("frame_gate_enabled", [True], indirect=True)` turns the frame gate on |
 | `state`, `handler` | The real `SessionState` and `F1TelemetryHandler`. `handler` is stopped at teardown, which waits for its save tasks |
 | `save_task_stop_timeout_s` | 5 s by default, how long the handler's `stop()` waits for each save task. `@pytest.mark.parametrize("save_task_stop_timeout_s", [0.01], indirect=True)` shortens it |
-| `settings` | Every session type autosaves and records laps, every lap analyzer sensor on, just-in-case saves on |
+| `settings` | Every session type autosaves, the lap analyzer on with every sensor, just-in-case saves on |
 | `unified_save` | False by default (separate JSON and `.pngt` files, as the app ships). `@pytest.mark.parametrize("unified_save", [True], indirect=True)` turns on `Capture.unified_save_format`, and `harness.SAVE_FORMATS` runs a test on both |
 | `saves` | Records save requests as (trigger, content, session UID), e.g. `("just_in_case", "pngt", 100)`, the same on either save format: separate-files saves write nothing, and each half of a unified container counts as a JSON or `.pngt` request. Triggers are `final_classification`, `just_in_case` and `manual`. Also keeps each `.pngt` save's `write_session()` args (`pngt_args`), and, once the task runs, the JSON's debug block (`json_debug`) and the `.pngt` name (`pngt_names`) |
 | `tokens` | Records the handler's `report_*_from_child` tokens (save skipped, session saved, `.pngt` save start and end) |

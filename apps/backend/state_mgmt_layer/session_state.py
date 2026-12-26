@@ -410,8 +410,7 @@ class SessionState:
         rewound = False
         if self.m_flashback_occurred:
             # This packet is where the rewind landed, possibly back across the line
-            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, lap_data.m_currentLapTimeInMS,
-                                   self.m_session_info.m_session_type)
+            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, lap_data.m_currentLapTimeInMS)
             rewound = True
         elif new_lap > current_lap:
             if self._isSessionSkip(driver_obj, lap_data):
@@ -424,8 +423,7 @@ class SessionState:
             # The sim can rewind the session without a FLBK (practice, f1_26_sp_career_fp_singapore)
             self.m_logger.debug('Driver %s. Lap count went back without a FLBK (lap %d -> %d). Handling as a flashback',
                                 driver_obj, current_lap, new_lap)
-            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, lap_data.m_currentLapTimeInMS,
-                                   self.m_session_info.m_session_type)
+            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, lap_data.m_currentLapTimeInMS)
             rewound = True
         elif new_lap < current_lap:
             # A flashback goes back one lap at most, so this isn't one. Its history is kept
@@ -524,15 +522,12 @@ class SessionState:
         # Speed trap
         driver_obj.m_lap_info.m_speed_trap_record = lap_data.m_speedTrapFastestSpeed
 
-        # Delta - not supported in time trial
-        if self.m_session_info.m_session_type and \
-            not self.m_session_info.m_session_type.isTimeTrialTypeSession():
-            # DO NOT check for driver status. let the UI component handle that
-            driver_obj.m_delta_mgr.record_data_point(
-                lap_num=lap_data.m_currentLapNum,
-                curr_distance=lap_data.m_lapDistance,
-                curr_time_ms=lap_data.m_currentLapTimeInMS
-            )
+        # Delta. DO NOT check for driver status. let the UI component handle that
+        driver_obj.m_delta_mgr.record_data_point(
+            lap_num=lap_data.m_currentLapNum,
+            curr_distance=lap_data.m_lapDistance,
+            curr_time_ms=lap_data.m_currentLapTimeInMS
+        )
 
     def processFastestLapUpdate(self, packet: PacketEventData.FastestLap) -> None:
         """Process the fastest lap update event notification
@@ -672,7 +667,7 @@ class SessionState:
             # F1 2026 onwards
             obj_to_be_updated.m_car_info.m_ers_harv_limit_per_lap_j = car_status_data.m_ersHarvestedLimitPerLap
 
-    def processFinalClassificationUpdate(self, packet: PacketFinalClassificationData) -> Dict[str, Any]:
+    def processFinalClassificationUpdate(self, packet: PacketFinalClassificationData) -> Optional[Dict[str, Any]]:
         """
         Updates internal state with data from final classification packet.
 
@@ -752,13 +747,14 @@ class SessionState:
         ]
         return packet
 
-    def buildFinalClassificationJSON(self) -> Dict[str, Any]:
+    def buildFinalClassificationJSON(self) -> Optional[Dict[str, Any]]:
         """
         Constructs the final classification JSON from internal state.
         If no final classification packet is available, uses an empty skeleton object and fills it.
 
         Returns:
-            Dict[str, Any]: JSON-compatible dict with full final classification info.
+            Optional[Dict[str, Any]]: JSON-compatible dict with full final classification info. None if no
+                driver has data to put in it.
         """
         # --- Determine session info and packet format
         session_info = self.m_session_info
@@ -850,7 +846,7 @@ class SessionState:
             final_json['race-control'] = self.getRaceControlMessagesJSON(driver_info_dict)
         final_json['version'] = self.m_png_version
         final_json['game-version'] = self.m_game_version
-        return final_json
+        return final_json if final_json["classification-data"] else None
 
     def processCarDamageUpdate(self, packet: PacketCarDamageData) -> None:
         """Process the car damage update packet and update the necessary fields
@@ -935,10 +931,15 @@ class SessionState:
                 self.m_fastest_index = None
                 self.m_logger.debug("Cleared fastest_index f%s", packet.m_carIdx)
 
-        if self.m_session_info.m_session_type and \
-            not self.m_session_info.m_session_type.isTimeTrialTypeSession() and \
-                packet.m_bestLapTimeLapNum:
-            obj_to_be_updated.m_delta_mgr.set_best_lap(packet.m_bestLapTimeLapNum)
+        delta_ref_lap_num = packet.m_bestLapTimeLapNum
+        session_type = self.m_session_info.m_session_type
+        if not best_lap_obj and session_type and session_type.isTimeTrialTypeSession():
+            # Time trial can send 199 as the best lap number all session, despite valid laps
+            valid_laps = [(lap.m_lapTimeInMS, lap_num) for lap_num, lap in enumerate(packet.m_lapHistoryData, start=1)
+                          if lap.m_lapTimeInMS and lap.isLapValid()]
+            delta_ref_lap_num = min(valid_laps)[1] if valid_laps else None
+        if delta_ref_lap_num:
+            obj_to_be_updated.m_delta_mgr.set_best_lap(delta_ref_lap_num)
 
     def processTyreSetsUpdate(self, packet: PacketTyreSetsData) -> None:
         """Process the tyre sets update packet and update the necessary fields

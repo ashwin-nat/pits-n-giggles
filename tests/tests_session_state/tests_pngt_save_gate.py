@@ -21,8 +21,8 @@
 # SOFTWARE.
 
 """The .pngt save gate and scope: which sessions get a .pngt on FINAL_CLASSIFICATION, a just-in-case save or a
-manual save, and what goes into it. The JSON save beside it follows CaptureSettings, which leaves every session
-type on (a manual save has no JSON gate)."""
+manual save, and what goes into it. Autosaves follow the CaptureSettings session type flags, for the session data
+and the .pngt alike. The lap analyzer settings only decide whether the .pngt is saved beside the session data."""
 
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
 
@@ -49,7 +49,8 @@ from .packet_helpers import (ALL_FORMATS, DriverSpec, Packets, ai, car,
 
 UID, NEXT_UID = 100, 200
 TRIGGERS = ["final_classification", "just_in_case", "manual"]
-RECORD_IN = {FP: "record_in_fp", QUALI: "record_in_quali", RACE: "record_in_race", TT: "record_in_tt"}
+AUTOSAVE = {FP: "post_fp_data_autosave", QUALI: "post_quali_data_autosave", RACE: "post_race_data_autosave",
+            TT: "post_tt_data_autosave"}
 FormulaType = PacketSessionData.FormulaType
 Weather = WeatherForecastSample.WeatherCondition
 
@@ -132,22 +133,24 @@ async def test_pngt_saved_while_spectating(manager: InjectingTelemetryManager, p
 @allure.story("Session type gate")
 @pytest.mark.parametrize("packet_format", ALL_FORMATS, indirect=True)
 @pytest.mark.parametrize("trigger", TRIGGERS)
-@pytest.mark.parametrize("record_in_off", list(RECORD_IN.values()))
+@pytest.mark.parametrize("autosave_off", list(AUTOSAVE.values()))
 @pytest.mark.parametrize("session", ALL_SESSIONS)
-@allure.title("{record_in_off} off: .pngt on {trigger} follows it ({session}, {packet_format})")
-async def test_pngt_gated_by_session_type(manager: InjectingTelemetryManager, packets: Packets,
-                                          handler: F1TelemetryHandler, state: SessionState, settings: PngSettings,
-                                          saves: SaveRecorder, session: SessionType24, record_in_off: str,
-                                          trigger: str) -> None:
-    """Any session type, with one of the four LapAnalyzer record_in_* flags off. The player completes lap 1, then
+@allure.title("{autosave_off} off: saves on {trigger} follow it ({session}, {packet_format})")
+async def test_saves_gated_by_session_type(manager: InjectingTelemetryManager, packets: Packets,
+                                           handler: F1TelemetryHandler, settings: PngSettings,
+                                           saves: SaveRecorder, session: SessionType24, autosave_off: str,
+                                           trigger: str) -> None:
+    """Any session type, with one of the four Capture autosave flags off. The player completes lap 1, then
     FINAL_CLASSIFICATION, a LAP_DATA on the next UID for a just-in-case save, or a manual save.
 
-    Expected: the JSON is saved. The .pngt is saved unless the flag that is off is this session type's."""
-    state.updateLapAnalyzerSettings(settings.LapAnalyzer.model_copy(update={record_in_off: False}))
+    Expected: the JSON and .pngt are both saved. Neither is when the flag that is off is this session type's and
+    the save is not manual."""
+    handler.updateCaptureSettings(settings.Capture.model_copy(update={autosave_off: False}))
     await _session_with_a_lap(manager, packets, session, [player("Player")])
     await _end(handler, packets, trigger, num_cars=1)
 
-    assert saves.requests == _saves(trigger, pngt=record_in_off != RECORD_IN[session])
+    skipped = trigger != "manual" and autosave_off == AUTOSAVE[session]
+    assert saves.requests == ([] if skipped else _saves(trigger, pngt=True))
 
 # ------------------------- SENSORS GATE -------------------------------------------------------------------------------
 

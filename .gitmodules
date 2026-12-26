@@ -1,4 +1,4 @@
 [submodule "apps/external/f1-save-viewer"]
 	path = apps/external/f1-save-viewer
-	url = https://github.com/ashwin-nat/f1-telemetry-viewer
-	branch = fab/lap-coach-feature-design
+	url = https://github.com/linuz90/f1-telemetry-viewer
+	branch = main

@@ -282,23 +282,19 @@ class SaveRecorder:
         real_start_unified_save = F1TelemetryHandler.startUnifiedSave
         real_run_save = F1TelemetryHandler._runSave
 
-        def start_unified_save(handler: F1TelemetryHandler, reason: SaveReason, include_session_data: bool,
-                               include_lap_telemetry: bool,
+        def start_unified_save(handler: F1TelemetryHandler, reason: SaveReason,
                                final_json: Optional[Dict[str, Any]] = None) -> Optional[SaveRequest]:
-            request = real_start_unified_save(handler, reason, include_session_data, include_lap_telemetry,
-                                              final_json)
+            request = real_start_unified_save(handler, reason, final_json)
             if request is not None:
                 trigger = UNIFIED_TRIGGERS[reason]
-                if request.session_data is not None:
-                    recorder.requests.append(SaveRequestRecord(trigger, "json", request.session_uid))
+                recorder.requests.append(SaveRequestRecord(trigger, "json", request.session_uid))
                 if request.lap_telemetry_args is not None:
                     recorder.requests.append(SaveRequestRecord(trigger, "pngt", request.session_uid))
                     recorder.pngt_args.append(request.lap_telemetry_args)
             return request
 
         async def run_save(handler: F1TelemetryHandler, request: SaveRequest) -> None:
-            if request.session_data is not None:
-                recorder.json_debug.append(dict(request.session_data["debug"]))
+            recorder.json_debug.append(dict(request.session_data["debug"]))
             if request.lap_telemetry_args is not None:
                 recorder.pngt_names.append(request.dest_path.name)
             await real_run_save(handler, request)

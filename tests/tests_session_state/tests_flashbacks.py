@@ -35,9 +35,10 @@ from apps.backend.state_mgmt_layer import SessionState
 from lib.f1_types import PacketEventData, SessionType24, TrackID
 from lib.f1_types.packet_2_lap_data import LapData
 
-from .harness import (FLYING, FP, GARAGE, IN_LAP, LAP_TRACK_LENGTHS, ON_TRACK,
-                      OUT_LAP, QUALI, RACE, TT, InjectingTelemetryManager,
-                      PlayerCar, racing_status, title, unannounced_rewind)
+from .harness import (ALL_SESSIONS, FLYING, FP, GARAGE, IN_LAP,
+                      LAP_TRACK_LENGTHS, ON_TRACK, OUT_LAP, QUALI, RACE,
+                      InjectingTelemetryManager, PlayerCar, racing_status,
+                      title, unannounced_rewind)
 from .packet_helpers import (ALL_FORMATS, Packets, ai, car, fuel_and_ers,
                              player)
 
@@ -51,12 +52,13 @@ pytestmark = [allure.feature("Flashbacks"),
 # ------------------------- WITHIN A LAP -------------------------------------------------------------------------------
 
 @allure.story("Within a lap")
-@pytest.mark.parametrize("session", [FP, QUALI, RACE])
+@pytest.mark.parametrize("session", ALL_SESSIONS)
 @title("A flashback within a lap cuts the recording at the landing point")
 async def test_flashback_within_a_lap_truncates_at_the_landing_point(
         player_car: PlayerCar, session: SessionType24) -> None:
-    """Practice, quali or race. Lap 1 is recorded up to 4511 m, then a flashback lands at 4154.3 m on the same lap, on
-    an earlier frame. The sim resumes about 154 m past its own target, so the landing is past samples it rewound over.
+    """Practice, quali, race or time trial. Lap 1 is recorded up to 4511 m, then a flashback lands at 4154.3 m on
+    the same lap, on an earlier frame. The sim resumes about 154 m past its own target, so the landing is past samples
+    it rewound over.
 
     Expected: the recorder and the delta manager keep the samples below 4154.3 m, plus the landing sample. The lap
     carries on from there with no hole before the landing point."""
@@ -70,22 +72,6 @@ async def test_flashback_within_a_lap_truncates_at_the_landing_point(
     await player_car.drive(timed, 1, 4300.0, 5800.0)
     await player_car.drive(timed, 2, 0.6)
     assert player_car.completed_laps() == {1: [0.6, 1500.0, 3000.0, 4000.0, 4154.3, 4300.0, 5800.0]}
-
-
-@allure.story("Within a lap")
-@pytest.mark.parametrize("session", [TT])
-@title("A time trial flashback rolls back the recording and leaves the delta alone")
-async def test_time_trial_flashback_skips_the_delta(player_car: PlayerCar, session: SessionType24) -> None:
-    """Time trial. Lap 1 is recorded up to 4511 m, then a flashback lands at 4154.3 m on the same lap.
-
-    Expected: the recorder rolls back to the landing point. The delta manager isn't used in time trial, and the
-    flashback doesn't start using it."""
-    await player_car.session(session)
-    await player_car.drive(FLYING, 1, 0.6, 1500.0, 3000.0, 4000.0, 4300.0, 4511.0)
-    await player_car.flashback(FLYING, 1, 4154.3)
-
-    assert player_car.in_progress_lap() == (1, [0.6, 1500.0, 3000.0, 4000.0, 4154.3])
-    assert player_car.delta_laps() == {}
 
 
 class CarFrame(NamedTuple):

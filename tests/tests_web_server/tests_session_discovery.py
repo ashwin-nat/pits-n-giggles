@@ -357,6 +357,7 @@ async def test_build_session_list_skips_unreadable_container(tmp_path):
 
 
 @allure.story("Unreadable container")
+@allure.title("The session API answers 422 for an unreadable container")
 async def test_api_session_unreadable_container_returns_422(tmp_path, monkeypatch):
     """GET /save-viewer/api/sessions/<slug> for a container of an unsupported version.
     Expected: HTTP 422 with the reason in `error`, not an unhandled exception."""
@@ -372,7 +373,7 @@ async def test_api_session_unreadable_container_returns_422(tmp_path, monkeypatc
     def http_route(path, **_):
         return lambda fn: handlers.setdefault(path, fn)
 
-    server = SimpleNamespace(http_route=http_route, m_session_dir=tmp_path, m_logger=_logger())
+    server = SimpleNamespace(http_route=http_route, http_route_compressed=http_route, m_session_dir=tmp_path, m_logger=_logger())
     ready = asyncio.Event()
     ready.set()
     monkeypatch.setattr(routes, "_cache_ready", ready)

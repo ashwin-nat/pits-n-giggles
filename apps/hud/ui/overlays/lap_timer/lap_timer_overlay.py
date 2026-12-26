@@ -502,7 +502,7 @@ class LapTimerOverlay(BaseOverlay):
 
     def _handle_tt_update(self, data: Dict[str, Any]) -> None:
         """Handle updates for time trial sessions."""
-        # For time trial sessions, only update the current lap time and sector status
+        # Time trial has no estimated lap time or safety car
         tt_data_outer: dict = data.get("tt-data", {})
         tt_data_inner = tt_data_outer.get("tt-data")
         if not tt_data_outer or not tt_data_inner:
@@ -535,8 +535,7 @@ class LapTimerOverlay(BaseOverlay):
         self._update_sector_status("bestSectorStatus", best_sector_status)
         self._update_sector_status("lastSectorStatus", last_sector_status)
 
-        # Delta and estimated lap time are not supported in time trial
-        self._clear_delta()
+        self._calculate_and_update_delta(curr_lap_info, is_sc=False)
         self._update_estimated(self.DEFAULT_TIME)
         self.set_qml_property("isSafetyCar", False)
         self.set_qml_property("safetyCarText", "")

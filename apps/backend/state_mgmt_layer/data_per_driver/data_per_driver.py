@@ -32,7 +32,7 @@ from lib.collisions_analyzer import (CollisionAnalyzer, CollisionAnalyzerMode,
 from lib.delta import LapDeltaManager
 from lib.f1_types import (CarDamageData, CarStatusData, CarTelemetry2Data,
                           F1Utils, LapData, PacketLapPositionsData,
-                          SessionType, TrackID)
+                          TrackID)
 from lib.last_corner_stats import LastCornerTracker, TelemetrySample
 from lib.pngt import CompletedLap, DriverExportData, DriverTelemetryRecorder, LapMetadata
 from lib.race_ctrl import (CarDamageRaceControlMessage,
@@ -617,15 +617,13 @@ class DataPerDriver:
 
         self.m_logger.debug("Driver %s - detected flashback. outdated_laps: %s", str(self), outdated_laps)
 
-    def onFlashback(self, lap_number: int, lap_distance: float, lap_time_ms: int,
-                    session_type: Optional[SessionType]) -> None:
+    def onFlashback(self, lap_number: int, lap_distance: float, lap_time_ms: int) -> None:
         """The sim rewound, and this packet is where the car landed. Drops everything recorded past that point.
 
         Args:
             lap_number (int): Lap the car landed in
             lap_distance (float): Raw lap distance the car landed at
             lap_time_ms (int): Lap timer the car landed at
-            session_type (Optional[SessionType]): The current session type
         """
         if lap_number < self.m_lap_info.m_current_lap:
             # Rewound back across the line: the laps from here on are being redone
@@ -643,8 +641,7 @@ class DataPerDriver:
         #   change then a revert. Not worked around, since nothing marks those packets as stale.
         self.m_pending_tyre_change = None
 
-        if session_type and not session_type.isTimeTrialTypeSession():
-            self.m_delta_mgr.handle_flashback(lap_number, lap_distance)
+        self.m_delta_mgr.handle_flashback(lap_number, lap_distance)
         self.m_tel_rec.on_flashback(lap_number, lap_time_ms)
 
     def onLapStart(self) -> None:

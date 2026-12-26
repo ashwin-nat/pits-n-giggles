@@ -4,8 +4,6 @@ name: "Pits n' Giggles - unit tests"
 # Explicit, else Allure globs ./**/allure-results across the repo, apps/external included
 resultsDir: reports/allure-results
 output: reports/allure-report
-historyPath: reports/allure-history.jsonl
-historyLimit: 200
 
 categories:
   rules:
