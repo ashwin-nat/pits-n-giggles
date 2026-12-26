@@ -43,7 +43,8 @@ from lib.f1_types.packet_2_lap_data import LapData
 from .harness import (ALL_SESSIONS, FLYING, FP, GARAGE, IN_LAP, LAP_TRACK_LENGTHS,
                       ON_TRACK, OUT_LAP, QUALI, RACE, TT, PlayerCar,
                       leaving_garage_status, racing_status, title)
-from .packet_helpers import ALL_FORMATS, FIRST_SOFT_IDX, classified
+from .packet_helpers import (ALL_FORMATS, FIRST_SOFT_IDX, classified,
+                             lap_time)
 
 # ------------------------- CONSTANTS ----------------------------------------------------------------------------------
 
@@ -546,6 +547,34 @@ async def test_time_trial_timer_dip_is_not_a_restart(player_car: PlayerCar, sess
 
     stored = player_car.completed_laps()[3]
     assert [distance for distance in (0.1, 1897.0, 1901.5, round(end, 1)) if distance not in stored] == []
+
+@allure.story("Time trial delta")
+@pytest.mark.parametrize("session", [TT])
+@pytest.mark.parametrize("best_lap_num", [1, 199], ids=["game names the best lap", "game sends 199"])
+@title("Time trial delta is against the best lap, best lap number {best_lap_num}")
+async def test_time_trial_delta_is_against_the_best_lap(player_car: PlayerCar, session: SessionType24,
+                                                        best_lap_num: int) -> None:
+    """Time trial. Lap 1 is valid, lap 2 is faster but invalid. The session history names lap 1 as best, or sends 199
+    as in f1_23_tt_silverstone and f1_25_tt_monza. Lap 3 is 1 s down at 1000 m, then restarted and 1 s up there.
+
+    Expected: the delta is against lap 1 both times, +1000 ms then -1000 ms."""
+    await player_car.session(session)
+    with allure.step("A valid lap 1, then a faster invalid lap 2"):
+        await player_car.drive_timed(FLYING, 1, (0.5, 16), (1000.0, 20_000), (2000.0, 40_000))
+        await player_car.drive_timed(FLYING, 2, (0.5, 16), (1000.0, 18_000), (2000.0, 36_000))
+
+    with allure.step(f"Session history with best lap number {best_lap_num}"):
+        await player_car.manager.inject(player_car.packets.session_history(
+            car_idx=0, laps=[lap_time(40_000, valid=True), lap_time(36_000, valid=False)],
+            session_uid=player_car.session_uid, best_lap=best_lap_num))
+
+    with allure.step("Lap 3 is 1 s down on lap 1"):
+        await player_car.drive_timed(FLYING, 3, (0.5, 16), (1000.0, 21_000))
+        assert player_car.driver.m_delta_mgr.get_delta().delta_ms == 1000
+
+    with allure.step("Restarted lap 3 is 1 s up on lap 1"):
+        await player_car.drive_timed(FLYING, 3, (-50.0, 0), (0.5, 16), (1000.0, 19_000))
+        assert player_car.driver.m_delta_mgr.get_delta().delta_ms == -1000
 
 # ------------------------- STANDING STARTS ----------------------------------------------------------------------------
 

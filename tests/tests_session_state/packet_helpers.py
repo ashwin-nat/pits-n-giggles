@@ -301,12 +301,12 @@ class Packets:
         return last_ms + 1000
 
     def session_history(self, *, car_idx: int, laps: List[LapHistoryData], session_uid: int,
-                        best_s1_lap: int = 0, best_s2_lap: int = 0,
+                        best_s1_lap: int = 0, best_s2_lap: int = 0, best_lap: int = 0,
                         **header_kwargs: Optional[int]) -> PacketSessionHistoryData:
-        """A SESSION_HISTORY packet for one car. The best sector laps are 0 for none yet."""
+        """A SESSION_HISTORY packet for one car. The best laps are 0 for none yet."""
         return PacketSessionHistoryData.from_values(
             self.header(F1PacketType.SESSION_HISTORY, session_uid, **header_kwargs), car_idx, laps,
-            best_s1_lap_num=best_s1_lap, best_s2_lap_num=best_s2_lap)
+            best_s1_lap_num=best_s1_lap, best_s2_lap_num=best_s2_lap, best_lap_num=best_lap)
 
     def session_history_burst(self, *, laps: List[LapHistoryData], session_uid: int,
                               overall_frame: int) -> List[PacketSessionHistoryData]:
