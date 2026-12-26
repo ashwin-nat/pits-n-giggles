@@ -35,9 +35,10 @@ from lib.f1_types import MAX_DRIVERS
 from lib.ipc import IpcClientSync, get_free_tcp_port
 from lib.pngt import PngtError, read_session_data
 from lib.save_invariants import checkSaveFile
+from lib.subsystem.gc_monitor import GcMonitor
 from tests.integration_test.diff_utils import (create_worktree, diff_captures,
                                                normalize_for_diff, remove_worktree,
-                                               resolve_commit)
+                                               report_gc, resolve_commit)
 from tests.integration_test.log import create_logger, TestLogger
 from apps.dev_tools.telemetry_replayer import send_telemetry_data
 
@@ -87,6 +88,33 @@ def send_ipc_shutdown(port: int) -> bool:
     except Exception as e:
         logger.test_log(f"IPC shutdown failed: {e}")
         return False
+
+
+def fetch_backend_gc(port: int) -> Optional[Dict[str, Any]]:
+    """Ask the backend for its GC stats through the launcher's "forward" command.
+
+    Args:
+        port (int): The launcher's IPC port.
+
+    Returns:
+        Optional[Dict[str, Any]]: {"tracked_objects": int, "gen2_pauses": int, "gen2_avg_ms": float,
+            "gen2_max_ms": float}, pauses counted since the backend started. None if the launcher
+            has no "forward" command (a base commit older than it) or the request failed.
+    """
+    with IpcClientSync(port) as client:
+        rsp = client.request("forward", {"subsystem": "CORE", "cmd": "__get_stats__"})
+    if rsp.get("status") != "success":
+        logger.test_log(f"  [WARN] Backend GC stats unavailable: {rsp}")
+        return None
+
+    gc_stats = rsp["stats"]["__gc__"]
+    gen2 = gc_stats.get(GcMonitor.PAUSE, {}).get("gen2", {})
+    return {
+        "tracked_objects": gc_stats[GcMonitor.TRACKED_OBJECTS][GcMonitor.TOTAL]["count"],
+        "gen2_pauses": gen2.get("count", 0),
+        "gen2_avg_ms": round(gen2.get("avg_ns", 0) / 1e6, 1),
+        "gen2_max_ms": round(gen2.get("max_ns", 0) / 1e6, 1),
+    }
 
 
 # Windows reports a fatal exception as the raw NTSTATUS value, so an app that dies this way
@@ -576,7 +604,7 @@ def reset_stats() -> None:
 
 def main(config_file: str, telemetry_port: int, http_port: int, proto: str, coverage_enabled: bool,
           capture_bodies: bool = False, open_browser: bool = True,
-          app_cwd: Optional[Path] = None) -> Tuple[bool, Optional[Dict[str, Any]]]:
+          app_cwd: Optional[Path] = None) -> Tuple[bool, Optional[Dict[str, Any]], Dict[str, Any]]:
     """Main test execution function.
 
     Args:
@@ -594,13 +622,15 @@ def main(config_file: str, telemetry_port: int, http_port: int, proto: str, cove
             checkout of a base commit, or None for the repo root.
 
     Returns:
-        Tuple[bool, Optional[Dict[str, Any]]]: (True only if every file replayed and every
-            endpoint check passed, {file_stem: {url: normalized_body}} if capture_bodies else None)
+        Tuple[bool, Optional[Dict[str, Any]], Dict[str, Any]]: (True only if every file replayed and
+            every endpoint check passed, {file_stem: {url: normalized_body}} if capture_bodies else None,
+            {file_stem: fetch_backend_gc() after that file})
     """
     global app_process, exit_event, ipc_port
 
     reset_stats()
     endpoint_capture: Dict[str, Any] = {}
+    gc_capture: Dict[str, Any] = {}
 
     files = fetch_test_files()
     logger.test_log(f"Number of Test files: {len(files)}")
@@ -668,10 +698,18 @@ def main(config_file: str, telemetry_port: int, http_port: int, proto: str, cove
             if capture_bodies:
                 endpoint_capture[Path(file).stem] = results["endpoint_bodies"]
 
+            # Before the next file's session clears the state, so this one's state is counted
+            gc_summary = fetch_backend_gc(ipc_port)
+            gc_capture[Path(file).stem] = gc_summary
+
             # Print file statistics
             logger.test_log(f"\nFile Results:")
             logger.test_log(f"  Telemetry: {'Sent' if results['telemetry_success'] else 'Failed'}")
             logger.test_log(f"  Endpoints: {results['endpoints_passed']} passed, {results['endpoints_failed']} failed")
+            if gc_summary:
+                logger.test_log(f"  Backend GC: {gc_summary['tracked_objects']:,} tracked objects, "
+                                f"{gc_summary['gen2_pauses']} gen-2 pauses so far "
+                                f"(avg {gc_summary['gen2_avg_ms']} ms, max {gc_summary['gen2_max_ms']} ms)")
 
             time.sleep(2)
             drain_saved_queue(saved_paths)
@@ -706,7 +744,7 @@ def main(config_file: str, telemetry_port: int, http_port: int, proto: str, cove
         test_stats["saves_unreadable"] == 0 and
         test_stats["invariant_violations"] == 0
     )
-    return success, (endpoint_capture if capture_bodies else None)
+    return success, (endpoint_capture if capture_bodies else None), gc_capture
 
 
 def base_cache_path(base_sha: str) -> Path:
@@ -716,6 +754,15 @@ def base_cache_path(base_sha: str) -> Path:
         base_sha (str): Full commit sha the capture was taken against.
     """
     return DIFF_CACHE_DIR / f"{base_sha}.json"
+
+
+def base_gc_cache_path(base_sha: str) -> Path:
+    """Cache file for a given base commit's backend GC numbers, next to its endpoint capture.
+
+    Args:
+        base_sha (str): Full commit sha the capture was taken against.
+    """
+    return DIFF_CACHE_DIR / f"{base_sha}.gc.json"
 
 
 def diff_report_path(base_sha: str) -> Path:
@@ -729,8 +776,8 @@ def diff_report_path(base_sha: str) -> Path:
 
 
 def run_base_capture(base_sha: str, config_file: str, telemetry_port: int, http_port: int, proto: str,
-                      coverage_enabled: bool) -> Dict[str, Any]:
-    """Get the base commit's endpoint capture, from cache or by replaying it in a worktree.
+                      coverage_enabled: bool) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Get the base commit's endpoint capture and GC numbers, from cache or by replaying it in a worktree.
 
     Args:
         base_sha (str): Full commit sha to capture against.
@@ -742,18 +789,25 @@ def run_base_capture(base_sha: str, config_file: str, telemetry_port: int, http_
         coverage_enabled (bool): Whether to wrap the launch in coverage.py.
 
     Returns:
-        Dict[str, Any]: {file_stem: {url: normalized_body}}
+        Tuple[Dict[str, Any], Dict[str, Any]]: ({file_stem: {url: normalized_body}}, {file_stem: GC numbers}).
+            The GC dict is empty for a capture cached before GC numbers were recorded.
     """
     cache_path = base_cache_path(base_sha)
+    gc_cache_path = base_gc_cache_path(base_sha)
     if cache_path.exists():
         logger.test_log(f"Using cached base capture: {cache_path}")
         with open(cache_path, "r", encoding="utf-8") as f:
-            return json.load(f)
+            capture = json.load(f)
+        gc_capture: Dict[str, Any] = {}
+        if gc_cache_path.exists():
+            with open(gc_cache_path, "r", encoding="utf-8") as f:
+                gc_capture = json.load(f)
+        return capture, gc_capture
 
     logger.test_log(f"No cached base capture for {base_sha[:12]} - replaying against a worktree checkout")
     worktree = create_worktree(base_sha, PROJECT_ROOT)
     try:
-        success, capture = main(
+        success, capture, gc_capture = main(
             config_file=config_file,
             telemetry_port=telemetry_port,
             http_port=http_port,
@@ -772,8 +826,10 @@ def run_base_capture(base_sha: str, config_file: str, telemetry_port: int, http_
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     with open(cache_path, "w", encoding="utf-8") as f:
         json.dump(capture, f)
+    with open(gc_cache_path, "w", encoding="utf-8") as f:
+        json.dump(gc_capture, f)
     logger.test_log(f"Cached base capture: {cache_path}")
-    return capture
+    return capture, gc_capture
 
 
 def run_diff(base_ref: str, config_file: str, telemetry_port: int, http_port: int, proto: str,
@@ -794,9 +850,10 @@ def run_diff(base_ref: str, config_file: str, telemetry_port: int, http_port: in
     base_sha = resolve_commit(base_ref, PROJECT_ROOT)
     logger.test_log(f"Diffing against base commit {base_sha} (resolved from '{base_ref}')")
 
-    base_capture = run_base_capture(base_sha, config_file, telemetry_port, http_port, proto, coverage_enabled)
+    base_capture, base_gc = run_base_capture(base_sha, config_file, telemetry_port, http_port, proto,
+                                             coverage_enabled)
 
-    success, current_capture = main(
+    success, current_capture, current_gc = main(
         config_file=config_file,
         telemetry_port=telemetry_port,
         http_port=http_port,
@@ -822,6 +879,11 @@ def run_diff(base_ref: str, config_file: str, telemetry_port: int, http_port: in
     else:
         logger.test_log(f"No differences from base commit {base_sha[:12]}")
 
+    gc_report = report_gc(base_gc, current_gc)
+    logger.test_log("")
+    for line in gc_report:
+        logger.test_log(line)
+
     # integration_test.log is a fixed-name rotating file - the next run of any kind overwrites
     # it. Write a standalone report keyed by base_sha so a diff result survives long enough to
     # be looked at later, and doesn't get clobbered by the next --base run against a different
@@ -835,6 +897,8 @@ def run_diff(base_ref: str, config_file: str, telemetry_port: int, http_port: in
         f.write(f"diff_violations: {violations}\n")
         f.write("\n")
         f.write("\n".join(report) if report else "No differences.")
+        f.write("\n\n")
+        f.write("\n".join(gc_report))
         f.write("\n")
     logger.test_log(f"Diff report written to {report_path}")
 
@@ -917,7 +981,7 @@ if __name__ == "__main__":
                 coverage_enabled=args.coverage,
             )
         else:
-            run_success, _ = main(
+            run_success, _, _ = main(
                 config_file=cli_config_file,
                 telemetry_port=settings.Network.telemetry_port,
                 http_port=settings.Network.server_port,
