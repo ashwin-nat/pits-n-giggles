@@ -75,6 +75,11 @@ class CarSpec:
     s1_time_ms: int
     s2_time_ms: int
     lap_invalid: bool
+    corner_cutting_warnings: int
+    total_warnings: int
+    penalties_s: int
+    unserved_drive_throughs: int
+    unserved_stop_gos: int
 
 
 def car(index: int, lap: int, lap_distance: float, *,
@@ -84,13 +89,19 @@ def car(index: int, lap: int, lap_distance: float, *,
         result_status: int = ResultStatus.ACTIVE.value,
         pit_status: int = LapData.PitStatus.NONE.value,
         sector: LapData.Sector = LapData.Sector.SECTOR1,
-        s1_time_ms: int = 0, s2_time_ms: int = 0, lap_invalid: bool = False) -> CarSpec:
+        s1_time_ms: int = 0, s2_time_ms: int = 0, lap_invalid: bool = False,
+        corner_cutting_warnings: int = 0, total_warnings: int = 0, penalties_s: int = 0,
+        unserved_drive_throughs: int = 0, unserved_stop_gos: int = 0) -> CarSpec:
     """A car on track. Position defaults to index + 1. result_status and pit_status are wire values, so a test can
-    send one the enums don't declare. The sector times are this lap's finished sectors, 0 until then."""
+    send one the enums don't declare. The sector times are this lap's finished sectors, 0 until then.
+    total_warnings includes the corner cutting ones, as on the wire. penalties_s is the time penalties in seconds."""
     return CarSpec(index=index, lap=lap, lap_distance=lap_distance,
                    position=index + 1 if position is None else position,
                    status=status, lap_time_ms=lap_time_ms, result_status=result_status, pit_status=pit_status,
-                   sector=sector, s1_time_ms=s1_time_ms, s2_time_ms=s2_time_ms, lap_invalid=lap_invalid)
+                   sector=sector, s1_time_ms=s1_time_ms, s2_time_ms=s2_time_ms, lap_invalid=lap_invalid,
+                   corner_cutting_warnings=corner_cutting_warnings, total_warnings=total_warnings,
+                   penalties_s=penalties_s, unserved_drive_throughs=unserved_drive_throughs,
+                   unserved_stop_gos=unserved_stop_gos)
 
 
 @dataclass(frozen=True)
@@ -446,9 +457,12 @@ class Packets:
             current_lap_num=spec.lap if active else 0,
             pit_status=spec.pit_status if active else 0, num_pit_stops=0,
             sector=spec.sector.value if active else 0,
-            current_lap_invalid=int(spec.lap_invalid) if active else 0, penalties=0,
-            total_warnings=0, corner_cutting_warnings=0,
-            num_unserved_drive_through_pens=0, num_unserved_stop_go_pens=0,
+            current_lap_invalid=int(spec.lap_invalid) if active else 0,
+            penalties=spec.penalties_s if active else 0,
+            total_warnings=spec.total_warnings if active else 0,
+            corner_cutting_warnings=spec.corner_cutting_warnings if active else 0,
+            num_unserved_drive_through_pens=spec.unserved_drive_throughs if active else 0,
+            num_unserved_stop_go_pens=spec.unserved_stop_gos if active else 0,
             grid_position=spec.position if active else 0,
             driver_status=spec.status.value if active else 0,
             result_status=spec.result_status if active else ResultStatus.INVALID.value,
