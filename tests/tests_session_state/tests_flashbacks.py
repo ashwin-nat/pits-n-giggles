@@ -199,10 +199,9 @@ async def test_race_flashback_over_the_line_redoes_the_lap(player_car: PlayerCar
     await player_car.drive(timed, 1, 0.6, 2900.0, 5800.0)
     await player_car.drive(timed, 2, 0.6, 2900.0, 5700.0, 5800.0)
     await player_car.drive(timed, 3, 0.6, 100.0, 300.0)
-    first_lap_2_snapshot = player_car.driver.m_per_lap_snapshots[2]
 
     await player_car.flashback(timed, 2, 5750.0)
-    assert 2 not in player_car.driver.m_per_lap_snapshots and 1 in player_car.driver.m_per_lap_snapshots
+    assert player_car.snapshot_laps() == {1}
     assert player_car.delta_laps() == {1: [0.6, 2900.0, 5800.0], 2: [0.6, 2900.0, 5700.0, 5750.0]}
     assert player_car.completed_laps() == {1: [0.6, 2900.0, 5800.0]}
     assert player_car.in_progress_lap() == (2, [0.6, 2900.0, 5700.0, 5750.0])
@@ -213,8 +212,7 @@ async def test_race_flashback_over_the_line_redoes_the_lap(player_car: PlayerCar
     assert player_car.completed_laps() == {1: [0.6, 2900.0, 5800.0],
                                     2: [0.6, 2900.0, 5700.0, 5750.0, 5800.0],
                                     3: [0.6, 2900.0, 5800.0]}
-    assert player_car.driver.m_per_lap_snapshots[2] is not first_lap_2_snapshot
-    assert 3 in player_car.driver.m_per_lap_snapshots
+    assert player_car.snapshot_laps() == {1, 2, 3}
 
 # ------------------------- ONTO THE OUT LAP ---------------------------------------------------------------------------
 
@@ -380,7 +378,7 @@ async def test_lap_count_back_more_than_a_lap_keeps_the_history(manager: Injecti
 
     driver = state.m_driver_data[AI]
     assert _ai_recording(state)[0] == completed
-    assert {1, 2, 3} <= set(driver.m_per_lap_snapshots)
+    assert all(driver.getLapSnapshot(lap) for lap in (1, 2, 3))
     assert driver.m_lap_info.m_current_lap == back_to
 
 

@@ -259,8 +259,8 @@ class DriversListRsp(BaseAPI):
         if player_obj.m_packet_copies.m_packet_session_history:
             session_history = player_obj.m_packet_copies.m_packet_session_history.toJSON()
             for index, lap_data in enumerate(session_history["lap-history-data"]):
-                lap_data["top-speed-kmph"] = player_obj.m_per_lap_snapshots[index + 1].m_top_speed_kmph \
-                    if (index + 1) in player_obj.m_per_lap_snapshots else None
+                snapshot = player_obj.getLapSnapshot(index + 1)
+                lap_data["top-speed-kmph"] = snapshot.m_top_speed_kmph if snapshot else None
         else:
             session_history = None
 

@@ -206,7 +206,7 @@ async def test_per_lap_stats_reset_at_the_line(player_car: PlayerCar, session: S
     await player_car.drive(FLYING, 1, 5800.0)
     await player_car.drive(FLYING, 2, 0.3)
 
-    snapshot = player_car.driver.m_per_lap_snapshots[1]
+    snapshot = player_car.driver.getLapSnapshot(1)
     assert snapshot.m_top_speed_kmph == 276
     assert round(snapshot.m_ers_harv_mguk_j / 1e6, 3) == 6.793
 

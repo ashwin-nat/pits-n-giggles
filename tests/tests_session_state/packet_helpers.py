@@ -164,18 +164,19 @@ class StatusSpec:
     tyres_age_laps: int
     ers_store_energy: float
     ers_harvested_mguh: float
+    ers_harvest_limit: float
     compound: VisualTyreCompound
 
 
 def fuel_and_ers(index: int, *, fuel_in_tank: float = 0.0, ers_harvested_mguk: float = 0.0,
                  ers_deployed: float = 0.0, tyres_age_laps: int = 0, ers_store_energy: float = 0.0,
-                 ers_harvested_mguh: float = 0.0,
+                 ers_harvested_mguh: float = 0.0, ers_harvest_limit: float = 0.0,
                  compound: VisualTyreCompound = VisualTyreCompound.MEDIUM) -> StatusSpec:
-    """A car's fuel in kg, its MGU-K and MGU-H harvest and ERS deployment this lap and its ERS store in joules,
-    and its tyres' visual compound and age in laps. Unset values are 0."""
+    """A car's fuel in kg, its MGU-K and MGU-H harvest and ERS deployment this lap, its ERS store and its MGU-K
+    harvest limit per lap in joules, and its tyres' visual compound and age in laps. Unset values are 0."""
     return StatusSpec(index=index, fuel_in_tank=fuel_in_tank, ers_harvested_mguk=ers_harvested_mguk,
                       ers_deployed=ers_deployed, tyres_age_laps=tyres_age_laps, ers_store_energy=ers_store_energy,
-                      ers_harvested_mguh=ers_harvested_mguh, compound=compound)
+                      ers_harvested_mguh=ers_harvested_mguh, ers_harvest_limit=ers_harvest_limit, compound=compound)
 
 
 @dataclass(frozen=True)
@@ -436,7 +437,8 @@ class Packets:
             m_vehicle_fia_flags=CarStatusData.VehicleFIAFlags.NONE, engine_power_ice=0.0, engine_power_mguk=0.0,
             ers_store_energy=spec.ers_store_energy, ers_deploy_mode=CarStatusData.ERSDeployMode.NONE,
             ers_harvested_this_lap_mguk=spec.ers_harvested_mguk, ers_harvested_this_lap_mguh=spec.ers_harvested_mguh,
-            ers_deployed_this_lap=spec.ers_deployed, network_paused=0, packet_format=self.packet_format)
+            ers_deployed_this_lap=spec.ers_deployed, network_paused=0, packet_format=self.packet_format,
+            ers_harvested_limit_per_lap=spec.ers_harvest_limit)
 
     def _session_type(self, name: str) -> Union[SessionType23, SessionType24]:
         return (SessionType23 if self.packet_format == 2023 else SessionType24)[name]
