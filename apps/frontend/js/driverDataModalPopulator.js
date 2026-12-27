@@ -999,7 +999,7 @@ class DriverModalPopulator {
 
         // Call the globally accessible function, passing the data
         if (window.populateRaceControlMessagesTab) {
-            window.populateRaceControlMessagesTab(tabPane, messages);
+            window.populateRaceControlMessagesTab(tabPane, messages, this.data["index"]);
         } else {
             console.error('populateRaceControlMessagesTab function not found.');
             this.populateDataNotAvailableMessage(tabPane, "Race Control Messages grid could not be loaded.");

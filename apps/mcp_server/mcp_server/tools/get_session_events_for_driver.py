@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from lib.f1_types import F1Utils
 
@@ -42,7 +42,7 @@ _RACE_CONTROL_MESSAGE_SCHEMA = {
         },
         "lap_num": {
             "type": ["integer", "null"],
-            "description": "Lap number associated with this message",
+            "description": "The driver's own lap number when the message was issued",
         },
         "timestamp": {
             "type": ["number", "null"],
@@ -111,17 +111,23 @@ async def get_session_events_for_driver(
 
     return {
         "race_ctrl_msgs" : [
-            _get_race_ctrl_msg(msg)
+            _get_race_ctrl_msg(msg, driver_index)
             for msg in rsp.get("data", {}).get("race-control", [])
         ],
         "status": status,
     }
 
-def _get_race_ctrl_msg(msg: Dict[str, Any]) -> Dict[str, Any]:
+def _get_lap_num(msg: Dict[str, Any], driver_index: int) -> Optional[int]:
+    """The driver's own lap if the message has it, else the message's lap-number."""
+
+    own_lap = dict(zip(msg.get("involved-drivers", []), msg.get("car-laps", []))).get(driver_index)
+    return msg.get("lap-number") if own_lap is None else own_lap
+
+def _get_race_ctrl_msg(msg: Dict[str, Any], driver_index: int) -> Dict[str, Any]:
 
     return {
         "id": msg.get("id"),
-        "lap_num": msg.get("lap-number"),
+        "lap_num": _get_lap_num(msg, driver_index),
         "timestamp": msg.get("timestamp"),
         "message": render_details_cell(msg), # This is a string containing the message details in simple english
     }
