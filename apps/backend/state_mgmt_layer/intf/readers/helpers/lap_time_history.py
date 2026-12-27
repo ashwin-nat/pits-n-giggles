@@ -84,8 +84,8 @@ class LapTimeHistory(BaseAPI):
 
         for index, lap_info in enumerate(driver_data.m_packet_copies.m_packet_session_history.m_lapHistoryData):
             lap_number = index + 1
-            top_speed_kmph = driver_data.m_per_lap_snapshots[lap_number].m_top_speed_kmph \
-                if lap_number in driver_data.m_per_lap_snapshots else None
+            snapshot = driver_data.getLapSnapshot(lap_number)
+            top_speed_kmph = snapshot.m_top_speed_kmph if snapshot else None
             self.m_lap_time_history_data.append(LapTimeInfo(
                 lap_history_data=lap_info,
                 tyre_set_info=driver_data.getTyreSetInfoAtLap(lap_num=lap_number),

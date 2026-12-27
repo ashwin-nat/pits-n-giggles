@@ -426,7 +426,8 @@ class SessionState:
             driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, lap_data.m_currentLapTimeInMS)
             rewound = True
         elif new_lap < current_lap:
-            # A flashback goes back one lap at most, so this isn't one. Its history is kept
+            # A flashback goes back one lap at most, so this isn't one. Its history is kept, except the unfinished lap
+            driver_obj.dropUnfinishedLapSnapshot()
             self.m_logger.debug('Driver %s. Lap count went back without a FLBK (lap %d -> %d). Not a rewind, ignored',
                                 driver_obj, current_lap, new_lap)
 
@@ -672,6 +673,7 @@ class SessionState:
 
             # F1 2026 onwards
             obj_to_be_updated.m_car_info.m_ers_harv_limit_per_lap_j = car_status_data.m_ersHarvestedLimitPerLap
+            obj_to_be_updated.updateLapMetadata()
 
     def processFinalClassificationUpdate(self, packet: PacketFinalClassificationData) -> Optional[Dict[str, Any]]:
         """
@@ -716,7 +718,7 @@ class SessionState:
 
             if data.m_position and data.m_position != 255:
                 driver.m_driver_info.position = data.m_position
-                if snapshot := driver.m_per_lap_snapshots.get(data.m_numLaps):
+                if snapshot := driver.getLapSnapshot(data.m_numLaps):
                     snapshot.m_track_position = data.m_position
                 else:
                     self.m_logger.debug("Driver %s - no lap %d snapshot for final classification position %d",
@@ -897,9 +899,6 @@ class SessionState:
         obj_to_be_updated.m_packet_copies.m_packet_session_history = packet
         if (packet.m_bestLapTimeLapNum > 0) and (packet.m_bestLapTimeLapNum <= packet.m_numLaps):
             obj_to_be_updated.m_lap_info.m_best_lap_ms = packet.m_lapHistoryData[packet.m_bestLapTimeLapNum-1].m_lapTimeInMS
-            tyre_set_info_at_best_lap = obj_to_be_updated.getTyreSetInfoAtLap(packet.m_bestLapTimeLapNum-1)
-            obj_to_be_updated.m_lap_info.m_best_lap_tyre = tyre_set_info_at_best_lap.m_visual_tyre_compound \
-                if tyre_set_info_at_best_lap else None
 
         # Recompute fastest lap if required
         if self._shouldRecomputeFastestLap(obj_to_be_updated):
@@ -934,7 +933,8 @@ class SessionState:
         if best_lap_obj:
             obj_to_be_updated.m_lap_info.m_best_lap_ms = best_lap_obj.m_lapTimeInMS
             obj_to_be_updated.m_lap_info.m_best_lap_obj = best_lap_obj
-            obj_to_be_updated.m_lap_info.m_best_lap_tyre = obj_to_be_updated.m_tyre_info.tyre_vis_compound
+            obj_to_be_updated.m_lap_info.m_best_lap_tyre = obj_to_be_updated.getLapTyreCompound(
+                packet.m_bestLapTimeLapNum)
         else:
             # Clear the last lap obj (can linger if flashback is used or practice programme is restarted)
             if obj_to_be_updated.m_lap_info.m_best_lap_obj:
@@ -1036,7 +1036,7 @@ class SessionState:
             obj_to_be_updated.m_car_info.m_overtake_active = car_telemetry_data.m_overtakeActive
             obj_to_be_updated.m_car_info.m_overtake_dist = car_telemetry_data.m_overtakeActivationDistance
             obj_to_be_updated.m_car_info.m_2026_regs = car_telemetry_data.m_2026Regulations
-            obj_to_be_updated.updateLapOvertakeState(car_telemetry_data)
+            obj_to_be_updated.updateLapMetadata()
 
     async def processSessionUpdate(self, packet: PacketSessionData) -> None:
         """Update the data strctures with session data.

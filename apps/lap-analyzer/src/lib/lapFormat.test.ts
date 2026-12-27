@@ -14,11 +14,13 @@ test("formatGap is signed seconds", () => {
   assert.equal(formatGap(0), "0.000");
 });
 
-test("isPartialLap is a timed lap recorded in part; absent complete counts as complete", () => {
-  assert.equal(isPartialLap({ lapTime: 80000 }), false);
-  assert.equal(isPartialLap({ lapTime: 80000, complete: true }), false);
-  assert.equal(isPartialLap({ lapTime: 80000, complete: false }), true);
-  assert.equal(isPartialLap({ lapTime: null, complete: false }), false);
+test("isPartialLap is a lap recorded in part, timed or not; absent complete counts as complete", () => {
+  assert.equal(isPartialLap({}), false);
+  assert.equal(isPartialLap({ complete: true }), false);
+  assert.equal(isPartialLap({ complete: false }), true);
+  assert.equal(isPartialLap({ complete: false, incompleteReason: "first 980 m only" }), true);
+  // Recorded start to finish but never timed: nothing is missing from it
+  assert.equal(isPartialLap({ complete: false, incompleteReason: "no lap time" }), false);
 });
 
 test("bestValidLapMs ignores invalid and untimed laps", () => {

@@ -248,7 +248,7 @@ async def test_session_fast_forward_finalises_no_skipped_laps(player_car: Player
             classified(position=1, num_laps=6), session_uid=player_car.session_uid))
 
     driven = {0, 1, 2}
-    assert set(player_car.driver.m_per_lap_snapshots) <= driven
+    assert player_car.snapshot_laps() <= driven
     assert set(player_car.completed_laps()) <= driven
     for _, samples in player_car.stints():
         assert {lap for lap, _ in samples} <= driven
@@ -277,7 +277,7 @@ async def test_session_fast_forward_on_track_finalises_no_skipped_laps(player_ca
             classified(position=1, num_laps=9), session_uid=player_car.session_uid))
 
     driven = {0, 1, 2, 3, 4}
-    assert set(player_car.driver.m_per_lap_snapshots) <= driven
+    assert player_car.snapshot_laps() <= driven
     assert set(player_car.completed_laps()) <= driven
 
 
@@ -309,7 +309,7 @@ async def test_session_fast_forward_cut_off_lap_is_not_completed(player_car: Pla
             classified(position=1, num_laps=landing_lap - 1), session_uid=player_car.session_uid))
 
     assert set(player_car.completed_laps()) == {1, 2, 3}
-    assert set(player_car.driver.m_per_lap_snapshots) <= {0, 1, 2, 3}
+    assert player_car.snapshot_laps() <= {0, 1, 2, 3}
     in_progress = player_car.in_progress_lap()
     assert in_progress is None or in_progress[0] == landing_lap
 
@@ -341,7 +341,7 @@ async def test_session_fast_forward_finalises_nothing_in_the_garage(player_car: 
         await player_car.manager.inject(player_car.packets.final_classification(
             classified(position=1, num_laps=landing_lap - 1), session_uid=player_car.session_uid))
 
-    assert set(player_car.driver.m_per_lap_snapshots) == {0, 1}
+    assert player_car.snapshot_laps() == {0, 1}
     assert player_car.stints() == [(FIRST_SOFT_IDX, [(0, 1.971), (1, 5.401)])]
 
 
@@ -385,7 +385,7 @@ async def test_race_simulated_to_its_end_finalises_only_driven_laps(player_car: 
     # Lap 3 was cut off and lap 5 only simulated, so the history stops at lap 2, the last one driven to the line.
     # Lap 0 is the grid baseline, which the recorder doesn't store as a lap
     assert player_car.stints() == [(FIRST_SOFT_IDX, [(0, 0.0), (1, 2.414), (2, 4.944)])]
-    assert set(player_car.driver.m_per_lap_snapshots) == {0, 1, 2}
+    assert player_car.snapshot_laps() == {0, 1, 2}
     assert set(player_car.completed_laps()) == {1, 2}
     assert player_car.in_progress_lap() == (3, [0.6, 500.0, 975.3])
 
@@ -528,7 +528,7 @@ async def test_race_simulated_to_its_end_without_a_lap_jump_keeps_the_cut_off_la
             classified(position=1, num_laps=num_laps), session_uid=player_car.session_uid))
 
     assert player_car.stints() == [(FIRST_SOFT_IDX, [(0, 0.0), (1, 2.414), (2, 4.944)])]
-    assert set(player_car.driver.m_per_lap_snapshots) == {0, 1, 2}
+    assert player_car.snapshot_laps() == {0, 1, 2}
     assert set(player_car.completed_laps()) == {1, 2}
     assert player_car.in_progress_lap() == (3, [0.6, 500.0, 975.3])
 
@@ -621,7 +621,7 @@ async def test_race_finished_car_crossing_the_line_finalises_the_lap(player_car:
         await player_car.manager.inject(player_car.packets.final_classification(
             classified(position=1, num_laps=5), session_uid=player_car.session_uid))
 
-    assert 5 in player_car.driver.m_per_lap_snapshots
+    assert 5 in player_car.snapshot_laps()
     assert player_car.completed_laps() == {5: [0.6, 1500.0, 3300.0]}
 
 # ------------------------- SPINS --------------------------------------------------------------------------------------

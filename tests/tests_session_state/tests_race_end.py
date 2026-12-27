@@ -33,7 +33,7 @@ import allure
 import pytest
 
 from apps.backend.state_mgmt_layer import SessionState
-from lib.f1_types import SessionType24, TrackID
+from lib.f1_types import LapData, SessionType24, TrackID
 
 from .harness import (LAP_TRACK_LENGTHS, RACE, InjectingTelemetryManager,
                       flashback, title)
@@ -164,17 +164,15 @@ async def test_race_end_cool_down_after_the_reset_is_not_recorded(manager: Injec
 
 
 @allure.story("Race end timer reset")
-@title("Lap 5's tyre laps is the tyre age at final classification, one more for a car past its line")
-async def test_race_end_tyre_laps_is_the_tyre_age_at_final_classification(manager: InjectingTelemetryManager,
-                                                                          packets: Packets, state: SessionState,
-                                                                          session: SessionType24,
-                                                                          track: TrackID) -> None:
+@title("Lap 5's tyre laps is the age it was driven on, for a car past its line too")
+async def test_race_end_tyre_laps_is_the_age_driven_on(manager: InjectingTelemetryManager, packets: Packets,
+                                                       state: SessionState, session: SessionType24,
+                                                       track: TrackID) -> None:
     """Race: both cars cross onto lap 5 with tyres 3 laps old, which then reads 4. The player crosses the line on
     lap 5 and its tyre age reads 5, while the AI's stays at 4. Then FINAL_CLASSIFICATION. As in
     f1_26_sp_monza_restricted_5lap, where the cars past their line read 5 at the end and the rest 4.
 
-    Expected: lap 4's tyre laps is 3 for both. Lap 5's is 5 for the player and 4 for the AI: the age read at final
-    classification. Pinned as it is: the player's 5 is one more than the lap 1 to 4 pattern."""
+    Expected: lap 4's tyre laps is 3 for both, and lap 5's is 4 for both. The player's 5 belongs to a lap 6."""
     length = LAP_TRACK_LENGTHS[track]
     await _race(manager, packets, session, track)
 
@@ -187,6 +185,10 @@ async def test_race_end_tyre_laps_is_the_tyre_age_at_final_classification(manage
                     car(AI, 4, length - 20.0, lap_time_ms=85_500))
     await _lap_data(manager, packets, car(PLAYER, LAST_LAP, 1.0, lap_time_ms=20), car(AI, LAST_LAP, 1.0, lap_time_ms=20))
     await tyre_ages(4, 4)
+    await _lap_data(manager, packets,
+                    car(PLAYER, LAST_LAP, length / 2, lap_time_ms=42_000, sector=LapData.Sector.SECTOR2),
+                    car(AI, LAST_LAP, length / 2, lap_time_ms=42_000, sector=LapData.Sector.SECTOR2))
+    await tyre_ages(4, 4)
     await _lap_data(manager, packets, car(PLAYER, LAST_LAP, length - 10.0, lap_time_ms=84_000),
                     car(AI, LAST_LAP, length - 200.0, lap_time_ms=81_000))
     with allure.step("The player crosses the line on its last lap"):
@@ -198,7 +200,7 @@ async def test_race_end_tyre_laps_is_the_tyre_age_at_final_classification(manage
     tyre_laps = {index: {lap.metadata.lap_number: lap.metadata.tyre_laps
                          for lap in state.m_driver_data[index].m_tel_rec.export().completed_laps}
                  for index in (PLAYER, AI)}
-    assert tyre_laps == {PLAYER: {4: 3, LAST_LAP: 5}, AI: {4: 3, LAST_LAP: 4}}
+    assert tyre_laps == {PLAYER: {4: 3, LAST_LAP: 4}, AI: {4: 3, LAST_LAP: 4}}
 
 # ------------------------- MID-RACE -----------------------------------------------------------------------------------
 

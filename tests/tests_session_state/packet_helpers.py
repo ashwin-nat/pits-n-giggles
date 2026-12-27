@@ -57,6 +57,7 @@ TYRE_SET_ALLOCATION = (
     [(ActualTyreCompound.WET, VisualTyreCompound.WET)] * 3
 )
 FIRST_SOFT_IDX, FIRST_MEDIUM_IDX, FIRST_HARD_IDX = 0, 8, 11
+ACTUAL_COMPOUNDS = {visual: actual for actual, visual in TYRE_SET_ALLOCATION}
 
 # ------------------------- SPECS --------------------------------------------------------------------------------------
 
@@ -164,18 +165,19 @@ class StatusSpec:
     tyres_age_laps: int
     ers_store_energy: float
     ers_harvested_mguh: float
+    ers_harvest_limit: float
     compound: VisualTyreCompound
 
 
 def fuel_and_ers(index: int, *, fuel_in_tank: float = 0.0, ers_harvested_mguk: float = 0.0,
                  ers_deployed: float = 0.0, tyres_age_laps: int = 0, ers_store_energy: float = 0.0,
-                 ers_harvested_mguh: float = 0.0,
+                 ers_harvested_mguh: float = 0.0, ers_harvest_limit: float = 0.0,
                  compound: VisualTyreCompound = VisualTyreCompound.MEDIUM) -> StatusSpec:
-    """A car's fuel in kg, its MGU-K and MGU-H harvest and ERS deployment this lap and its ERS store in joules,
-    and its tyres' visual compound and age in laps. Unset values are 0."""
+    """A car's fuel in kg, its MGU-K and MGU-H harvest and ERS deployment this lap, its ERS store and its MGU-K
+    harvest limit per lap in joules, and its tyres' visual compound and age in laps. Unset values are 0."""
     return StatusSpec(index=index, fuel_in_tank=fuel_in_tank, ers_harvested_mguk=ers_harvested_mguk,
                       ers_deployed=ers_deployed, tyres_age_laps=tyres_age_laps, ers_store_energy=ers_store_energy,
-                      ers_harvested_mguh=ers_harvested_mguh, compound=compound)
+                      ers_harvested_mguh=ers_harvested_mguh, ers_harvest_limit=ers_harvest_limit, compound=compound)
 
 
 @dataclass(frozen=True)
@@ -367,8 +369,8 @@ class Packets:
             self.header(F1PacketType.TYRE_SETS, session_uid, **header_kwargs), car_idx, sets, fitted_idx)
 
     def car_status(self, *cars: StatusSpec, session_uid: int, **header_kwargs: Optional[int]) -> PacketCarStatusData:
-        """A CAR_STATUS packet. Every car's actual compound is C3. Fuel, ERS, visual compound and tyre age come
-        from cars. A car index not in cars is on MEDIUM, with everything else zero."""
+        """A CAR_STATUS packet. Fuel, ERS, visual compound and tyre age come from cars, and the actual compound is
+        the visual one's in TYRE_SET_ALLOCATION. A car index not in cars is on MEDIUM, with everything else zero."""
         by_index: Dict[int, StatusSpec] = {spec.index: spec for spec in cars}
         entries = [self._car_status(by_index.get(index, fuel_and_ers(index)))
                    for index in range(get_num_cars(self.packet_format))]
@@ -431,12 +433,13 @@ class Packets:
             traction_control=TractionControlAssistMode.OFF, anti_lock_brakes=False,
             fuel_mix=CarStatusData.FuelMix.LEAN, front_brake_bias=0, pit_limiter_status=False,
             fuel_in_tank=spec.fuel_in_tank, fuel_capacity=0.0, fuel_remaining_laps=0.0, max_rpm=0, idle_rpm=0,
-            max_gears=0, drs_allowed=0, drs_activation_distance=0, actual_tyre_compound=ActualTyreCompound.C3,
+            max_gears=0, drs_allowed=0, drs_activation_distance=0, actual_tyre_compound=ACTUAL_COMPOUNDS[spec.compound],
             visual_tyre_compound=spec.compound, tyres_age_laps=spec.tyres_age_laps,
             m_vehicle_fia_flags=CarStatusData.VehicleFIAFlags.NONE, engine_power_ice=0.0, engine_power_mguk=0.0,
             ers_store_energy=spec.ers_store_energy, ers_deploy_mode=CarStatusData.ERSDeployMode.NONE,
             ers_harvested_this_lap_mguk=spec.ers_harvested_mguk, ers_harvested_this_lap_mguh=spec.ers_harvested_mguh,
-            ers_deployed_this_lap=spec.ers_deployed, network_paused=0, packet_format=self.packet_format)
+            ers_deployed_this_lap=spec.ers_deployed, network_paused=0, packet_format=self.packet_format,
+            ers_harvested_limit_per_lap=spec.ers_harvest_limit)
 
     def _session_type(self, name: str) -> Union[SessionType23, SessionType24]:
         return (SessionType23 if self.packet_format == 2023 else SessionType24)[name]
