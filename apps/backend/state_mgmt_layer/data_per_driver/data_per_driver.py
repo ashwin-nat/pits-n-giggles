@@ -690,9 +690,12 @@ class DataPerDriver:
         """The car is back in the garage, so the lap it was on won't be finished"""
         self.m_tel_rec.discard_in_progress_lap()
 
-    def onSessionSkip(self, new_lap_number: int) -> None:
-        """The sim skipped the session to its end and moved the car to new_lap_number without it crossing the line.
-        The lap it was on won't be finished, and nothing is booked for it."""
+    def onLapSkip(self, new_lap_number: int) -> None:
+        """The sim moved the car to new_lap_number without it crossing the line, as when a session is simulated to its
+        end. The lap it was on won't be finished, and nothing is finalised for it."""
+        self.m_lap_info.m_skipped_to_lap = new_lap_number
+        # Completing it would overwrite the stint's last wear entry, which belongs to an earlier, driven lap
+        self.m_pending_tyre_change = None
         self.m_tel_rec.discard_in_progress_lap(next_lap_number=new_lap_number)
         self.m_car_info.resetOvertake()
 
@@ -766,8 +769,6 @@ class DataPerDriver:
         self._startStintIfSetChangedUnseen(old_lap_number)
 
         # Add the tyre wear data into the tyre stint history
-        # Game bug: after the player retires, the race's last frame can zero some cars' wear (the last lap's
-        #   sample then reads ~0). Seen in f1_26_sp_barca_partial_season8_ret, frame 12484. Not worked around.
         tyre_set_key = self._getCurrentTyreSetKey()
         if old_lap_number and self.m_tyre_info.m_tyre_set_history_manager.length:
             wear = TyreWearPerLap.from_car_damage(

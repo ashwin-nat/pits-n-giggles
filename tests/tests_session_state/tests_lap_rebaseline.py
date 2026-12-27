@@ -130,7 +130,7 @@ async def test_run_on_a_new_set_rebaselines_the_new_stint(player_car: PlayerCar,
     the line at 1.648 %.
 
     On a weird track (Monaco) the change used to wait for a lap change as well, as a race pit stop does. A garage
-    change never gets one at the line, so run 2's flying lap was booked to run 1's stint.
+    change never gets one at the line, so run 2's flying lap was finalised under run 1's stint.
 
     Expected: the change completes in the garage on either track. The new stint starts at lap 1's end with 0.0 %, and
     at the line its starting wear moves to 1.648 %, keeping that lap number. Run 1's stint is untouched."""

@@ -49,7 +49,7 @@ from lib.f1_types import (MAX_DRIVERS, CarStatusData, F1Utils,
                           PacketLapPositionsData, PacketMotionData,
                           PacketParticipantsData, PacketSessionData,
                           PacketSessionHistoryData, PacketTimeTrialData,
-                          PacketTyreSetsData)
+                          PacketTyreSetsData, ResultStatus)
 from lib.overtake_analyzer import (OvertakeAnalyzer, OvertakeAnalyzerMode,
                                    OvertakeRecord)
 from lib.pngt import EnvironmentTelemetryRecorder
@@ -413,10 +413,10 @@ class SessionState:
             driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, lap_data.m_currentLapTimeInMS)
             rewound = True
         elif new_lap > current_lap:
-            if self._isSessionSkip(driver_obj, lap_data):
-                self.m_logger.debug('Driver %s. Lap %d -> %d without crossing the line. Session skipped to its end',
+            if self._isLapSkip(driver_obj, lap_data):
+                self.m_logger.debug('Driver %s. Lap %d -> %d without crossing the line. Laps skipped',
                                     driver_obj, current_lap, new_lap)
-                driver_obj.onSessionSkip(new_lap)
+                driver_obj.onLapSkip(new_lap)
             else:
                 driver_obj.onLapChange(old_lap_number=current_lap)
         elif new_lap == current_lap - 1 and new_lap >= 1:
@@ -435,23 +435,29 @@ class SessionState:
             driver_obj.notifyLapChanged()
         return rewound
 
-    def _isSessionSkip(self, driver_obj: DataPerDriver, lap_data: LapData) -> bool:
-        """Whether this packet's lap number increase is the sim skipping a practice or quali to its end, not the car
-        crossing the line. A crossing wraps the lap distance from about the track length to about 0.
+    def _isLapSkip(self, driver_obj: DataPerDriver, lap_data: LapData) -> bool:
+        """Whether the sim moved the car to a later lap without it crossing the line, as it does when a session is
+        simulated to its end. A crossing wraps the lap distance from about the track length to about 0. In a race, the
+        car's result status is no longer ACTIVE either.
 
         Args:
             driver_obj: Driver object, with the previous LAP_DATA copy still in place
             lap_data: Lap data for this packet, whose lap number is higher than the previous one
 
         Returns:
-            bool: True if the lap distance didn't wrap
+            bool: True if the car was moved to the new lap, not driven to it
         """
         session_type = self.m_session_info.m_session_type
         track_len = self.m_session_info.m_track_len
         prev = driver_obj.m_packet_copies.m_packet_lap_data
-        if not session_type or session_type.isRaceTypeSession() or not track_len or prev is None:
+        if not session_type or not track_len or prev is None:
             return False
-        return prev.m_lapDistance - lap_data.m_lapDistance <= track_len / 2
+        # Race only: in quali, some cars are still ACTIVE when they jump (f1_25_mp_coop_quali_australia)
+        if session_type.isRaceTypeSession() and lap_data.m_resultStatus == ResultStatus.ACTIVE:
+            return False
+        # Crossing the line drops the distance by about a full lap, a skip barely moves it. Half a lap tells them apart,
+        # with room for the car's movement between packets
+        return (prev.m_lapDistance - lap_data.m_lapDistance) <= (track_len / 2)
 
     def _handleLapBoundaries(self, driver_obj: DataPerDriver, lap_data: LapData) -> None:
         """Report the lap boundaries the sim's lap number doesn't show: going into the garage, out lap -> flying lap,
@@ -689,13 +695,17 @@ class SessionState:
         for index, data in enumerate(packet.m_classificationData):
             driver = self._getObjectByIndex(index, create=False)
 
-            # Only the lap in progress at the flag. An earlier one was booked at its lap change, or was
+            # Only the lap in progress at the flag. An earlier one was finalised at its lap change, or was
             # never driven (a practice skipped to its end jumps the lap number)
             current_lap = driver.m_lap_info.m_current_lap
-            if current_lap is None or data.m_numLaps >= current_lap:
+            if current_lap is not None and current_lap == driver.m_lap_info.m_skipped_to_lap:
+                # A race simulated to its end leaves lead-lap cars on their classified lap, which they never drove
+                self.m_logger.debug("Driver %s - lap %d was skipped to, not driven. Classified lap %d not finalised",
+                                    driver, current_lap, data.m_numLaps)
+            elif current_lap is None or data.m_numLaps >= current_lap:
                 driver.onLapChange(old_lap_number=data.m_numLaps)
             else:
-                self.m_logger.debug("Driver %s - final classification lap %d is behind current lap %d, not booked",
+                self.m_logger.debug("Driver %s - final classification lap %d is behind current lap %d, not finalised",
                                     driver, data.m_numLaps, current_lap)
 
             if data.m_position and data.m_position != 255:
