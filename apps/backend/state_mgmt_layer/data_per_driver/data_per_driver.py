@@ -32,7 +32,7 @@ from lib.collisions_analyzer import (CollisionAnalyzer, CollisionAnalyzerMode,
 from lib.delta import LapDeltaManager
 from lib.f1_types import (CarDamageData, CarStatusData,
                           F1Utils, LapData, PacketLapPositionsData,
-                          TrackID)
+                          TrackID, VisualTyreCompound)
 from lib.last_corner_stats import LastCornerTracker, TelemetrySample
 from lib.pngt import CompletedLap, DriverExportData, DriverTelemetryRecorder, LapMetadata
 from lib.race_ctrl import (CarDamageRaceControlMessage,
@@ -883,6 +883,12 @@ class DataPerDriver:
         if snapshot and snapshot.m_completed:
             return snapshot
         return None
+
+    def getLapTyreCompound(self, lap_number: int) -> Optional[VisualTyreCompound]:
+        """The visual compound lap_number was driven on, the lap in progress included. None if it isn't known."""
+        # Not getLapSnapshot(): the last lap is only completed by the final classification, up to 30 s after the line
+        snapshot = self.m_per_lap_snapshots.get(lap_number)
+        return snapshot.m_tyre_compound if snapshot else None
 
     def dropUnfinishedLapSnapshot(self) -> None:
         """Forget the lap in progress's snapshot. The next updateLapMetadata() starts a new one."""

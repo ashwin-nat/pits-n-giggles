@@ -899,9 +899,6 @@ class SessionState:
         obj_to_be_updated.m_packet_copies.m_packet_session_history = packet
         if (packet.m_bestLapTimeLapNum > 0) and (packet.m_bestLapTimeLapNum <= packet.m_numLaps):
             obj_to_be_updated.m_lap_info.m_best_lap_ms = packet.m_lapHistoryData[packet.m_bestLapTimeLapNum-1].m_lapTimeInMS
-            tyre_set_info_at_best_lap = obj_to_be_updated.getTyreSetInfoAtLap(packet.m_bestLapTimeLapNum-1)
-            obj_to_be_updated.m_lap_info.m_best_lap_tyre = tyre_set_info_at_best_lap.m_visual_tyre_compound \
-                if tyre_set_info_at_best_lap else None
 
         # Recompute fastest lap if required
         if self._shouldRecomputeFastestLap(obj_to_be_updated):
@@ -936,7 +933,8 @@ class SessionState:
         if best_lap_obj:
             obj_to_be_updated.m_lap_info.m_best_lap_ms = best_lap_obj.m_lapTimeInMS
             obj_to_be_updated.m_lap_info.m_best_lap_obj = best_lap_obj
-            obj_to_be_updated.m_lap_info.m_best_lap_tyre = obj_to_be_updated.m_tyre_info.tyre_vis_compound
+            obj_to_be_updated.m_lap_info.m_best_lap_tyre = obj_to_be_updated.getLapTyreCompound(
+                packet.m_bestLapTimeLapNum)
         else:
             # Clear the last lap obj (can linger if flashback is used or practice programme is restarted)
             if obj_to_be_updated.m_lap_info.m_best_lap_obj:
