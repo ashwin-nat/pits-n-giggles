@@ -175,7 +175,6 @@ function getDefaultOverlayData() {
             "air-temperature": 22,
             "circuit": "Austria",
             "corner-cutting-warnings": 0,
-            "num-collisions": 5,
             "pit-speed-limit": 80,
             "speed-trap-record": 319.41497802734375,
             "time-penalties": 0,
