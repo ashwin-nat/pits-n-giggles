@@ -37,7 +37,8 @@ import allure
 import pytest
 
 from apps.backend.state_mgmt_layer import SessionState
-from lib.f1_types import ResultStatus, SessionType24, TrackID
+from lib.f1_types import (PacketSessionData, ResultStatus, SessionType24, TrackID,
+                          VisualTyreCompound)
 from lib.f1_types.packet_2_lap_data import LapData
 
 from .harness import (ALL_SESSIONS, FLYING, FP, GARAGE, IN_LAP, LAP_TRACK_LENGTHS,
@@ -359,7 +360,8 @@ async def test_race_simulated_to_its_end_finalises_only_driven_laps(player_car: 
     (car 1, 32 laps).
 
     Expected: only laps 1 and 2 were driven to the line, so only they are saved: no lap snapshot, tyre stint entry or
-    recorded lap for the cut-off lap 3 or the simulated last lap."""
+    completed lap for the cut-off lap 3 or the simulated last lap. Lap 3 keeps its samples under its own number, as an
+    unfinished lap, without the simulated one."""
 
     with allure.step("Laps 1 and 2 driven to the line, then 975.3 m into lap 3"):
         await player_car.session(session)
@@ -385,6 +387,81 @@ async def test_race_simulated_to_its_end_finalises_only_driven_laps(player_car: 
     assert player_car.stints() == [(FIRST_SOFT_IDX, [(0, 0.0), (1, 2.414), (2, 4.944)])]
     assert set(player_car.driver.m_per_lap_snapshots) == {0, 1, 2}
     assert set(player_car.completed_laps()) == {1, 2}
+    assert player_car.in_progress_lap() == (3, [0.6, 500.0, 975.3])
+
+
+@allure.story("Session fast-forward")
+@pytest.mark.parametrize("session", [RACE])
+@title("The lap cut off by a race simulated to its end keeps the tyres and overtake mode it was driven with")
+async def test_race_simulated_to_its_end_keeps_the_cut_off_laps_details(
+        player_car: PlayerCar, session: SessionType24, packet_format: int) -> None:
+    """Race. As car 0 in f1_26_sp_barca_partial_season8_ret (overall frame 12484), shortened to 5 laps. The car is
+    975.3 m into lap 3 on Softs, 2 laps old, when the race is simulated to its end. That frame's LAP_DATA moves it to
+    lap 5, then its CAR_STATUS puts it on Hards, 22 laps old. The final classification follows. In format 2026,
+    overtake mode is on for lap 3 and off after the jump (constructed).
+
+    Expected: the unfinished lap 3 is saved with Softs, 2 laps old, as neither an in lap nor an out lap, and in format
+    2026 with overtake mode on. Older formats have no overtake mode value."""
+    has_overtake = packet_format >= 2026
+    formula = PacketSessionData.FormulaType.F1_26 if has_overtake else PacketSessionData.FormulaType.F1_MODERN
+
+    with allure.step("Laps 1 and 2 driven to the line, then 975.3 m into lap 3 on Softs"):
+        await player_car.session(session, formula)
+        await player_car.drive(ON_TRACK, 1, 0.6, 1500.0, 3300.0)
+        await player_car.drive(ON_TRACK, 2, 0.6, 1500.0, 3300.0)
+        await player_car.drive(ON_TRACK, 3, 0.6)
+        await player_car.car_status(fuel=46.1, compound=VisualTyreCompound.SOFT, tyre_age=2)
+        if has_overtake:
+            await player_car.overtake(True)
+        await player_car.drive(ON_TRACK, 3, 500.0, 975.3)
+
+    with allure.step("Simulated to the end: lap 5 at 975.9 m on Hards, then 5 laps classified"):
+        await player_car.manager.inject(player_car.packets.lap(
+            car(0, lap=5, lap_distance=975.9, status=OUT_LAP, lap_time_ms=16,
+                result_status=ResultStatus.FINISHED.value), session_uid=player_car.session_uid))
+        await player_car.car_status(fuel=41.255, compound=VisualTyreCompound.HARD, tyre_age=22)
+        if has_overtake:
+            await player_car.overtake(False)
+        await player_car.manager.inject(player_car.packets.final_classification(
+            classified(position=1, num_laps=5), session_uid=player_car.session_uid))
+
+    lap = player_car.driver.exportTelemetry().in_progress_lap.metadata
+    assert (lap.lap_number, lap.tyre_compound, lap.tyre_laps, lap.overtake_active) == \
+        (3, str(VisualTyreCompound.SOFT), 2, True if has_overtake else None)
+    assert (lap.pit_in_lap, lap.pit_out_lap) == (False, False)
+
+
+@allure.story("Session fast-forward")
+@pytest.mark.parametrize("session", [RACE])
+@pytest.mark.parametrize("samples", ["one at the line", "none"])
+@title("A race simulated to its end records no simulated sample, lap 3 samples so far: {samples}")
+async def test_race_simulated_to_its_end_records_no_simulated_sample(
+        player_car: PlayerCar, session: SessionType24, state: SessionState, samples: str) -> None:
+    """Race. The car drives laps 1 and 2 and crosses the line onto lap 3, with the lap timer at 0. The next LAP_DATA is
+    the simulated finish: lap 5 at 1.3 m, the lap timer at 16 ms, so the timer doesn't go back. Two cases: lap 3 has
+    that one sample, or none, as the lap analyzer was switched off and on after it. (Constructed: the car closest to the
+    line in f1_26_sp_barca_partial_season8_ret, car 10, was 300 ms into its lap.)
+
+    Expected: the simulated sample isn't recorded. Lap 3 keeps its one sample, or there is no unfinished lap."""
+
+    with allure.step("Laps 1 and 2 driven to the line, then one sample on lap 3 at 0.3 m, the lap timer at 0"):
+        await player_car.session(session)
+        await player_car.drive(ON_TRACK, 1, 0.6, 1500.0, 3300.0)
+        await player_car.drive(ON_TRACK, 2, 0.6, 1500.0, 3300.0)
+        await player_car.drive(ON_TRACK, 3, 0.3, lap_time_ms=0)
+
+    if samples == "none":
+        with allure.step("Lap analyzer switched off and on"):
+            settings = state.m_lap_analyzer_settings
+            state.updateLapAnalyzerSettings(settings.model_copy(update={"enable": False}))
+            state.updateLapAnalyzerSettings(settings)
+
+    with allure.step("Simulated to the end: lap 5 at 1.3 m, the lap timer at 16 ms"):
+        await player_car.manager.inject(player_car.packets.lap(
+            car(0, lap=5, lap_distance=1.3, status=OUT_LAP, lap_time_ms=16,
+                result_status=ResultStatus.FINISHED.value), session_uid=player_car.session_uid))
+
+    assert player_car.in_progress_lap() == (None if samples == "none" else (3, [0.3]))
 
 
 @allure.story("Session fast-forward")

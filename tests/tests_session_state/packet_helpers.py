@@ -164,16 +164,18 @@ class StatusSpec:
     tyres_age_laps: int
     ers_store_energy: float
     ers_harvested_mguh: float
+    compound: VisualTyreCompound
 
 
 def fuel_and_ers(index: int, *, fuel_in_tank: float = 0.0, ers_harvested_mguk: float = 0.0,
                  ers_deployed: float = 0.0, tyres_age_laps: int = 0, ers_store_energy: float = 0.0,
-                 ers_harvested_mguh: float = 0.0) -> StatusSpec:
+                 ers_harvested_mguh: float = 0.0,
+                 compound: VisualTyreCompound = VisualTyreCompound.MEDIUM) -> StatusSpec:
     """A car's fuel in kg, its MGU-K and MGU-H harvest and ERS deployment this lap and its ERS store in joules,
-    and its tyres' age in laps. Unset values are 0."""
+    and its tyres' visual compound and age in laps. Unset values are 0."""
     return StatusSpec(index=index, fuel_in_tank=fuel_in_tank, ers_harvested_mguk=ers_harvested_mguk,
                       ers_deployed=ers_deployed, tyres_age_laps=tyres_age_laps, ers_store_energy=ers_store_energy,
-                      ers_harvested_mguh=ers_harvested_mguh)
+                      ers_harvested_mguh=ers_harvested_mguh, compound=compound)
 
 
 @dataclass(frozen=True)
@@ -365,8 +367,8 @@ class Packets:
             self.header(F1PacketType.TYRE_SETS, session_uid, **header_kwargs), car_idx, sets, fitted_idx)
 
     def car_status(self, *cars: StatusSpec, session_uid: int, **header_kwargs: Optional[int]) -> PacketCarStatusData:
-        """A CAR_STATUS packet. Every car is on C3 / MEDIUM. Fuel, ERS and tyre age come from cars, and are zero
-        for any car index not in cars, as is everything else."""
+        """A CAR_STATUS packet. Every car's actual compound is C3. Fuel, ERS, visual compound and tyre age come
+        from cars. A car index not in cars is on MEDIUM, with everything else zero."""
         by_index: Dict[int, StatusSpec] = {spec.index: spec for spec in cars}
         entries = [self._car_status(by_index.get(index, fuel_and_ers(index)))
                    for index in range(get_num_cars(self.packet_format))]
@@ -430,7 +432,7 @@ class Packets:
             fuel_mix=CarStatusData.FuelMix.LEAN, front_brake_bias=0, pit_limiter_status=False,
             fuel_in_tank=spec.fuel_in_tank, fuel_capacity=0.0, fuel_remaining_laps=0.0, max_rpm=0, idle_rpm=0,
             max_gears=0, drs_allowed=0, drs_activation_distance=0, actual_tyre_compound=ActualTyreCompound.C3,
-            visual_tyre_compound=VisualTyreCompound.MEDIUM, tyres_age_laps=spec.tyres_age_laps,
+            visual_tyre_compound=spec.compound, tyres_age_laps=spec.tyres_age_laps,
             m_vehicle_fia_flags=CarStatusData.VehicleFIAFlags.NONE, engine_power_ice=0.0, engine_power_mguk=0.0,
             ers_store_energy=spec.ers_store_energy, ers_deploy_mode=CarStatusData.ERSDeployMode.NONE,
             ers_harvested_this_lap_mguk=spec.ers_harvested_mguk, ers_harvested_this_lap_mguh=spec.ers_harvested_mguh,

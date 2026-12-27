@@ -48,7 +48,8 @@ from lib.f1_types import (F1PacketBase,
                           PacketLapData,
                           PacketSessionData,
                           SessionType24,
-                          TrackID)
+                          TrackID,
+                          VisualTyreCompound)
 from lib.f1_types.packet_2_lap_data import LapData
 from lib.subsystem import AsyncSubsystem
 from lib.telemetry_manager import F1TelemetryManagerBase
@@ -443,14 +444,17 @@ class PlayerCar:
         assert self.stints() == [(fitted_idx, [(0, wear)])]
 
     async def car_status(self, *, fuel: float, mguk_mj: float = 0.0, ers_store_mj: float = 0.0,
-                         mguh_mj: float = 0.0, deployed_mj: float = 0.0) -> None:
-        """CAR_STATUS: fuel in kg, the ERS store, and the MGU-K and MGU-H harvest and deployment this lap in MJ."""
+                         mguh_mj: float = 0.0, deployed_mj: float = 0.0,
+                         compound: VisualTyreCompound = VisualTyreCompound.MEDIUM, tyre_age: int = 0) -> None:
+        """CAR_STATUS: fuel in kg, the ERS store, the MGU-K and MGU-H harvest and deployment this lap in MJ, and the
+        tyres' compound and age in laps."""
         with allure.step(f"Car status: fuel {fuel} kg, MGU-K {mguk_mj} MJ, MGU-H {mguh_mj} MJ, "
-                         f"deployed {deployed_mj} MJ, ERS store {ers_store_mj} MJ"):
+                         f"deployed {deployed_mj} MJ, ERS store {ers_store_mj} MJ, {compound} tyres {tyre_age} laps old"):
             await self.manager.inject(self.packets.car_status(
                 fuel_and_ers(0, fuel_in_tank=fuel, ers_harvested_mguk=mguk_mj * 1e6,
                              ers_store_energy=ers_store_mj * 1e6, ers_harvested_mguh=mguh_mj * 1e6,
-                             ers_deployed=deployed_mj * 1e6), session_uid=self.session_uid))
+                             ers_deployed=deployed_mj * 1e6, compound=compound, tyres_age_laps=tyre_age),
+                session_uid=self.session_uid))
 
     async def car_damage(self, wear: float, rear_wing: int = 0) -> None:
         """CAR_DAMAGE with all four tyres at wear percent, and the rear wing's damage at rear_wing percent."""

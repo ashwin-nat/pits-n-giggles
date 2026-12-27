@@ -118,6 +118,7 @@ class DataPerDriver:
         m_delta_mgr (LapDeltaManager): Lap delta manager
         m_last_corner_tracker (LastCornerTracker): Tracks stats regarding last corner
         m_tel_rec (DriverTelemetryRecorder): Telemetry recorder for the driver
+        m_cut_off_lap (Optional[LapMetadata]): The lap a race's simulated finish cut off, as it was driven.
         m_power_filter_enabled (bool): Whether the harvest power estimators are fed (only for the reference car)
     """
 
@@ -142,6 +143,7 @@ class DataPerDriver:
         "m_last_corner_tracker",
         "m_state_ref",
         "m_tel_rec",
+        "m_cut_off_lap",
         "m_power_filter_enabled",
     )
 
@@ -239,6 +241,7 @@ class DataPerDriver:
             driver_index=index,
             sensors=F1_SENSORS.values(),
         )
+        self.m_cut_off_lap: Optional[LapMetadata] = None
 
         self.m_power_filter_enabled: bool = False
 
@@ -692,12 +695,23 @@ class DataPerDriver:
 
     def onLapSkip(self, new_lap_number: int) -> None:
         """The sim moved the car to new_lap_number without it crossing the line, as when a session is simulated to its
-        end. The lap it was on won't be finished, and nothing is finalised for it."""
+        end. The lap it was on won't be finished, and nothing is finalised for it. In a race it stays the recorder's
+        lap in progress, in practice and quali it is discarded."""
         self.m_lap_info.m_skipped_to_lap = new_lap_number
         # Completing it would overwrite the stint's last wear entry, which belongs to an earlier, driven lap
         self.m_pending_tyre_change = None
-        self.m_tel_rec.discard_in_progress_lap(next_lap_number=new_lap_number)
+        if self._isRace():
+            # Its tyres and overtake mode are still the driven ones: the simulated ones come in later packets
+            if cut_off_lap := self.m_tel_rec.export().in_progress_lap:
+                self.m_cut_off_lap = self._withCurrentLapDetails(cut_off_lap.metadata)
+        else:
+            self.m_tel_rec.discard_in_progress_lap(next_lap_number=new_lap_number)
         self.m_car_info.resetOvertake()
+
+    def _isRace(self) -> bool:
+        """Whether this is a race session, False while the session type is unknown"""
+        session_type = self.m_state_ref.m_session_info.m_session_type
+        return bool(session_type and session_type.isRaceTypeSession())
 
     def onLapChange(self, old_lap_number: int) -> None:
         """
@@ -1733,6 +1747,10 @@ class DataPerDriver:
         if self.m_lap_info.m_curr_status == LapData.DriverStatus.IN_GARAGE:
             # No driving here, and the lap distance is the garage spot (positive on frame 0, negative after)
             return
+        if self._isRace() and (self.m_lap_info.m_current_lap == self.m_lap_info.m_skipped_to_lap):
+            # Simulated, not driven. The recorder's timer check misses it if the cut-off lap has no samples yet, or
+            # only one at the line
+            return
         session_type = self.m_state_ref.m_session_info.m_session_type
         if session_type and session_type.isTimeTrialTypeSession() and not self.m_lap_info.m_curr_lap_ms:
             # A restart sends no event: it zeroes the timer and puts the car back before the line, on the same lap.
@@ -1819,11 +1837,25 @@ class DataPerDriver:
             return (sector1, sector1 + sector2)
         return None
 
+    def _withCurrentLapDetails(self, metadata: LapMetadata) -> LapMetadata:
+        """The lap in progress's metadata with its tyres, pit flags, ERS limit and overtake mode as they are now"""
+        pit_in_lap, pit_out_lap = self._getPitLapFlags(metadata.lap_number)
+        return replace(
+            metadata,
+            tyre_compound=self._getCurrentTyreCompoundStr(),
+            tyre_laps=self._getCurrentTyreAgeLaps(),
+            # Unfinished: one still in the pit lane it began in hasn't ended there
+            pit_in_lap=pit_in_lap and not pit_out_lap,
+            pit_out_lap=pit_out_lap,
+            ers_harvest_limit_j=self._getMgukHarvLimitPerLapJ(),
+            overtake_active=self.m_car_info.m_curr_lap_overtake_active,
+        )
+
     def exportTelemetry(self) -> DriverExportData:
         """Exports recorded telemetry, reconciling lap_time_ms/valid against Session
         History (onLapChange() can't know either -- only Session History reports them)
-        and filling the in-progress lap's tyre/pit facts from current state (the
-        recorder itself has no access to those -- only telemetry samples). A completed
+        and filling the in-progress lap's tyre/pit facts from current state, or from
+        m_cut_off_lap (the recorder has only telemetry samples). A completed
         lap with no matching Session History entry yet is left unreconciled."""
         export = self.m_tel_rec.export()
 
@@ -1851,18 +1883,8 @@ class DataPerDriver:
 
         in_progress_lap = export.in_progress_lap
         if in_progress_lap is not None:
-            pit_in_lap, pit_out_lap = self._getPitLapFlags(in_progress_lap.metadata.lap_number)
             in_progress_lap = CompletedLap(
-                metadata=replace(
-                    in_progress_lap.metadata,
-                    tyre_compound=self._getCurrentTyreCompoundStr(),
-                    tyre_laps=self._getCurrentTyreAgeLaps(),
-                    # Unfinished: one still in the pit lane it began in hasn't ended there
-                    pit_in_lap=pit_in_lap and not pit_out_lap,
-                    pit_out_lap=pit_out_lap,
-                    ers_harvest_limit_j=self._getMgukHarvLimitPerLapJ(),
-                    overtake_active=self.m_car_info.m_curr_lap_overtake_active,
-                ),
+                metadata=self.m_cut_off_lap or self._withCurrentLapDetails(in_progress_lap.metadata),
                 telemetry=in_progress_lap.telemetry,
             )
 
