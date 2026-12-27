@@ -31,7 +31,7 @@ poetry run pytest tests/tests_session_state/ -rx -q             # list the known
 | `tests_lap_boundaries.py` | Lap boundaries: which samples the lap recorder keeps, and under which lap |
 | `tests_flashbacks.py` | Flashbacks across the lap recorder, the delta manager and the per-lap snapshots |
 | `tests_lap_rebaseline.py` | Per-lap re-baseline: the lap-0 snapshot, a stint's starting wear, the per-lap stats, a lap's start fuel |
-| `tests_lap_metadata.py` | Lap metadata: the fields a lap is saved with (tyres, ERS harvest limit, overtake mode) are its own, wherever the game sends another lap's, for every formula. Every test checks every field. A new field has to be added here |
+| `tests_lap_metadata.py` | Lap metadata: the fields a lap is saved with (tyres, ERS harvest limit, overtake mode) are its own, wherever the game sends another lap's, for every formula. Every test checks every field. A new field has to be added here. Also each lap's tyres in the stream overlay and the session save |
 | `tests_fastest_lap.py` | Fastest lap: its tyre is the one it was driven on, through tyre changes, at the flag, and when the app was started after it |
 | `tests_pit_laps.py` | Pit laps: which recorded laps are flagged as in-laps and out-laps |
 | `tests_tyre_change.py` | Tyre change: pending set changes, the tyre set history, flashbacks across it |

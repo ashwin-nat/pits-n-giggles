@@ -25,8 +25,9 @@
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from lib.f1_types import (CarDamageData, CarStatusData, PacketTyreSetsData,
-                          SafetyCarType, VisualTyreCompound)
+from lib.f1_types import (ActualTyreCompound, CarDamageData, CarStatusData,
+                          PacketTyreSetsData, SafetyCarType,
+                          VisualTyreCompound)
 
 # -------------------------------------- GLOBALS -----------------------------------------------------------------------
 
@@ -58,7 +59,9 @@ class PerLapSnapshotEntry:
 
     Attributes:
         m_tyre_compound (Optional[VisualTyreCompound]): The lap's own: the visual compound it was driven on
+        m_tyre_actual_compound (Optional[ActualTyreCompound]): The lap's own: that set's actual compound
         m_tyre_age (Optional[int]): The lap's own: that set's age in laps
+        m_tyre_set_id (Optional[int]): The lap's own: that set's index, None if no TYRE_SETS was seen by then
         m_ers_harv_limit_mguk_j (Optional[float]): The lap's own: its MGU-K harvest limit in joules, None outside F1.
                     May change per lap in 2026 regs, fixed in older regs
         m_overtake_active (Optional[bool]): The lap's own: whether it had overtake mode, None if unknown
@@ -78,7 +81,9 @@ class PerLapSnapshotEntry:
     """
 
     m_tyre_compound: Optional[VisualTyreCompound] = None
+    m_tyre_actual_compound: Optional[ActualTyreCompound] = None
     m_tyre_age: Optional[int] = None
+    m_tyre_set_id: Optional[int] = None
     m_ers_harv_limit_mguk_j: Optional[float] = None
     m_overtake_active: Optional[bool] = None
     m_locked: bool = False
@@ -96,6 +101,18 @@ class PerLapSnapshotEntry:
     m_in_pits: bool = False
     m_lap_start: Optional[LapStartSnapshot] = None
 
+    def _getCarStatusJSON(self) -> Optional[Dict[str, Any]]:
+        """The car status at the end of the lap, with the lap's own tyres if they are known"""
+        if not self.m_car_status_packet:
+            return None
+        car_status = self.m_car_status_packet.toJSON()
+        if self.m_tyre_compound is not None:
+            # The packet can already have the next stint's tyres, or the next lap's age
+            car_status["visual-tyre-compound"] = str(self.m_tyre_compound)
+            car_status["actual-tyre-compound"] = str(self.m_tyre_actual_compound)
+            car_status["tyres-age-laps"] = self.m_tyre_age
+        return car_status
+
     def toJSON(self, lap_number : int) -> Dict[str, Any]:
         """Dump this object into JSON
 
@@ -109,7 +126,7 @@ class PerLapSnapshotEntry:
         return {
             "lap-number" : lap_number,
             "car-damage-data" : self.m_car_damage_packet.toJSON() if self.m_car_damage_packet else None,
-            "car-status-data" : self.m_car_status_packet.toJSON() if self.m_car_status_packet else None,
+            "car-status-data" : self._getCarStatusJSON(),
             "lap-start" : self.m_lap_start.toJSON() if self.m_lap_start else None,
             "max-safety-car-status" : str(self.m_max_sc_status) if self.m_max_sc_status else None,
             "tyre-sets-data" : self.m_tyre_sets_packet.toJSON() if self.m_tyre_sets_packet else None,

@@ -57,6 +57,7 @@ TYRE_SET_ALLOCATION = (
     [(ActualTyreCompound.WET, VisualTyreCompound.WET)] * 3
 )
 FIRST_SOFT_IDX, FIRST_MEDIUM_IDX, FIRST_HARD_IDX = 0, 8, 11
+ACTUAL_COMPOUNDS = {visual: actual for actual, visual in TYRE_SET_ALLOCATION}
 
 # ------------------------- SPECS --------------------------------------------------------------------------------------
 
@@ -368,8 +369,8 @@ class Packets:
             self.header(F1PacketType.TYRE_SETS, session_uid, **header_kwargs), car_idx, sets, fitted_idx)
 
     def car_status(self, *cars: StatusSpec, session_uid: int, **header_kwargs: Optional[int]) -> PacketCarStatusData:
-        """A CAR_STATUS packet. Every car's actual compound is C3. Fuel, ERS, visual compound and tyre age come
-        from cars. A car index not in cars is on MEDIUM, with everything else zero."""
+        """A CAR_STATUS packet. Fuel, ERS, visual compound and tyre age come from cars, and the actual compound is
+        the visual one's in TYRE_SET_ALLOCATION. A car index not in cars is on MEDIUM, with everything else zero."""
         by_index: Dict[int, StatusSpec] = {spec.index: spec for spec in cars}
         entries = [self._car_status(by_index.get(index, fuel_and_ers(index)))
                    for index in range(get_num_cars(self.packet_format))]
@@ -432,7 +433,7 @@ class Packets:
             traction_control=TractionControlAssistMode.OFF, anti_lock_brakes=False,
             fuel_mix=CarStatusData.FuelMix.LEAN, front_brake_bias=0, pit_limiter_status=False,
             fuel_in_tank=spec.fuel_in_tank, fuel_capacity=0.0, fuel_remaining_laps=0.0, max_rpm=0, idle_rpm=0,
-            max_gears=0, drs_allowed=0, drs_activation_distance=0, actual_tyre_compound=ActualTyreCompound.C3,
+            max_gears=0, drs_allowed=0, drs_activation_distance=0, actual_tyre_compound=ACTUAL_COMPOUNDS[spec.compound],
             visual_tyre_compound=spec.compound, tyres_age_laps=spec.tyres_age_laps,
             m_vehicle_fia_flags=CarStatusData.VehicleFIAFlags.NONE, engine_power_ice=0.0, engine_power_mguk=0.0,
             ers_store_energy=spec.ers_store_energy, ers_deploy_mode=CarStatusData.ERSDeployMode.NONE,

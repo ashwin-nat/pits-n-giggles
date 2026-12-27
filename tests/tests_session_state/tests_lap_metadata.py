@@ -30,17 +30,20 @@ _send(), and to _stored() if some games don't have it.
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
 
 from dataclasses import asdict
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import allure
 import pytest
 
+from apps.backend.state_mgmt_layer.intf import StreamOverlayData
 from lib.f1_types import (CarStatusData, LapData, PacketSessionData,
                           SessionType24, VisualTyreCompound)
 
 from .harness import (FLYING, FP, GARAGE, IN_LAP, LAP_TRACK_LENGTHS, ON_TRACK,
                       OUT_LAP, QUALI, RACE, PlayerCar, title)
-from .packet_helpers import ALL_FORMATS, classified
+from .packet_helpers import (ALL_FORMATS, FIRST_HARD_IDX, FIRST_MEDIUM_IDX,
+                             FIRST_SOFT_IDX, TYRE_SET_ALLOCATION, classified,
+                             lap_time)
 
 # ------------------------- CONSTANTS ----------------------------------------------------------------------------------
 
@@ -63,11 +66,18 @@ C = {"tyre_compound": "Hard", "tyre_laps": 0, "ers_harvest_limit_j": 5.5e6, "ove
 OTHER_FIELDS = {"lap_number", "lap_time_ms", "valid", "pit_in_lap", "pit_out_lap", "sector_ends_ms", "standing_start"}
 COMPOUNDS = {str(compound): compound for compound in (VisualTyreCompound.SOFT, VisualTyreCompound.MEDIUM,
                                                       VisualTyreCompound.HARD)}
+SET_IDS = {"Soft": FIRST_SOFT_IDX, "Medium": FIRST_MEDIUM_IDX, "Hard": FIRST_HARD_IDX}
+OVERLAY, SESSION_SAVE = "stream overlay", "session save"
+# What each output has for a lap's tyres. Only the overlay has the set ID
+TYRE_KEYS = {OVERLAY: ("visual-tyre-compound", "actual-tyre-compound", "tyre-age-laps", "tyre-set-id"),
+             SESSION_SAVE: ("visual-tyre-compound", "actual-tyre-compound", "tyres-age-laps")}
 
 # ------------------------- HELPERS ------------------------------------------------------------------------------------
 
 async def _send(car: PlayerCar, fields: Fields) -> None:
-    """Every packet that carries one of the fields. Only the 2026 game has CAR_TELEMETRY_2."""
+    """Every packet that carries one of the fields, and the fitted set. Only the 2026 game has CAR_TELEMETRY_2."""
+    await car.car_damage(wear=5.0)
+    await car.tyre_sets(SET_IDS[fields["tyre_compound"]])
     await car.car_status(fuel=50.0, compound=COMPOUNDS[fields["tyre_compound"]], tyre_age=fields["tyre_laps"],
                          harvest_limit_mj=fields["ers_harvest_limit_j"] / 1e6)
     if car.packets.packet_format >= 2026:
@@ -96,6 +106,30 @@ def _saved_limits(car: PlayerCar) -> Dict[int, Optional[float]]:
     """Each completed lap's harvest limit in the session save, which has it too."""
     return {lap["lap-number"]: lap["ers-stats"]["ers-harv-limit-mguk-j"]
             for lap in car.driver.toJSON()["per-lap-info"]}
+
+
+def _tyres(car: PlayerCar, output: str) -> Dict[int, List[Any]]:
+    """Each lap's TYRE_KEYS in output: the stream overlay's lap time history, or the session save's per-lap-info."""
+    if output == OVERLAY:
+        laps = StreamOverlayData(car.state).toJSON()["lap-time-history"]["lap-time-history-data"]
+        rows = {lap["lap-number"]: lap["tyre-set-info"] for lap in laps if lap["tyre-set-info"]}
+    else:
+        rows = {lap["lap-number"]: lap["car-status-data"] for lap in car.driver.toJSON()["per-lap-info"]}
+    return {lap: [row[key] for key in TYRE_KEYS[output]] for lap, row in rows.items()}
+
+
+def _output_tyres(fields: Fields, output: str) -> List[Any]:
+    """What output should have in TYRE_KEYS for a lap driven on fields."""
+    set_id = SET_IDS[fields["tyre_compound"]]
+    actual, visual = TYRE_SET_ALLOCATION[set_id]
+    return [str(visual), str(actual), fields["tyre_laps"], set_id][:len(TYRE_KEYS[output])]
+
+
+async def _session_history(car: PlayerCar, num_laps: int) -> None:
+    """The player's SESSION_HISTORY, with num_laps finished laps."""
+    await car.manager.inject(car.packets.session_history(
+        car_idx=0, laps=[lap_time(90000 + lap, valid=True) for lap in range(num_laps)], session_uid=car.session_uid,
+        best_lap=1))
 
 
 async def _drive_lap(car: PlayerCar, lap: int, fields: Fields, *, first: Optional[Fields] = None,
@@ -368,6 +402,53 @@ async def test_flashback_into_the_garage(player_car: PlayerCar, session: Session
 
     assert _saved(player_car) == {2: _stored(player_car, B)}
 
+# ------------------------- STREAM OVERLAY AND SESSION SAVE ------------------------------------------------------------
+
+@allure.story("Stream overlay and session save")
+@pytest.mark.parametrize("session", [RACE])
+@pytest.mark.parametrize("change", ["before", "after"])
+@pytest.mark.parametrize("output", [OVERLAY, SESSION_SAVE])
+@title("Each lap in the {output} has its own tyres when they change {change} the line, {formula.name}")
+async def test_output_tyres_change_near_the_line(player_car: PlayerCar, session: SessionType24, formula: FormulaType,
+                                                 change: str, output: str) -> None:
+    """Race. Two laps, each on its own tyres, and a third started. The next lap's come 50 m before the line, or more than
+    130 m after it.
+
+    Before: the pit box is before the line (f1_25_sp_aus_5lap_1stop, set from overall frame 11342, line at 11897). After:
+    the box is after it (f1_25_sp_imola_5lap_1stop, line at 16809, set from 17335).
+
+    Expected: laps 1 and 2 have the tyres they were driven on."""
+    before = change == "before"
+    await player_car.session(session, formula)
+    await _drive_lap(player_car, 1, A, last=B if before else None)
+    await _drive_lap(player_car, 2, B, first=None if before else A, last=C if before else None)
+    await player_car.drive(ON_TRACK, 3, 1.0)
+    await _session_history(player_car, 2)
+
+    assert _tyres(player_car, output) == {1: _output_tyres(A, output), 2: _output_tyres(B, output)}
+
+
+@allure.story("Stream overlay and session save")
+@pytest.mark.parametrize("session", [RACE])
+@pytest.mark.parametrize("output", [OVERLAY, SESSION_SAVE])
+@title("The last lap in the {output} has the tyre age it was driven on, {formula.name}")
+async def test_output_last_lap_tyre_age(player_car: PlayerCar, session: SessionType24, formula: FormulaType,
+                                        output: str) -> None:
+    """Race. Lap 2 is the last. Past the line, still on lap 2, the game sends an age one higher, then the final
+    classification, as for all 20 cars in f1_25_sp_aus_5lap_1stop.
+
+    Expected: lap 2 has the age it was driven on."""
+    lap_1 = {**B, "tyre_laps": 1}
+    await player_car.session(session, formula)
+    await _drive_lap(player_car, 1, lap_1)
+    await _drive_lap(player_car, 2, B)
+    await player_car.drive(ON_TRACK, 2, 1.0)
+    await _send(player_car, {**B, "tyre_laps": 3})
+    await _classify(player_car, 2)
+    await _session_history(player_car, 2)
+
+    assert _tyres(player_car, output) == {1: _output_tyres(lap_1, output), 2: _output_tyres(B, output)}
+
 # ------------------------- NOT SEEN IN SECTOR 1 -----------------------------------------------------------------------
 
 @allure.story("Sector 1 not seen")
@@ -376,15 +457,20 @@ async def test_flashback_into_the_garage(player_car: PlayerCar, session: Session
 async def test_lap_joined_after_sector_1(player_car: PlayerCar, session: SessionType24, formula: FormulaType) -> None:
     """Race. Recording starts in sector 2 of lap 3.
 
-    Expected: lap 3 has the fields sent on it, and no overtake mode."""
+    Expected: lap 3 has the fields sent on it, and no overtake mode. The stream overlay has the car's
+    current tyres while it is driven. Once it is done, the overlay and the session save have its end-of-lap ones."""
     length = LAP_TRACK_LENGTHS[player_car.track]
     await player_car.session(session, formula)
     for distance in (length / 2, length - 100.0):
         await player_car.drive(ON_TRACK, 3, distance)
         await _send(player_car, A)
+    await _session_history(player_car, 3)
+    assert _tyres(player_car, OVERLAY) == {3: _output_tyres(A, OVERLAY)}, "lap 3 in progress"
     await player_car.drive(ON_TRACK, 4, 1.0)
 
     assert _saved(player_car)[3] == _stored(player_car, A, sector_1_seen=False)
+    for output in (OVERLAY, SESSION_SAVE):
+        assert _tyres(player_car, output) == {3: _output_tyres(A, output)}
 
 
 @allure.story("Sector 1 not seen")

@@ -929,7 +929,9 @@ class DataPerDriver:
             lap.m_locked = True
         elif sector is LapData.Sector.SECTOR1 and not (lap.m_locked or lap.m_completed):
             lap.m_tyre_compound = self.m_tyre_info.tyre_vis_compound
+            lap.m_tyre_actual_compound = self.m_tyre_info.tyre_act_compound
             lap.m_tyre_age = self.m_tyre_info.tyre_age
+            lap.m_tyre_set_id = self._getCurrentTyreSetID()
             lap.m_ers_harv_limit_mguk_j = self._getMgukHarvLimitPerLapJ()
             lap.m_overtake_active = self.m_car_info.m_overtake_active if self.m_car_info.m_2026_regs else None
 
@@ -1317,7 +1319,8 @@ class DataPerDriver:
                 yield lap_number, snapshot
 
     def getTyreSetInfoAtLap(self, lap_num: Optional[int] = None) -> Optional[TyreSetInfo]:
-        """Get the tyre set info at the specified lap number
+        """Get the tyre set the specified lap was driven on. If that isn't known, the current set for the current lap,
+        or the one fitted at the end of a completed lap.
 
         Args:
             lap_num (Optional[int]): The lap number. If None, uses current lap number
@@ -1331,6 +1334,15 @@ class DataPerDriver:
 
         if lap_num is None:
             lap_num = self.m_lap_info.m_current_lap
+
+        lap = self.m_per_lap_snapshots.get(lap_num)
+        if lap and lap.m_tyre_compound is not None:
+            return TyreSetInfo(
+                actual_tyre_compound=lap.m_tyre_actual_compound,
+                visual_tyre_compound=lap.m_tyre_compound,
+                tyre_set_id=lap.m_tyre_set_id,
+                tyre_age_laps=lap.m_tyre_age
+            )
 
         if lap_num == self.m_lap_info.m_current_lap and self.m_packet_copies.m_packet_car_status:
             return TyreSetInfo(
