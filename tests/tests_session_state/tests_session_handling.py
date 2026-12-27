@@ -288,22 +288,49 @@ async def test_late_lap_data_without_send_is_not_a_restart(manager: InjectingTel
 
 @allure.story("Final classification")
 @pytest.mark.parametrize("packet_format", ALL_FORMATS, indirect=True)
-@allure.title("FINAL_CLASSIFICATION before any LAP_DATA still saves (Race, {packet_format})")
+@pytest.mark.parametrize("tyre_sets_seen", [False, True], ids=["no tyre sets", "tyre sets seen"])
+@allure.title("FINAL_CLASSIFICATION before any LAP_DATA still saves (Race, tyre sets seen: {tyre_sets_seen}, "
+              "{packet_format})")
 @SAVE_FORMATS
 async def test_final_classification_before_any_lap_data(manager: InjectingTelemetryManager, packets: Packets,
-                                                        state: SessionState, saves: SaveRecorder) -> None:
-    """Race with SESSION and PARTICIPANTS only, then FINAL_CLASSIFICATION.
+                                                        state: SessionState, saves: SaveRecorder,
+                                                        tyre_sets_seen: bool) -> None:
+    """Race with SESSION and PARTICIPANTS only, as when the app starts in the session's last moments, then
+    FINAL_CLASSIFICATION with 5 laps. Two cases: without and with the player's TYRE_SETS before it. (Constructed: no
+    recording starts there.)
 
-    Expected: no car has a speed trap reading, and the final classification save still works."""
+    Expected: the final classification save still works. The app saw no car on lap 5, so nothing is finalised for it,
+    and no car has a speed trap reading."""
     await manager.inject(packets.session(session_uid=UID, session_type="RACE", track=TrackID.Silverstone,
                                          total_laps=5, track_length=5891))
     await manager.inject(packets.participants(player("Player"), ai("Opponent"), session_uid=UID))
+    if tyre_sets_seen:
+        await manager.inject(packets.tyre_sets(car_idx=0, fitted_idx=FIRST_SOFT_IDX, session_uid=UID))
     await manager.inject(packets.final_classification(classified(position=1, num_laps=5),
                                                       classified(position=2, num_laps=5), session_uid=UID))
 
     assert saves.requests == FINAL_SAVES
+    assert [state.m_driver_data[index].m_per_lap_snapshots for index in range(2)] == [{}, {}]
     expected = [] if packets.packet_format == 2023 else ["Player", "Opponent"]   # 2023 has no speed trap records
     assert [r["name"] for r in state.buildFinalClassificationJSON()["speed-trap-records"]] == expected
+
+
+@allure.story("Final classification")
+@pytest.mark.parametrize("packet_format", ALL_FORMATS, indirect=True)
+@allure.title("FINAL_CLASSIFICATION before any driver is known skips the save (Race, {packet_format})")
+async def test_final_classification_before_any_driver(manager: InjectingTelemetryManager, packets: Packets,
+                                                      saves: SaveRecorder, tokens: TokenRecorder) -> None:
+    """Race with SESSION only, then FINAL_CLASSIFICATION. (Constructed: in the recordings, SESSION_HISTORY names the
+    cars before it.)
+
+    Expected: there is no driver to save, so no save is made, and the launcher is told why."""
+    await manager.inject(packets.session(session_uid=UID, session_type="RACE", track=TrackID.Silverstone,
+                                         total_laps=5, track_length=5891))
+    await manager.inject(packets.final_classification(classified(position=1, num_laps=5),
+                                                      classified(position=2, num_laps=5), session_uid=UID))
+
+    assert saves.requests == []
+    assert _skipped(tokens) == ["no-session-data"]
 
 
 @allure.story("Final classification")

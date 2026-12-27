@@ -694,18 +694,24 @@ class SessionState:
 
         for index, data in enumerate(packet.m_classificationData):
             driver = self._getObjectByIndex(index, create=False)
+            if driver is None:
+                # The app started so late in the session that no packet has named this car
+                self.m_logger.silent("No driver at index %d for the final classification", index)
+                continue
 
-            # Only the lap in progress at the flag. An earlier one was finalised at its lap change, or was
-            # never driven (a practice skipped to its end jumps the lap number)
+            # Only the lap in progress at the flag. An earlier one was finalised at its lap change or never driven, and
+            # a later one was only simulated (the player retired): the lap in progress stays unfinished
             current_lap = driver.m_lap_info.m_current_lap
             if current_lap is not None and current_lap == driver.m_lap_info.m_skipped_to_lap:
                 # A race simulated to its end leaves lead-lap cars on their classified lap, which they never drove
                 self.m_logger.debug("Driver %s - lap %d was skipped to, not driven. Classified lap %d not finalised",
                                     driver, current_lap, data.m_numLaps)
-            elif current_lap is None or data.m_numLaps >= current_lap:
+            elif data.m_numLaps == current_lap:
+                # The session ended with the car on its last lap, at the line or still short of it. Its lap number stays
+                # there, so no lap change has finalised that lap
                 driver.onLapChange(old_lap_number=data.m_numLaps)
             else:
-                self.m_logger.debug("Driver %s - final classification lap %d is behind current lap %d, not finalised",
+                self.m_logger.silent("Driver %s - final classification lap %d is not the current lap %s, not finalised",
                                     driver, data.m_numLaps, current_lap)
 
             if data.m_position and data.m_position != 255:

@@ -419,6 +419,76 @@ async def test_race_simulated_to_its_end_after_a_tyre_change_keeps_driven_wear(p
     assert stints[0] == (FIRST_SOFT_IDX, [(0, 0.0), (1, 2.414), (2, 4.944)])
     assert max(lap for _, samples in stints for lap, _ in samples) == 2
 
+
+@allure.story("Session fast-forward")
+@pytest.mark.parametrize("session", [RACE])
+@pytest.mark.parametrize("num_laps", [5, 4], ids=["on the lead lap", "a lap down"])
+@title("A race simulated to its end with no lap jump keeps the cut-off lap unfinished, classified with {num_laps} laps")
+async def test_race_simulated_to_its_end_without_a_lap_jump_keeps_the_cut_off_lap(
+        player_car: PlayerCar, session: SessionType24, num_laps: int) -> None:
+    """Race. As in f1_25_sp_full_gp_dnf_monaco (overall frame 858), shortened to 5 laps and moved to lap 3: the player
+    retires, and the game simulates the rest of the race for every other car. The car here stands for one of those.
+    Unlike f1_26_sp_barca_partial_season8_ret, no LAP_DATA moves it to a later lap first.
+
+    It drives laps 1 and 2 (2.414 % and 4.944 % tyre wear at the end) and is 975.3 m into lap 3, still ACTIVE, when the
+    final classification arrives. Two cases: classified with 5 laps (car 0, 78 laps), and with 4 (car 1, 77 laps).
+
+    Expected: laps 1 and 2 are saved, with nothing for the classified lap: no lap snapshot, tyre stint entry or
+    completed lap. Lap 3 keeps its samples under its own number, as an unfinished lap."""
+
+    with allure.step("Laps 1 and 2 driven to the line, then 975.3 m into lap 3"):
+        await player_car.session(session)
+        await player_car.baseline(ON_TRACK, -20.4, fuel=49.5, wear=0.0, fitted_idx=FIRST_SOFT_IDX)
+        await player_car.drive(ON_TRACK, 1, 0.6, 1500.0, 3300.0)
+        await player_car.car_damage(2.414)
+        await player_car.drive(ON_TRACK, 2, 0.6, 1500.0, 3300.0)
+        await player_car.car_damage(4.944)
+        await player_car.drive(ON_TRACK, 3, 0.6, 500.0, 975.3)
+        await player_car.car_damage(5.146)
+
+    with allure.step(f"{num_laps} laps classified, 975.3 m into lap 3"):
+        await player_car.manager.inject(player_car.packets.final_classification(
+            classified(position=1, num_laps=num_laps), session_uid=player_car.session_uid))
+
+    assert player_car.stints() == [(FIRST_SOFT_IDX, [(0, 0.0), (1, 2.414), (2, 4.944)])]
+    assert set(player_car.driver.m_per_lap_snapshots) == {0, 1, 2}
+    assert set(player_car.completed_laps()) == {1, 2}
+    assert player_car.in_progress_lap() == (3, [0.6, 500.0, 975.3])
+
+
+@allure.story("Session fast-forward")
+@pytest.mark.parametrize("session", [RACE])
+@title("A race simulated to its end with no lap jump just after a tyre change keeps the wear of the laps driven")
+async def test_race_simulated_to_its_end_without_a_lap_jump_after_a_tyre_change(player_car: PlayerCar,
+                                                                                session: SessionType24) -> None:
+    """Race. The car drives laps 1 and 2 (2.414 % and 4.944 % tyre wear at the end) and stops on lap 3. TYRE_SETS
+    reports the new set and CAR_DAMAGE its 0.05 % wear. Before the car reaches the line, the final classification
+    arrives with 5 laps. (Constructed: the only recording of this, f1_25_sp_full_gp_dnf_monaco, ends on lap 1.)
+
+    Expected: the first set's stint keeps its wear for laps 1 and 2, no stint has wear for a lap after them, and lap 3
+    is kept as an unfinished lap. On Silverstone the new set's stint has started. On Monaco the garage is before the
+    line, so the change is still waiting for the lap change, and the new set has no stint."""
+
+    with allure.step("Laps 1 and 2 driven to the line, then a tyre change 975.3 m into lap 3"):
+        await player_car.session(session)
+        await player_car.baseline(ON_TRACK, -20.4, fuel=49.5, wear=0.0, fitted_idx=FIRST_SOFT_IDX)
+        await player_car.drive(ON_TRACK, 1, 0.6, 1500.0, 3300.0)
+        await player_car.car_damage(2.414)
+        await player_car.drive(ON_TRACK, 2, 0.6, 1500.0, 3300.0)
+        await player_car.car_damage(4.944)
+        await player_car.drive(ON_TRACK, 3, 0.6, 500.0, 975.3)
+        await player_car.car_damage(5.146)
+        await player_car.tyre_sets(FIRST_MEDIUM_IDX)
+        await player_car.car_damage(0.05)
+
+    with allure.step("5 laps classified, 975.3 m into lap 3"):
+        await player_car.manager.inject(player_car.packets.final_classification(
+            classified(position=1, num_laps=5), session_uid=player_car.session_uid))
+
+    new_stint = [] if player_car.track == TrackID.Monaco else [(FIRST_MEDIUM_IDX, [(2, 0.05)])]
+    assert player_car.stints() == [(FIRST_SOFT_IDX, [(0, 0.0), (1, 2.414), (2, 4.944)]), *new_stint]
+    assert player_car.in_progress_lap() == (3, [0.6, 500.0, 975.3])
+
 # ------------------------- RACES --------------------------------------------------------------------------------------
 
 @allure.story("Races")
