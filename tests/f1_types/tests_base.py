@@ -305,6 +305,30 @@ class TestF1RawValueEnum:
         # safeCast is the path callers actually use
         assert Shape.safeCast(50, Shape.UNKNOWN).raw_value == 50
 
+@allure.story("safeCastMultiple")
+@allure.title("safeCastMultiple matches safeCast per value: {enum_name}, {values}")
+@pytest.mark.parametrize("enum_name, values", [
+    ("Shape", [1, 2, 255, 1]),
+    ("Shape", [1, 50, 2, 60]),
+    ("Severity", [1, 99, 2]),
+    ("Shape", []),
+])
+def test_safe_cast_multiple_matches_safe_cast(enum_name: str, values: list) -> None:
+    """Lists of declared values, of declared and undeclared ones, and an empty one, on an enum that keeps raw values
+    (Shape) and one that doesn't (Severity).
+
+    Expected: the same members, raw values and plain ints as calling safeCast() on each value, in order."""
+    enum_cls = {"Shape": Shape, "Severity": Severity}[enum_name]
+    expected = [enum_cls.safeCast(value) for value in values]
+
+    cast = enum_cls.safeCastMultiple(values)
+
+    assert cast == expected
+    assert [type(value) for value in cast] == [type(value) for value in expected]
+    assert [getattr(value, "raw_value", value) for value in cast] == \
+        [getattr(value, "raw_value", value) for value in expected]
+
+
 @allure.story("Raw value enum: str values")
 class TestF1RawValueEnumStrValued:
     """The same contract on a str-valued enum, where the sentinel's type is str."""

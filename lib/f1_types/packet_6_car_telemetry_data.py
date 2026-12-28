@@ -209,7 +209,7 @@ class CarTelemetryData(F1SubPacketBase):
     def _cast_enums(self) -> None:
         """All enum and bool conversions in one place."""
         self.m_drs = bool(self.m_drs)
-        self.m_surfaceType = [CarTelemetryData.SurfaceType.safeCast(s) for s in self.m_surfaceType]
+        self.m_surfaceType = CarTelemetryData.SurfaceType.safeCastMultiple(self.m_surfaceType)
 
     def __str__(self) -> str:
         """

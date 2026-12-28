@@ -136,6 +136,26 @@ async def test_warning_and_penalty_on_one_frame(manager: InjectingTelemetryManag
                                                     (EntryType.TIME_PENALTY, 0, 3)]
         assert not changes(state, index=0)
 
+
+@allure.story("Count changes")
+@allure.title("A warning that changes type without changing the total is two entries ({track.name}, {packet_format})")
+async def test_corner_cutting_count_changes_alone(manager: InjectingTelemetryManager, packets: Packets,
+                                                  state: SessionState) -> None:
+    """Race. The player has 1 corner cutting warning and 1 other, then 2 corner cutting ones and the same total of 2.
+    No known recording has this; the sequence is built, because every other scenario changes the total too.
+
+    Expected: a corner cutting entry (1 to 2) and an other warning entry (1 to 0)."""
+    with allure.step("1 corner cutting warning and 1 other"):
+        await manager.inject(packets.lap(
+            car(0, lap=3, lap_distance=100.0, corner_cutting_warnings=1, total_warnings=2), session_uid=UID))
+    before = len(changes(state))
+    with allure.step("2 corner cutting warnings, same total"):
+        await manager.inject(packets.lap(
+            car(0, lap=3, lap_distance=200.0, corner_cutting_warnings=2, total_warnings=2), session_uid=UID))
+
+    with allure.step("One entry for each type"):
+        assert changes(state)[before:] == [(EntryType.CORNER_CUTTING_WARNING, 1, 2), (EntryType.OTHER_WARNING, 1, 0)]
+
 # ------------------------- MID-SESSION JOIN ---------------------------------------------------------------------------
 
 @allure.story("Joining mid-session")
