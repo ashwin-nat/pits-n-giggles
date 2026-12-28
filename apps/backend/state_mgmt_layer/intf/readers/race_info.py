@@ -24,7 +24,6 @@
 
 from typing import Any, Dict
 
-import lib.race_analyzer as RaceAnalyzer
 from apps.backend.state_mgmt_layer.session_state import SessionState
 
 from ..base import BaseAPI
@@ -46,22 +45,12 @@ class RaceInfoData(BaseAPI):
 
         self.m_session_state: SessionState = session_state
         self.m_rsp = self.m_session_state.getRaceInfo()
-        self._checkUpdateRecords()
+        self._addHistories()
         # Remove the classification-data key as it is not used by the frontend
         self.m_rsp.pop('classification-data', None)
 
-    def _checkUpdateRecords(self):
-        """
-        Checks the given JSON data for the presence of certain keys and updates the data if necessary.
-        """
-        if "records" not in self.m_rsp:
-            self.m_rsp["records"] = {}
-
-        if "fastest" not in self.m_rsp["records"]:
-            try:
-                self.m_rsp["records"]["fastest"] = RaceAnalyzer.getFastestTimesJson(self.m_rsp)
-            except ValueError:
-                self.m_rsp["records"]["fastest"] = None
+    def _addHistories(self) -> None:
+        """Add the position, tyre stint and speed trap data, once the session is known."""
 
         if self.m_session_state.m_session_info.is_valid:
             drivers_list_rsp = DriversListRsp(
