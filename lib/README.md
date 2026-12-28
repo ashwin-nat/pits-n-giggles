@@ -33,7 +33,6 @@ This directory contains shared code used across multiple apps in the Pits N Gigg
 | `table_differ.py` | Row-granularity diffing of table data for UI patching |
 | `button_debouncer.py` | Per-key time debounce (the launcher's HUD lock button) |
 | `event_counter.py` | Event counting utilities |
-| `custom_marker_tracker.py` | User-defined marker tracking |
 | `child_proc_mgmt.py` | Child process lifecycle management |
 | `save_to_disk.py` | Session data serialization and autosave |
 | `error_status.py` | Error state tracking |

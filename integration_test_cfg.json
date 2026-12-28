@@ -7,7 +7,6 @@
         "broker_router_port": 53836,
         "bind_address": "0.0.0.0",
         "udp_tyre_delta_action_code": null,
-        "udp_custom_action_code": null,
         "wdt_interval_sec": 30,
         "enable_pkt_ordering": true
     },

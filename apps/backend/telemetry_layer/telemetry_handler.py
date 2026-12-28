@@ -177,7 +177,6 @@ class F1TelemetryHandler:
 
         # Keyed by config field name, as udp-action-codes-change sends it. Every other code goes to the HUD
         self.m_udp_action_by_field: Dict[str, UdpAction] = {
-            "udp_custom_action_code": UdpAction("Custom Marker", self._processCustomMarkerCreate),
             "udp_tyre_delta_action_code": UdpAction("Tyre Delta", self._processTyreDeltaSound),
         }
         self.m_udp_action_code_by_field: Dict[str, Optional[int]] = {
@@ -1027,13 +1026,6 @@ class F1TelemetryHandler:
             self.m_subsystem.dealer.fire(str(PngSubsysId.WEB), "frontend-update",
                                          {"message-type": message_type, "message": message}),
             name=f"Frontend notify: {message_type}")
-
-    async def _processCustomMarkerCreate(self) -> None:
-        """Update the data structures with custom marker information
-        """
-
-        if custom_marker_obj := self.m_session_state_ref.getInsertCustomMarkerEntryObj():
-            self._notifyFrontend("custom-marker", custom_marker_obj.toJSON())
 
     async def _processTyreDeltaSound(self) -> None:
         """Send the tyre delta notification to the frontend."""

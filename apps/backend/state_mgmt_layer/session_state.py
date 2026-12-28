@@ -35,7 +35,6 @@ from apps.backend.state_mgmt_layer.external_api import handleExternalApiUpdate
 from apps.backend.state_mgmt_layer.session_info import SessionInfo
 from apps.backend.state_mgmt_layer.tyre_delta import TyreDeltaMessage
 from lib.config import CaptureSettings, LapAnalyzerSettings
-from lib.custom_marker_tracker import CustomMarkerEntry, CustomMarkersHistory
 from lib.f1_types import (MAX_DRIVERS, CarStatusData, F1Utils,
                           FinalClassificationData, LapData,
                           PacketCarDamageData, PacketCarSetupData,
@@ -101,7 +100,6 @@ class SessionState:
         'm_weather_aware_prediction',
         'm_tyre_wear_window_size',
         'm_power_filter_window_size',
-        'm_custom_markers_history',
         'm_first_session_update_received',
         'm_png_version',
         'm_pkt_fmt',
@@ -156,7 +154,6 @@ class SessionState:
         self.m_env_tel_rec: EnvironmentTelemetryRecorder[EnvironmentSnapshot] = \
             EnvironmentTelemetryRecorder(F1_ENVIRONMENT_SENSORS)
 
-        self.m_custom_markers_history = CustomMarkersHistory()
         self.m_connected_to_sim: bool = False
         self.m_in_menu: bool = True
 
@@ -188,7 +185,6 @@ class SessionState:
         self.m_fastest_s3_ms = None
         self.m_first_session_update_received = False
         self.m_session_info.clear()
-        self.m_custom_markers_history.clear()
         self.m_race_ctrl.clear()
         self.m_flashback_occurred = False
         self.m_env_tel_rec = EnvironmentTelemetryRecorder(F1_ENVIRONMENT_SENSORS)
@@ -834,7 +830,6 @@ class SessionState:
 
         # --- Mark race as completed and add any final annotations
         self.setRaceCompleted()
-        final_json["custom-markers"] = self.m_custom_markers_history.getJSONList()
 
         # Next, fastest lap and sector records
         final_json['records'] = {
@@ -1238,60 +1233,6 @@ class SessionState:
                 other_tyre_type=other_tyre_2_type,
                 delta=(other_tyre_2.m_lapDeltaTime / 1000)),
         ]
-
-    def getInsertCustomMarkerEntryObj(self) -> Optional[CustomMarkerEntry]:
-        """
-        Retrieves the custom marker entry object for the player.
-
-        Returns:
-            CustomMarkerEntry: The custom marker entry object for the player. None if any data points is not available
-        """
-        # Check if player data is available
-        if self.m_player_index is None:
-            self.m_logger.debug("Player index is None. Cannot generate player_recorded_event_str")
-            return None
-
-        if player_data := self._getObjectByIndex(self.m_player_index, create=False):
-            # CSV string - <track>,<event-type>,<lap-num>,<sector-num>
-            lap_num = player_data.m_lap_info.m_current_lap
-            sector = player_data.m_packet_copies.m_packet_lap_data.m_sector
-            curr_lap_time = F1Utils.millisecondsToMinutesSecondsMilliseconds(
-                player_data.m_packet_copies.m_packet_lap_data.m_currentLapTimeInMS)
-            curr_lap_dist = player_data.m_packet_copies.m_packet_lap_data.m_lapDistance
-
-            track = str(self.m_session_info.m_track)
-            event_type = str(self.m_session_info.m_session_type)
-            curr_lap_percent = (
-                f"{F1Utils.formatFloat(float(curr_lap_dist) / float(self.m_session_info.m_track_len) * 100.0)}%"
-                if curr_lap_dist is not None
-                else None
-            )
-
-        else:
-            lap_num = None
-            sector = None
-            curr_lap_time = None
-            curr_lap_dist = None
-
-            track = None
-            event_type = None
-            curr_lap_percent = None
-
-        mandatory_vars = [track, event_type, lap_num, sector, curr_lap_time, curr_lap_percent]
-        if any(var is None for var in mandatory_vars):
-            self.m_logger.warning("Unable to generate player_recorded_event_str")
-            return None
-
-        obj = CustomMarkerEntry(
-            track=track,
-            event_type=event_type,
-            lap=lap_num,
-            sector=sector,
-            curr_lap_time=curr_lap_time,
-            curr_lap_perc=curr_lap_percent
-        )
-        self.m_custom_markers_history.insert(obj)
-        return obj
 
     def getDriverInfoByPosition(self, position: int) -> Optional[DataPerDriver]:
         """
