@@ -246,10 +246,10 @@ class FinalClassificationData(F1SubPacketBase):
         self.m_tyreStintsActual = self.m_tyreStintsActual[:self.m_numTyreStints]
         self.m_tyreStintsVisual = self.m_tyreStintsVisual[:self.m_numTyreStints]
         self.m_tyreStintsEndLaps = self.m_tyreStintsEndLaps[:self.m_numTyreStints]
-        self.m_tyreStintsActual: List[ActualTyreCompound] = [
-            ActualTyreCompound.safeCast(compound) for compound in self.m_tyreStintsActual]
-        self.m_tyreStintsVisual: List[VisualTyreCompound] = [
-            VisualTyreCompound.safeCast(compound) for compound in self.m_tyreStintsVisual]
+        self.m_tyreStintsActual: List[ActualTyreCompound] = ActualTyreCompound.safeCastMultiple(
+            self.m_tyreStintsActual)
+        self.m_tyreStintsVisual: List[VisualTyreCompound] = VisualTyreCompound.safeCastMultiple(
+            self.m_tyreStintsVisual)
 
     def __str__(self):
         """

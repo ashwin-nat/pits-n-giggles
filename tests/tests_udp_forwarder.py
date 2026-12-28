@@ -25,6 +25,7 @@ import asyncio
 import os
 import random
 import sys
+from typing import List
 from unittest.mock import AsyncMock, MagicMock, patch
 
 # Add the parent directory to the Python path
@@ -32,10 +33,12 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from tests_base import F1TelemetryUnitTestsBase
 
+from apps.backend.telemetry_layer import telemetry_forwarder
 from lib.packet_forwarder import AsyncUDPForwarder, AsyncUDPTransport
 
+import allure
 import pytest
-pytestmark = pytest.mark.serial
+pytestmark = [pytest.mark.serial, allure.epic("Telemetry manager"), allure.feature("UDP forwarding")]
 
 # ----------------------------------------------------------------------------------------------------------------------
 
@@ -293,3 +296,87 @@ class TestAsyncUDPForwarderRaceHandling(F1TelemetryUnitTestsBase):
                 forwarder.close()
 
         asyncio.run(async_test())
+
+# ------------------------- FORWARDING TASK ----------------------------------------------------------------------------
+
+class RecordingForwarder:
+    """Stands in for AsyncUDPForwarder: keeps what it is asked to send."""
+
+    def __init__(self, *_args) -> None:
+        self.sent: List[bytes] = []
+        self.closed = False
+
+    async def forward(self, data: bytes) -> None:
+        """Record the packet."""
+        self.sent.append(data)
+
+    def close(self) -> None:
+        """Record the close."""
+        self.closed = True
+
+
+class ForwardingRun:
+    """setupForwarder()'s tasks, running on a RecordingForwarder."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(telemetry_forwarder, "AsyncUDPForwarder", RecordingForwarder)
+        self.queue: asyncio.Queue = asyncio.Queue()
+        self.shutdown_event = asyncio.Event()
+        self.tasks: List[asyncio.Task] = []
+        self.forwarder = telemetry_forwarder.setupForwarder(
+            [], self.queue, lambda coro, name=None: self.tasks.append(asyncio.create_task(coro, name=name)),
+            self.shutdown_event, MagicMock())
+
+    async def finished(self) -> None:
+        """Wait for every task to end by itself."""
+        await asyncio.wait_for(asyncio.gather(*self.tasks), timeout=5)
+
+
+@allure.story("Forwarding task")
+@allure.title("Queued packets are forwarded in order")
+async def test_forwarding_task_sends_packets_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Three packets are queued, the task goes idle, then a fourth is queued.
+
+    Expected: all four are sent, in order, and the forwarder stays open."""
+    run = ForwardingRun(monkeypatch)
+    for packet in (b"1", b"2", b"3"):
+        run.queue.put_nowait(packet)
+    await asyncio.sleep(0.01)
+    run.queue.put_nowait(b"4")
+    await asyncio.sleep(0.01)
+
+    assert run.forwarder.sent == [b"1", b"2", b"3", b"4"]
+    assert not run.forwarder.closed
+    run.shutdown_event.set()
+    await run.finished()
+
+
+@allure.story("Forwarding task")
+@allure.title("Shutdown ends the task while it waits on an empty queue")
+async def test_forwarding_task_stops_when_idle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The task is waiting for a packet, none arrives, and shutdown is requested.
+
+    Expected: every task ends, the forwarder is closed, and nothing is sent."""
+    run = ForwardingRun(monkeypatch)
+    await asyncio.sleep(0.01)
+    run.shutdown_event.set()
+    await run.finished()
+
+    assert run.forwarder.closed
+    assert run.forwarder.sent == []
+
+
+@allure.story("Forwarding task")
+@allure.title("Packets still queued at shutdown are not sent")
+async def test_forwarding_task_drops_the_backlog_at_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Shutdown is requested with packets already queued, before the task has run.
+
+    Expected: every task ends, the forwarder is closed, and nothing is sent."""
+    run = ForwardingRun(monkeypatch)
+    for packet in (b"1", b"2"):
+        run.queue.put_nowait(packet)
+    run.shutdown_event.set()
+    await run.finished()
+
+    assert run.forwarder.closed
+    assert run.forwarder.sent == []

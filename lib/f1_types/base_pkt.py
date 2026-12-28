@@ -25,8 +25,8 @@
 from abc import abstractmethod
 from enum import Enum
 from functools import total_ordering
-from typing import (Any, ClassVar, Dict, List, Optional, Tuple, Type, TypeVar,
-                    Union, overload)
+from typing import (Any, ClassVar, Dict, List, Optional, Sequence, Tuple, Type,
+                    TypeVar, Union, overload)
 
 from .errors import PacketCountValidationError, PacketParsingError
 from .header import F1PacketType, PacketHeader
@@ -98,6 +98,23 @@ class F1BaseEnum(Enum):
             return cls(value)
         except ValueError:
             return default if default is not None else value
+
+    @classmethod
+    def safeCastMultiple(cls: Type[T_Enum], values: Sequence[Union[int, T_Enum]]) -> List[Union[T_Enum, int]]:
+        """
+        safeCast() each value. Faster than calling safeCast() in a loop.
+
+        Args:
+            values (Sequence[int]): The values to cast.
+
+        Returns:
+            List[Union[F1BaseEnum, int]]: What safeCast() returns for each value, in order.
+        """
+        members = cls._value2member_map_
+        try:
+            return [members[value] for value in values]
+        except (KeyError, TypeError):
+            return [cls.safeCast(value) for value in values]
 
     def __str__(self):
         """Return the string representation of this object
@@ -176,9 +193,13 @@ class F1RawValueEnum(F1BaseEnum):
 
     Note:
         Derived Enums must declare UNDECLARED (or, for older ones, UNKNOWN).
-        Compare members with `==`, never with `is`: two unknowns are equal but
-        are not the same object.
+        Compare with the sentinel using `==`, never `is`: two unknowns are equal but
+        are not the same object. `is` is safe for the other declared members.
     """
+
+    def __init__(self, *_args: Any) -> None:
+        """Cache the hash: set and dict lookups hash members several times per car per frame."""
+        self._cached_hash: int = hash((self.__class__, self._value_))
 
     @classmethod
     def _sentinel(cls) -> "F1RawValueEnum":
@@ -211,16 +232,16 @@ class F1RawValueEnum(F1BaseEnum):
         if isinstance(value, bool) or not isinstance(value, type(sentinel._value_)):
             return None
 
-        # Pseudo-members are deliberately not interned into the enum's member table, so
-        # that the table stays exactly as declared no matter what arrives on the wire.
-        # Members are compared with `==` and never with `is`, so a fresh instance per
-        # lookup is indistinguishable from a cached one
+        # Deliberately not added to the enum's member table, so the table stays exactly
+        # as declared no matter what arrives on the wire
         pseudo = object.__new__(cls)
         # Indistinguishable from the sentinel...
         pseudo._value_ = sentinel._value_
         pseudo._name_ = sentinel._name_
         # ...except that it remembers what came off the wire
         pseudo._raw_value_ = value
+        # object.__new__() skips __init__()
+        pseudo._cached_hash = hash(sentinel)
         return pseudo
 
     @classmethod
@@ -271,7 +292,7 @@ class F1RawValueEnum(F1BaseEnum):
 
     def __hash__(self) -> int:
         """Hash by enum value, so unknowns key identically to UNKNOWN."""
-        return hash((self.__class__, self._value_))
+        return self._cached_hash
 
 class F1PacketBase:
     """
