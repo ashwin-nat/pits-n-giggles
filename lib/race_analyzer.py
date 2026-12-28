@@ -50,7 +50,8 @@ def _getFastestTimesDict(json_data: Dict[str, Any], best_time_lap_num_key: str,
         - best_time_key: The key to access the best lap time in the session history
 
     Returns:
-        A dictionary with keys 'driver-index', 'lap-number', and 'time' representing the fastest lap details
+        A dictionary with keys 'driver-index', 'driver-name', 'team-id', 'lap-number' and 'time' for the fastest
+            lap/sector, or None if no driver with public telemetry has session history
     """
 
     fastest_dict = {
@@ -97,7 +98,7 @@ def _getFastestTimeStr(value : Optional[int]) -> Optional[str]:
         - value: The value to convert
 
     Returns:
-        A string in minutes:seconds.milliseconds format
+        A string in minutes:seconds.milliseconds format, or None if the value is None
     """
 
     return None if value is None else F1Utils.getLapTimeStr(value)
