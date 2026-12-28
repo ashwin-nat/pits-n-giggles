@@ -39,7 +39,6 @@ class RaceStatsModalPopulator {
         // Array of tabs with ID and label
         const tabs = [
             { id: 'lap-time-records', label: 'Lap Time Records' },
-            { id: 'custom-markers', label: 'Custom Markers' },
             { id: 'position-history', label: 'Position History' },
             { id: 'tyre-stint-history', label: 'Tyre Stint History' },
             { id: 'speed-trap-records', label: 'Speed Trap Records' },
@@ -79,7 +78,6 @@ class RaceStatsModalPopulator {
         // Array of tabs with ID and method to populate content
         const tabs = [
             { id: 'lap-time-records', method: this.populateLapTimeRecordsTab },
-            { id: 'custom-markers', method: this.populateCustomMarkersTab },
             { id: 'position-history', method: this.populatePositionHistoryTab },
             { id: 'tyre-stint-history', method: this.populateTyreStintHistoryTab },
             { id: 'speed-trap-records', method: this.populateSpeedTrapRecordsTab },
@@ -110,70 +108,6 @@ class RaceStatsModalPopulator {
         const containerDiv = document.createElement('div');
         const records = new F1LapSectorRecords(containerDiv);
         records.update(this.data["records"]["fastest"]);
-        tabPane.appendChild(containerDiv);
-    }
-
-    populateCustomMarkersTab(tabPane) {
-
-        const containerDiv = document.createElement('div');
-        containerDiv.className = 'd-flex table-responsive';
-
-        const table = document.createElement('table');
-        table.className = this.tableClassNames;
-
-        // Create table header
-        const thead = document.createElement('thead');
-        const headerRow = document.createElement('tr');
-        const headers = [
-            'Index',
-            'Event',
-            'Track',
-            'Sector',
-            'Lap',
-            'Lap Time',
-            'Lap Percent',
-        ];
-
-        headers.forEach(headerText => {
-            const th = document.createElement('th');
-            th.textContent = headerText;
-            headerRow.appendChild(th);
-        });
-
-        thead.appendChild(headerRow);
-        table.appendChild(thead);
-
-        // Create table body
-        const customMarkersTableBody = document.createElement('tbody');
-        if ("custom-markers" in this.data && this.data["custom-markers"].length > 0) {
-
-            this.data["custom-markers"].forEach(function (marker, index) {
-                const row = customMarkersTableBody.insertRow();
-                const cells = [
-                    index + 1,
-                    marker["event-type"],
-                    marker["track"],
-                    marker["sector"],
-                    marker["lap"],
-                    marker["curr-lap-time"],
-                    marker["curr-lap-percentage"]
-                ];
-                cells.forEach(cellValue => {
-                    const cell = row.insertCell();
-                    cell.textContent = cellValue;
-                });
-            });
-
-        } else {
-            const row = customMarkersTableBody.insertRow();
-            const td = document.createElement('td');
-            td.colSpan = 7;
-            td.textContent = 'Custom Markers data not available';
-            row.appendChild(td);
-        }
-
-        table.appendChild(customMarkersTableBody);
-        containerDiv.appendChild(table);
         tabPane.appendChild(containerDiv);
     }
 
