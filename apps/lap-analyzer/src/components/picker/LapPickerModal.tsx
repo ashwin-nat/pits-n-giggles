@@ -282,6 +282,7 @@ export function LapPickerModal({ slot, trackId, onClose }: LapPickerModalProps) 
                       {lap.tyreCompound}
                       {lap.lapNumber === 1 && session?.type === "Race" && <span className="text-tone-500">Start</span>}
                       {(lap.pitInLap || lap.pitOutLap) && <span className="text-tone-500">Pit</span>}
+                      {lap.overtakeActive && <span className="text-tone-500">Overtake</span>}
                       {!lap.valid && <span className="text-behind">Invalid</span>}
                       {partial && <span className="text-amber-400">Partly recorded</span>}
                     </span>

@@ -206,11 +206,11 @@ async def render_save_viewer_index(server: "WebServer") -> Any:
 def define_save_viewer_routes(server: "WebServer") -> None:
     """Define routes serving the React save-viewer SPA under /save-viewer/*."""
 
-    @server.http_route('/save-viewer/')
+    @server.http_route_compressed('/save-viewer/')
     async def saveViewerIndex():
         return await render_save_viewer_index(server)
 
-    @server.http_route('/save-viewer/<path:path>')
+    @server.http_route_compressed('/save-viewer/<path:path>')
     async def saveViewerStatic(path: str):
         # Serve real static assets directly; fall back to index.html for any
         # unknown path so the client-side (React) router can resolve it.

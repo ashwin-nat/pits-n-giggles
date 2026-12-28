@@ -47,6 +47,7 @@ class LapInfo:
         m_last_lap_ms (Optional[int]): The time taken for the last lap in milliseconds.
         m_last_lap_obj (Optional[LapHistoryData]): Object containing details about the last lap.
         m_current_lap (Optional[int]): The current lap number the driver is on.
+        m_skipped_to_lap (Optional[int]): The lap the sim last moved the car to without it crossing the line.
         m_delta_to_car_in_front (Optional[int]): Time difference to the car in front in milliseconds.
         m_delta_to_leader (Optional[int]): Time difference to the race leader in milliseconds.
         m_top_speed_kmph_this_lap (Optional[int]): The top speed achieved during the current lap in km/h.
@@ -76,6 +77,7 @@ class LapInfo:
     m_last_lap_ms: Optional[int] = None
     m_last_lap_obj: Optional[LapHistoryData] = None
     m_current_lap: Optional[int] = None
+    m_skipped_to_lap: Optional[int] = None
     m_delta_to_car_in_front: Optional[int] = None
     m_delta_to_leader: Optional[int] = None
     m_top_speed_kmph_this_lap: Optional[int] = None

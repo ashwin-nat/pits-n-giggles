@@ -155,7 +155,7 @@ async def test_overtakes_in_one_frame_are_all_recorded(manager: InjectingTelemet
     """Practice, quali or race. Three OVTK events on one overall frame: car 1 passes car 0, car 2 passes car 1, and
     car 3 passes car 2.
 
-    Expected: none is dropped. All three are in the overtakes history and in race control."""
+    Expected: none is dropped. All three are in race control, in order."""
     await start(manager, packets, session)
     burst_frame = next_overall_frame(manager)
     for overtaker in (1, 2, 3):
@@ -164,7 +164,5 @@ async def test_overtakes_in_one_frame_are_all_recorded(manager: InjectingTelemet
                                            session_uid=UID, overall_frame=burst_frame))
 
     assert gate_drops(manager) == {}
-    assert [(record.m_overtaking_driver_name, record.m_overtaken_driver_name)
-            for record in state.m_overtakes_history.m_overtakes_history] == \
-        [("Alpha", "Player"), ("Bravo", "Alpha"), ("Charlie", "Bravo")]
-    assert sum(msg.message_type == MessageType.OVERTAKE for msg in state.m_race_ctrl.messages) == 3
+    assert [msg.involved_drivers for msg in state.m_race_ctrl.messages if msg.message_type == MessageType.OVERTAKE] == \
+        [[1, 0], [2, 1], [3, 2]]

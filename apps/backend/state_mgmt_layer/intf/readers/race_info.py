@@ -24,7 +24,6 @@
 
 from typing import Any, Dict
 
-import lib.race_analyzer as RaceAnalyzer
 from apps.backend.state_mgmt_layer.session_state import SessionState
 
 from ..base import BaseAPI
@@ -46,47 +45,13 @@ class RaceInfoData(BaseAPI):
 
         self.m_session_state: SessionState = session_state
         self.m_rsp = self.m_session_state.getRaceInfo()
-        self._checkUpdateRecords()
+        self._addHistories()
         # Remove the classification-data key as it is not used by the frontend
         self.m_rsp.pop('classification-data', None)
 
-    def _checkUpdateRecords(self):
-        """
-        Checks the given JSON data for the presence of certain keys and updates the data if necessary.
-        """
-        if "records" not in self.m_rsp:
-            self.m_rsp["records"] = {}
+    def _addHistories(self) -> None:
+        """Add the position, tyre stint and speed trap data, once the session is known."""
 
-        if "fastest" not in self.m_rsp["records"]:
-            try:
-                self.m_rsp["records"]["fastest"] = RaceAnalyzer.getFastestTimesJson(self.m_rsp)
-            except ValueError:
-                self.m_rsp["records"]["fastest"] = None
-
-        if "tyre-stats" not in self.m_rsp["records"]:
-            self.m_rsp["records"]["tyre-stats"] = RaceAnalyzer.getTyreStintRecordsDict(self.m_rsp)
-
-        should_recompute_overtakes = False
-        if "overtakes" not in self.m_rsp:
-            self.m_rsp["overtakes"] = {
-                "records" : []
-            }
-            should_recompute_overtakes = True
-
-        expected_keys = [
-            "number-of-overtakes",
-            "number-of-times-overtaken",
-            "most-heated-rivalries"
-        ]
-        for key in expected_keys:
-            if key not in self.m_rsp["overtakes"]:
-                should_recompute_overtakes = True
-
-        if should_recompute_overtakes:
-            _, overtake_records = self.m_session_state.getOvertakeJSON()
-            self.m_rsp["overtakes"] = self.m_rsp["overtakes"] | overtake_records
-
-        self.m_rsp["custom-markers"] = self.m_session_state.m_custom_markers_history.getJSONList()
         if self.m_session_state.m_session_info.is_valid:
             drivers_list_rsp = DriversListRsp(
                 session_state=self.m_session_state,

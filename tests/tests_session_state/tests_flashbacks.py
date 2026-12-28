@@ -32,12 +32,13 @@ import allure
 import pytest
 
 from apps.backend.state_mgmt_layer import SessionState
-from lib.f1_types import SessionType24, TrackID
+from lib.f1_types import PacketEventData, SessionType24, TrackID
 from lib.f1_types.packet_2_lap_data import LapData
 
-from .harness import (FLYING, FP, GARAGE, IN_LAP, LAP_TRACK_LENGTHS, ON_TRACK,
-                      OUT_LAP, QUALI, RACE, TT, InjectingTelemetryManager,
-                      PlayerCar, racing_status, title, unannounced_rewind)
+from .harness import (ALL_SESSIONS, FLYING, FP, GARAGE, IN_LAP,
+                      LAP_TRACK_LENGTHS, ON_TRACK, OUT_LAP, QUALI, RACE,
+                      InjectingTelemetryManager, PlayerCar, racing_status,
+                      title, unannounced_rewind)
 from .packet_helpers import (ALL_FORMATS, Packets, ai, car, fuel_and_ers,
                              player)
 
@@ -51,12 +52,13 @@ pytestmark = [allure.feature("Flashbacks"),
 # ------------------------- WITHIN A LAP -------------------------------------------------------------------------------
 
 @allure.story("Within a lap")
-@pytest.mark.parametrize("session", [FP, QUALI, RACE])
+@pytest.mark.parametrize("session", ALL_SESSIONS)
 @title("A flashback within a lap cuts the recording at the landing point")
 async def test_flashback_within_a_lap_truncates_at_the_landing_point(
         player_car: PlayerCar, session: SessionType24) -> None:
-    """Practice, quali or race. Lap 1 is recorded up to 4511 m, then a flashback lands at 4154.3 m on the same lap, on
-    an earlier frame. The sim resumes about 154 m past its own target, so the landing is past samples it rewound over.
+    """Practice, quali, race or time trial. Lap 1 is recorded up to 4511 m, then a flashback lands at 4154.3 m on
+    the same lap, on an earlier frame. The sim resumes about 154 m past its own target, so the landing is past samples
+    it rewound over.
 
     Expected: the recorder and the delta manager keep the samples below 4154.3 m, plus the landing sample. The lap
     carries on from there with no hole before the landing point."""
@@ -70,22 +72,6 @@ async def test_flashback_within_a_lap_truncates_at_the_landing_point(
     await player_car.drive(timed, 1, 4300.0, 5800.0)
     await player_car.drive(timed, 2, 0.6)
     assert player_car.completed_laps() == {1: [0.6, 1500.0, 3000.0, 4000.0, 4154.3, 4300.0, 5800.0]}
-
-
-@allure.story("Within a lap")
-@pytest.mark.parametrize("session", [TT])
-@title("A time trial flashback rolls back the recording and leaves the delta alone")
-async def test_time_trial_flashback_skips_the_delta(player_car: PlayerCar, session: SessionType24) -> None:
-    """Time trial. Lap 1 is recorded up to 4511 m, then a flashback lands at 4154.3 m on the same lap.
-
-    Expected: the recorder rolls back to the landing point. The delta manager isn't used in time trial, and the
-    flashback doesn't start using it."""
-    await player_car.session(session)
-    await player_car.drive(FLYING, 1, 0.6, 1500.0, 3000.0, 4000.0, 4300.0, 4511.0)
-    await player_car.flashback(FLYING, 1, 4154.3)
-
-    assert player_car.in_progress_lap() == (1, [0.6, 1500.0, 3000.0, 4000.0, 4154.3])
-    assert player_car.delta_laps() == {}
 
 
 class CarFrame(NamedTuple):
@@ -213,10 +199,9 @@ async def test_race_flashback_over_the_line_redoes_the_lap(player_car: PlayerCar
     await player_car.drive(timed, 1, 0.6, 2900.0, 5800.0)
     await player_car.drive(timed, 2, 0.6, 2900.0, 5700.0, 5800.0)
     await player_car.drive(timed, 3, 0.6, 100.0, 300.0)
-    first_lap_2_snapshot = player_car.driver.m_per_lap_snapshots[2]
 
     await player_car.flashback(timed, 2, 5750.0)
-    assert 2 not in player_car.driver.m_per_lap_snapshots and 1 in player_car.driver.m_per_lap_snapshots
+    assert player_car.snapshot_laps() == {1}
     assert player_car.delta_laps() == {1: [0.6, 2900.0, 5800.0], 2: [0.6, 2900.0, 5700.0, 5750.0]}
     assert player_car.completed_laps() == {1: [0.6, 2900.0, 5800.0]}
     assert player_car.in_progress_lap() == (2, [0.6, 2900.0, 5700.0, 5750.0])
@@ -227,8 +212,7 @@ async def test_race_flashback_over_the_line_redoes_the_lap(player_car: PlayerCar
     assert player_car.completed_laps() == {1: [0.6, 2900.0, 5800.0],
                                     2: [0.6, 2900.0, 5700.0, 5750.0, 5800.0],
                                     3: [0.6, 2900.0, 5800.0]}
-    assert player_car.driver.m_per_lap_snapshots[2] is not first_lap_2_snapshot
-    assert 3 in player_car.driver.m_per_lap_snapshots
+    assert player_car.snapshot_laps() == {1, 2, 3}
 
 # ------------------------- ONTO THE OUT LAP ---------------------------------------------------------------------------
 
@@ -394,7 +378,7 @@ async def test_lap_count_back_more_than_a_lap_keeps_the_history(manager: Injecti
 
     driver = state.m_driver_data[AI]
     assert _ai_recording(state)[0] == completed
-    assert {1, 2, 3} <= set(driver.m_per_lap_snapshots)
+    assert all(driver.getLapSnapshot(lap) for lap in (1, 2, 3))
     assert driver.m_lap_info.m_current_lap == back_to
 
 
@@ -419,3 +403,81 @@ async def test_unannounced_rewind_from_an_out_lap_is_not_a_lap_start(
         await unannounced_rewind(manager, packets, car(AI, lap=2, lap_distance=1500.0, status=FLYING), UID)
 
     assert _ai_recording(state)[1] == (2, [0.5, 1000.0, 1500.0])
+
+# ------------------------- SESSION TELEMETRY --------------------------------------------------------------------------
+
+async def inject_session_temp(manager: InjectingTelemetryManager, packets: Packets, frame: int, overall_frame: int,
+                              track_temp: int) -> None:
+    """A Silverstone race SESSION packet on frame and overall_frame, with track_temp."""
+    await manager.inject(packets.session(
+        session_uid=UID, session_type=RACE.name, track=TrackID.Silverstone, total_laps=5,
+        track_length=LAP_TRACK_LENGTHS[TrackID.Silverstone], track_temp=track_temp, frame=frame,
+        overall_frame=overall_frame))
+
+
+async def inject_flashback(manager: InjectingTelemetryManager, packets: Packets, frame: int, overall_frame: int,
+                           target: int) -> None:
+    """A FLBK event on frame and overall_frame, going back to frame target."""
+    await manager.inject(packets.event(PacketEventData.EventPacketType.FLASHBACK,
+                                       PacketEventData.Flashback.from_values(frame_identifier=target),
+                                       session_uid=UID, frame=frame, overall_frame=overall_frame))
+
+
+async def inject_landing(manager: InjectingTelemetryManager, packets: Packets, frame: int, overall_frame: int) -> None:
+    """The first packet where a rewind lands: an empty LAP_DATA on frame and overall_frame."""
+    await manager.inject(packets.lap(session_uid=UID, frame=frame, overall_frame=overall_frame))
+
+
+@allure.story("Environment telemetry")
+@pytest.mark.parametrize("event", ["a FLBK event", "no event"])
+@pytest.mark.parametrize("overall_ahead_by", [0, 293], ids=["first flashback", "after an earlier flashback"])
+@allure.title("A rewind with {event} drops the environment samples it undid, the overall frame {overall_ahead_by} "
+              "ahead ({packet_format})")
+async def test_rewind_drops_undone_environment_samples(manager: InjectingTelemetryManager, packets: Packets,
+                                                   state: SessionState, event: str, overall_ahead_by: int) -> None:
+    """Race with a SESSION packet every 30 frames from frame 100, the track cooling a degree at each. The game goes
+    back to frame 140, with a FLBK on frame 200 or with no event at all, as f1_26_sp_career_fp_singapore does at
+    overall frame 42594. It lands with a LAP_DATA on frame 140, and the next SESSION packet is on frame 170. The
+    game's frame goes back and its overall frame doesn't, so after an earlier flashback the overall frame is ahead:
+    by 293 frames after the first flashback in f1_26_sp_baku_flashbacks. Constructed, not captured.
+
+    Expected: the samples on frames 160 and 190, which the rewind undid, are dropped. The rest are kept, at their
+    overall frames."""
+    ahead = overall_ahead_by
+    for frame, track_temp in ((100, 33), (130, 32), (160, 31), (190, 30)):
+        await inject_session_temp(manager, packets, frame, frame + ahead, track_temp)
+    if event == "a FLBK event":
+        await inject_flashback(manager, packets, 200, 200 + ahead, target=140)
+    await inject_landing(manager, packets, 140, 201 + ahead)
+    await inject_session_temp(manager, packets, 170, 230 + ahead, 31)
+
+    recorded = state.m_env_tel_rec.export().telemetry
+    assert recorded["frame_id"].tolist() == [100 + ahead, 130 + ahead, 230 + ahead]
+    assert recorded["track_temp"].tolist() == [33, 32, 31]
+
+
+@allure.story("Environment telemetry")
+@allure.title("A flashback past an earlier one's landing drops both abandoned stretches ({packet_format})")
+async def test_chained_flashbacks_drop_both_abandoned_stretches(manager: InjectingTelemetryManager, packets: Packets,
+                                                                 state: SessionState) -> None:
+    """Race with a SESSION packet every 10 frames, the track temperature equal to the frame. Frames 0 to 100 are
+    driven on overall frames 0 to 100. A FLBK on frame 100 goes back to frame 50, landing with a LAP_DATA on overall
+    frame 101, and frames 60 to 80 are driven on overall frames 111 to 131. A FLBK on frame 80 goes back to frame 40,
+    past the first landing, landing on overall frame 132, and the next SESSION packet is on frame 45, overall frame
+    136. Back-to-back flashbacks as in f1_26_sp_baku_flashbacks, constructed.
+
+    Expected: frames 0 to 30 and the sample on frame 45 are kept. Frames 40 to 100 of the first timeline and 60 to 80
+    of the second are dropped: the landing frame's own old sample goes too."""
+    for frame in range(0, 101, 10):
+        await inject_session_temp(manager, packets, frame, frame, frame)
+    await inject_flashback(manager, packets, 100, 100, target=50)
+    await inject_landing(manager, packets, 50, 101)
+    for frame in (60, 70, 80):
+        await inject_session_temp(manager, packets, frame, frame + 51, frame)
+    await inject_flashback(manager, packets, 80, 131, target=40)
+    await inject_landing(manager, packets, 40, 132)
+    await inject_session_temp(manager, packets, 45, 136, 45)
+
+    recorded = state.m_env_tel_rec.export().telemetry
+    assert recorded["frame_id"].tolist() == [0, 10, 20, 30, 136]
+    assert recorded["track_temp"].tolist() == [0, 10, 20, 30, 45]

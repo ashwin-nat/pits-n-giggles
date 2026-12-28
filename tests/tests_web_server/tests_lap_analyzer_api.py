@@ -151,6 +151,7 @@ def test_lap_to_api_completed_lap():
         'lapNumber': 12, 'lapTime': 75340, 'valid': True, 'tyreCompound': "Soft",
         'tyreLaps': 5, 'pitInLap': False, 'pitOutLap': False, 'ersHarvestLimitJ': 4_000_000.0, 'isGood': True,
         'sampleCount': 100, 'startDistanceM': None, 'endDistanceM': None, 'maxGapM': None, 'standingStart': None,
+        'overtakeActive': None,
         'complete': False, 'incompleteReason': "not recorded past the line",
         'sectorEndsMs': None,
     }
@@ -232,12 +233,12 @@ def test_lap_to_api_reports_sector_ends():
 @allure.story("Lap mapping")
 @allure.title("An untimed out lap maps to lapTime None and is incomplete for having no time")
 def test_lap_to_api_out_lap_no_time():
-    """Map an invalid out lap with no lap time with lap_to_api().
+    """Map an invalid, fully recorded out lap with no lap time with lap_to_api().
 
     Expected: lapTime None, valid False, and incompleteReason "no lap time"."""
     lap = LapRow(lap_number=1, lap_time_ms=None, valid=False, tyre_compound="Medium",
                  tyre_laps=1, pit_in_lap=False, pit_out_lap=True, ers_harvest_limit_j=None,
-                 num_points=50, is_good=False)
+                 num_points=50, is_good=False, start_distance_m=1.0, end_distance_m=4998.0, max_gap_m=9.0)
     result = lap_to_api(lap, 5000.0, is_race=False)
     assert result['lapTime'] is None
     assert result['incompleteReason'] == "no lap time"

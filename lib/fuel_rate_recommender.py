@@ -30,12 +30,14 @@ class FuelRemainingPerLap:
         m_fuel_usage (float): Fuel usage.
         m_is_racing_lap (bool, optional): Indicates if the lap is a racing lap. Defaults to True.
         m_desc (Optional[str], optional): Description. Defaults to None.
+        m_fuel_at_start (Optional[float]): Fuel in kg when the lap started. None means the previous lap's end.
     """
     def __init__(self,
         lap_number: int,
         fuel_remaining: float,
         is_racing_lap: bool = True,
-        desc: Optional[str] = None) -> None:
+        desc: Optional[str] = None,
+        fuel_at_start: Optional[float] = None) -> None:
         """
         Initialize a FuelUsagePerLap object.
 
@@ -44,12 +46,15 @@ class FuelRemainingPerLap:
             fuel_remaining (float): Fuel remaining in tank in kg.
             is_racing_lap (bool, optional): Indicates if the lap is a racing lap. Defaults to True.
             desc (Optional[str], optional): Description. Defaults to None.
+            fuel_at_start (Optional[float], optional): Fuel in kg when the lap started, if it didn't start with the
+                previous lap's end (a practice lap after a garage visit). Defaults to None.
         """
 
         self.m_lap_number: int = lap_number
         self.m_fuel_remaining: float = fuel_remaining
         self.m_is_racing_lap: bool = is_racing_lap
         self.m_desc: Optional[str] = desc
+        self.m_fuel_at_start: Optional[float] = fuel_at_start
 
     def toJSON(self) -> Dict[str, Any]:
         """Convert the object to JSON format.
@@ -61,7 +66,8 @@ class FuelRemainingPerLap:
             "lap-number": self.m_lap_number,
             "fuel-usage": self.m_fuel_remaining,
             "is-racing-lap": self.m_is_racing_lap,
-            "desc": self.m_desc
+            "desc": self.m_desc,
+            "fuel-at-start": self.m_fuel_at_start,
         }
 
     def __str__(self) -> str:
@@ -109,7 +115,8 @@ class FuelRateRecommender:
 
         self._recompute()
 
-    def add(self, fuel_remaining: float, lap_number: int, is_racing_lap: bool = True, desc: Optional[str] = None) -> None:
+    def add(self, fuel_remaining: float, lap_number: int, is_racing_lap: bool = True, desc: Optional[str] = None,
+            fuel_at_start: Optional[float] = None) -> None:
         """Add a new fuel remaining per lap
 
         Args:
@@ -117,9 +124,11 @@ class FuelRateRecommender:
             lap_number (int): Lap number
             is_racing_lap (bool, optional): Indicates if the lap is a racing lap. Defaults to True.
             desc (Optional[str], optional): Description. Defaults to None.
+            fuel_at_start (Optional[float], optional): Fuel in kg when the lap started. Defaults to None, the
+                previous lap's end.
         """
         self.m_fuel_remaining_history.append(
-            FuelRemainingPerLap(lap_number, fuel_remaining, is_racing_lap, desc)
+            FuelRemainingPerLap(lap_number, fuel_remaining, is_racing_lap, desc, fuel_at_start)
         )
         self._recompute()
 
@@ -253,8 +262,7 @@ class FuelRateRecommender:
         for prev_lap, curr_lap in zip(racing_laps, racing_laps[1:]):
             # Only consider consecutive laps (handles discontinuities like safety car periods)
             if curr_lap.m_lap_number == prev_lap.m_lap_number + 1:
-                # Calculate fuel used between these two consecutive laps
-                lap_fuel_used = prev_lap.m_fuel_remaining - curr_lap.m_fuel_remaining
+                lap_fuel_used = self._lap_fuel_used(prev_lap, curr_lap)
                 total_fuel_used += lap_fuel_used
                 valid_pair_count += 1
 
@@ -265,8 +273,13 @@ class FuelRateRecommender:
     def _compute_last_lap_fuel_usage(self) -> None:
         """Compute fuel used in the last lap"""
         if len(self.m_fuel_remaining_history) >= 2:
-            self.m_fuel_used_last_lap = (self.m_fuel_remaining_history[-2].m_fuel_remaining -
-                                         self.m_fuel_remaining_history[-1].m_fuel_remaining)
+            self.m_fuel_used_last_lap = self._lap_fuel_used(self.m_fuel_remaining_history[-2],
+                                                            self.m_fuel_remaining_history[-1])
+
+    def _lap_fuel_used(self, prev_lap: FuelRemainingPerLap, curr_lap: FuelRemainingPerLap) -> float:
+        """Fuel curr_lap used: from its own start if known, else from prev_lap's end"""
+        start = prev_lap.m_fuel_remaining if curr_lap.m_fuel_at_start is None else curr_lap.m_fuel_at_start
+        return start - curr_lap.m_fuel_remaining
 
     def _compute_target_values(self, current_fuel: float, laps_left: int) -> None:
         """Compute target fuel rate and related values

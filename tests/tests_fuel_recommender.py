@@ -30,14 +30,20 @@ from typing import List
 # Add the parent directory to the Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+import allure
+import pytest
+
 from lib.fuel_rate_recommender import FuelRemainingPerLap, FuelRateRecommender
 from tests_base import F1TelemetryUnitTestsBase
+
+pytestmark = [allure.epic("Prediction"), allure.feature("Fuel rate recommender")]
 
 # ----------------------------------------------------------------------------------------------------------------------
 
 class FuelRecommenderUT(F1TelemetryUnitTestsBase):
     pass
 
+@allure.story("Per-lap fuel entry")
 class TestFuelRemainingPerLap(FuelRecommenderUT):
     def setUp(self):
         self.fuel_lap = FuelRemainingPerLap(
@@ -68,6 +74,7 @@ class TestFuelRemainingPerLap(FuelRecommenderUT):
         self.assertTrue(json_data["is-racing-lap"])
         self.assertEqual(json_data["desc"], "Normal racing lap")
 
+@allure.story("Recommendations")
 class TestFuelRateRecommenderMisc(FuelRecommenderUT):
     def setUp(self):
         # Initialize with starting conditions
@@ -371,6 +378,7 @@ class TestFuelRateRecommenderMisc(FuelRecommenderUT):
         expected_final_fuel = INITIAL_FUEL - (safety_laps * SAFETY_CAR_CONSUMPTION + racing_laps * RACING_CONSUMPTION)
         assert abs(recommender.final_fuel_kg - expected_final_fuel) < 1e-6
 
+@allure.story("Removing laps")
 class TestFuelRateRecommenderRemove(FuelRecommenderUT):
     def setUp(self):
         # Import the class (this would be your actual import)
@@ -465,3 +473,33 @@ class TestFuelRateRecommenderRemove(FuelRecommenderUT):
         # Check all laps were removed
         self.assertEqual(len(recommender.m_fuel_remaining_history), 0)
         self.assertFalse(recommender.isDataSufficient())
+
+# ----------------------------------------------------------------------------------------------------------------------
+
+@allure.story("Lap start fuel")
+@pytest.mark.parametrize("fuel_at_start, expected", [(None, 0.093), (6.855, 1.248)])
+@allure.title("Last lap fuel used, with lap start {fuel_at_start}")
+def test_last_lap_fuel_used_from_lap_start(fuel_at_start, expected):
+    """Lap 1 ends at 5.700 kg and lap 2 at 5.607 kg. Lap 2 is added with or without its own start fuel, as after a
+    practice garage visit where it started at 6.855 kg.
+
+    Expected: without a start, lap 2 used 5.700 - 5.607 kg. With one, it used 6.855 - 5.607 kg."""
+    recommender = FuelRateRecommender([FuelRemainingPerLap(0, 7.0), FuelRemainingPerLap(1, 5.700)],
+                                      total_laps=10, min_fuel_kg=0.2)
+    recommender.add(5.607, 2, fuel_at_start=fuel_at_start)
+
+    assert round(recommender.fuel_used_last_lap, 3) == expected
+
+
+@allure.story("Lap start fuel")
+@allure.title("The fuel rate counts each lap from its own start")
+def test_fuel_rate_counts_laps_from_their_start():
+    """Laps 0 to 2: 10.0 kg at the start, lap 1 ends at 8.700 kg, and lap 2 started at 6.855 kg after a garage visit and
+    ended at 5.607 kg.
+
+    Expected: the rate averages lap 1's 1.300 kg and lap 2's 1.248 kg, so 1.274 kg a lap."""
+    recommender = FuelRateRecommender([FuelRemainingPerLap(0, 10.0), FuelRemainingPerLap(1, 8.700)],
+                                      total_laps=10, min_fuel_kg=0.2)
+    recommender.add(5.607, 2, fuel_at_start=6.855)
+
+    assert round(recommender.curr_fuel_rate, 3) == 1.274

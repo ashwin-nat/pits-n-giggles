@@ -43,6 +43,8 @@ python_files = ["tests_*.py"]
 python_classes = ["Test*", "*Test", "*UT"]
 python_functions = ["test_*"]
 asyncio_mode = "auto"
+# alru_cache warns when a module-level cache meets a new event loop, which every async test brings
+filterwarnings = ["ignore::async_lru.AlruCacheLoopResetWarning"]
 markers = [
     "serial: tests that use real sockets/ports/processes and must run sequentially",
     "openf1: tests that make real calls to the OpenF1 API; excluded from default suite (run with -m openf1)",

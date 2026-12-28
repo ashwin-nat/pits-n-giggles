@@ -46,7 +46,7 @@ from lib.pngt.writer import encode_array
 ENCODED_DEFLATE_LEVEL = 1   # what the v2 writer uses
 CURRENT_DEFLATE_LEVEL = 6   # np.savez_compressed's default
 DEFAULT_STEPS_PER_CHANGE = 20
-_REPORT_ALIGN = ("left", "left", "left", "right", "right", "right", "right", "right", "right", "right", "right", "left")
+_REPORT_ALIGN = ("left", "left", "left", *["right"] * 9, "left")
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -199,16 +199,17 @@ def format_report(estimates: Sequence[Estimate], show_candidates: bool) -> str:
         rows.append([
             stats.key, "disc" if stats.discrete else "cont", "yes" if stats.integral else "no",
             f"{stats.typical_step:.4g}", f"{cand.scale:g}", cand.best_order,
-            _mb(est.current_size), _mb(cand.best_size), _ratio(est.current_size - cand.best_size, est.current_size),
+            _mb(est.current_size), _mb(cand.best_size), _ratio(cand.best_size, stats.samples, ".2f"),
+            _ratio(est.current_size - cand.best_size, est.current_size),
             f"{cand.max_error:.3g}", _ratio(cand.max_error, stats.typical_step, ".2%"),
             "; ".join(est.warnings),
         ])
     today = sum(e.current_size for e in estimates)
     encoded = sum(e.suggested.best_size for e in estimates)
-    rows.append(["total", "", "", "", "", "", _mb(today), _mb(encoded), _ratio(today - encoded, today),
-                 "", "", ""])
+    rows.append(["total", "", "", "", "", "", _mb(today), _mb(encoded), "",
+                 _ratio(today - encoded, today), "", "", ""])
     report = tabulate(rows, headers=["sensor", "type", "int", "step", "scale", "order", "today", "encoded",
-                                     "saved", "max err", "err/step", "notes"],
+                                     "B/sample", "saved", "max err", "err/step", "notes"],
                       disable_numparse=True, colalign=_REPORT_ALIGN)
     if not show_candidates:
         return report

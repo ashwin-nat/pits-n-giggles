@@ -384,7 +384,6 @@ FIELDS: Dict[Type[BaseModel], Dict[str, FieldSpec]] = {
         "broker_router_port": PORT,
         "bind_address": IPv4(),
         "udp_tyre_delta_action_code": UDP_ACTION_CODE,
-        "udp_custom_action_code": UDP_ACTION_CODE,
         "wdt_interval_sec": IntRange(1, 120),
         "enable_pkt_ordering": FLAG,
     },
@@ -392,7 +391,7 @@ FIELDS: Dict[Type[BaseModel], Dict[str, FieldSpec]] = {
                             "post_tt_data_autosave", "save_race_ctrl_msg", "just_in_case_autosave",
                             "unified_save_format"),
     SaveViewerSettings: _flags("enable_write_api"),
-    LapAnalyzerSettings: _flags("enable", "record_in_race", "record_in_quali", "record_in_fp", "record_in_tt"),
+    LapAnalyzerSettings: _flags("enable"),
     LapAnalyzerSensorSettings: _flags(*LapAnalyzerSensorSettings.model_fields),
     DisplaySettings: {
         "auto_open_dashboard": Choice(AutoOpenDashboardMode,

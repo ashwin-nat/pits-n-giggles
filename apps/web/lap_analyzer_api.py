@@ -234,6 +234,7 @@ def lap_to_api(lap: LapRow, track_length_m: float, *, is_race: bool) -> Dict[str
         'endDistanceM': lap.end_distance_m,
         'maxGapM': lap.max_gap_m,
         'standingStart': lap.standing_start,
+        'overtakeActive': lap.overtake_active,
         'complete': verdict.complete,
         'incompleteReason': verdict.reason,
         'sectorEndsMs': None if lap.sector_ends_ms is None else list(lap.sector_ends_ms),

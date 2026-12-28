@@ -89,7 +89,7 @@ async def _finish_lap(player_car: PlayerCar, session: SessionType24, lap_ms: Dic
     for index, total_ms in lap_ms.items():
         await player_car.manager.inject(player_car.packets.session_history(
             car_idx=index, laps=[lap_time(total_ms, True), lap_time(0, False)], session_uid=UID,
-            best_lap_num=best_lap_num or 0))
+            best_lap=best_lap_num or 0))
 
 
 async def _recorded_player_lap(player_car: PlayerCar, session: SessionType24) -> None:
@@ -165,7 +165,7 @@ async def test_session_best_resolves_to_another_car(
     await _drive(player_car, session, 2, [0.6], lap_ms)
     for index, total_ms in lap_ms.items():
         await player_car.manager.inject(player_car.packets.session_history(
-            car_idx=index, laps=[lap_time(total_ms, True), lap_time(0, False)], session_uid=UID, best_lap_num=1))
+            car_idx=index, laps=[lap_time(total_ms, True), lap_time(0, False)], session_uid=UID, best_lap=1))
 
     best = handleReferenceLapRequest(state, "sb")
     personal = handleReferenceLapRequest(state, "pb")
@@ -231,7 +231,7 @@ async def test_no_best_lap(player_car: PlayerCar, state: SessionState, session: 
     if best_lap_num is not None:
         await player_car.manager.inject(player_car.packets.session_history(
             car_idx=0, laps=[lap_time(PLAYER_LAP_MS, True), lap_time(0, False)], session_uid=UID,
-            best_lap_num=best_lap_num))
+            best_lap=best_lap_num))
 
     assert _error(handleReferenceLapRequest(state, mode)) is RequestError.NO_BEST_LAP
 
@@ -249,7 +249,7 @@ async def test_best_lap_not_recorded(player_car: PlayerCar, state: SessionState,
     await player_car.drive(racing_status(session), 2, 0.6)
     await player_car.manager.inject(player_car.packets.session_history(
         car_idx=0, laps=[lap_time(PLAYER_LAP_MS, True), lap_time(PLAYER_LAP_MS, True), lap_time(PLAYER_LAP_MS, True),
-                         lap_time(0, False)], session_uid=UID, best_lap_num=3))
+                         lap_time(0, False)], session_uid=UID, best_lap=3))
 
     assert _error(handleReferenceLapRequest(state, "pb")) is RequestError.LAP_NOT_RECORDED
 

@@ -17,10 +17,10 @@ export function formatGap(ms: number): string {
   return `${seconds > 0 ? "+" : ""}${seconds.toFixed(3)}`;
 }
 
-// Timed but not captured in full (the recording started or stopped mid-lap).
-// Still pickable; the picker warns.
-export function isPartialLap(lap: { lapTime: number | null; complete?: boolean }): boolean {
-  return lap.lapTime !== null && lap.complete === false;
+// Not captured in full (the recording or the lap stopped mid-way). Still pickable; the picker warns.
+// "no lap time" is judge_lap_coverage()'s reason for a fully recorded, untimed lap.
+export function isPartialLap(lap: { complete?: boolean; incompleteReason?: string | null }): boolean {
+  return lap.complete === false && lap.incompleteReason !== "no lap time";
 }
 
 // Fastest valid timed lap, the driver's personal best; null when there is none.

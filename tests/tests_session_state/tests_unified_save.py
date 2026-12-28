@@ -45,13 +45,15 @@ import pytest
 from apps.backend.intf_layer.ipc.command_handlers import handleManualSave
 from apps.backend.state_mgmt_layer import SessionState
 from apps.backend.state_mgmt_layer import save_request as save_request_module
+from apps.backend.state_mgmt_layer.intf import ManualSaveRsp
+from apps.backend.state_mgmt_layer.intf.writers import manual_save as manual_save_module
 from apps.backend.state_mgmt_layer.save_request import SaveReason
 from apps.backend.telemetry_layer.telemetry_handler import F1TelemetryHandler
 from lib.config import LapAnalyzerSensorSettings, PngSettings
 from lib.f1_types import PacketEventData, SessionType24, TrackID
 
 from .harness import (ALL_SESSIONS, FP, QUALI, RACE, TT, FakeSubsystem,
-                      InjectingTelemetryManager, SaveRecorder,
+                      InjectingTelemetryManager, SAVE_FORMATS, SaveRecorder,
                       SaveRequestRecord, TokenRecorder, racing_status)
 from .packet_helpers import Packets, ai, car, classified, lap_time, player
 
@@ -62,10 +64,10 @@ FROZEN_NOW = datetime(2026, 11, 15, 12, 0, 0).astimezone()
 DATE_DIR, STAMP, NEXT_STAMP = "2026_11_15", "2026_11_15_12_00_00", "2026_11_15_12_00_01"
 AUTOSAVE = {FP: "post_fp_data_autosave", QUALI: "post_quali_data_autosave", RACE: "post_race_data_autosave",
             TT: "post_tt_data_autosave"}
-# (session data gate, lap telemetry gate)
-GATES = pytest.mark.parametrize("session_data_gate, lap_telemetry_gate",
+# (session type autosave, lap analyzer)
+GATES = pytest.mark.parametrize("autosave, lap_analyzer",
                                 [(True, True), (True, False), (False, True), (False, False)],
-                                ids=["both gates", "session data gate only", "lap telemetry gate only", "no gate"])
+                                ids=["both on", "autosave only", "lap analyzer only", "both off"])
 UNIFIED = pytest.mark.parametrize("unified_save", [True], indirect=True)
 SAVED, SKIPPED, SAVE_END = ("report_session_saved_from_child", "report_session_save_skipped_from_child",
                             "report_pngt_save_end_from_child")
@@ -143,11 +145,11 @@ async def _manual_save(handler: F1TelemetryHandler) -> Dict[str, Any]:
 
 
 def _set_gates(handler: F1TelemetryHandler, state: SessionState, settings: PngSettings, session: SessionType24, *,
-               session_data_gate: bool = True, lap_telemetry_gate: bool = True) -> None:
-    """Turn off this session type's JSON autosave and/or the lap analyzer, through their hot-swap paths."""
-    if not session_data_gate:
+               autosave: bool = True, lap_analyzer: bool = True) -> None:
+    """Turn off this session type's autosave and/or the lap analyzer, through their hot-swap paths."""
+    if not autosave:
         handler.updateCaptureSettings(settings.Capture.model_copy(update={AUTOSAVE[session]: False}))
-    if not lap_telemetry_gate:
+    if not lap_analyzer:
         state.updateLapAnalyzerSettings(settings.LapAnalyzer.model_copy(update={"enable": False}))
 
 
@@ -179,7 +181,7 @@ async def test_unified_autosave_writes_one_container(manager: InjectingTelemetry
                                                      fake_subsystem: FakeSubsystem, saves: SaveRecorder,
                                                      tokens: TokenRecorder, user_data_dir: Path,
                                                      session: SessionType24) -> None:
-    """Any session type to FINAL_CLASSIFICATION, both gates on, the clock frozen.
+    """Any session type to FINAL_CLASSIFICATION, autosave and lap analyzer on, the clock frozen.
 
     Expected: one container at data/<date>/<event><timestamp>.pngt, holding lap telemetry and the session data as
     <stem>.json. No separate JSON or .pngt task is started: the recorder sees the container's two halves. The
@@ -206,49 +208,29 @@ async def test_unified_autosave_writes_one_container(manager: InjectingTelemetry
 @UNIFIED
 @GATES
 @pytest.mark.parametrize("session", ALL_SESSIONS)
-@allure.title("A final classification autosave holds what its gates allow ({session_data_gate}, {lap_telemetry_gate}, "
+@allure.title("A final classification autosave holds what its settings allow ({autosave}, {lap_analyzer}, "
               "{session})")
 async def test_unified_autosave_follows_each_gate(manager: InjectingTelemetryManager, packets: Packets,
                                                   state: SessionState, handler: F1TelemetryHandler,
                                                   settings: PngSettings, fake_subsystem: FakeSubsystem,
                                                   tokens: TokenRecorder, session: SessionType24,
-                                                  session_data_gate: bool, lap_telemetry_gate: bool) -> None:
-    """Any session type to FINAL_CLASSIFICATION, with this session type's JSON autosave and the lap analyzer each
-    on or off.
+                                                  autosave: bool, lap_analyzer: bool) -> None:
+    """Any session type to FINAL_CLASSIFICATION, with this session type's autosave and the lap analyzer each on
+    or off.
 
-    Expected: one container holding the halves whose gates are on. With neither, nothing is written and a skipped
-    token is reported."""
-    _set_gates(handler, state, settings, session, session_data_gate=session_data_gate,
-               lap_telemetry_gate=lap_telemetry_gate)
+    Expected: with autosave on, one container holding the session data, and lap telemetry if the lap analyzer is
+    on. With autosave off, nothing is written and a skipped token is reported."""
+    _set_gates(handler, state, settings, session, autosave=autosave,
+               lap_analyzer=lap_analyzer)
     await _session(manager, packets, session)
     await _final_classification(manager, packets)
     await _writes_finish(handler)
 
-    if session_data_gate or lap_telemetry_gate:
-        assert [write.holds for write in _writes(fake_subsystem)] == [(lap_telemetry_gate, session_data_gate)]
+    if autosave:
+        assert [write.holds for write in _writes(fake_subsystem)] == [(lap_analyzer, True)]
     else:
         assert not _writes(fake_subsystem)
         assert [arg.split(":")[0] for arg in _tokens(tokens, SKIPPED)] == ["autosave-disabled"]
-
-
-@allure.story("Gating")
-@UNIFIED
-@pytest.mark.parametrize("session", [RACE])
-@allure.title("Sensors hot-swapped to none after the gate drop the lap telemetry half ({session})")
-async def test_sensors_hot_swapped_to_none_drops_the_lap_half(manager: InjectingTelemetryManager, packets: Packets,
-                                                              state: SessionState, handler: F1TelemetryHandler,
-                                                              settings: PngSettings, fake_subsystem: FakeSubsystem,
-                                                              session: SessionType24) -> None:
-    """Race. The lap telemetry gate has passed, then every sensor is turned off before the save is built: the save
-    starts with include_lap_telemetry=True and no sensors.
-
-    Expected: the container holds session data only."""
-    await _session(manager, packets, session)
-    _no_sensors(state, settings)
-    handler.startUnifiedSave(SaveReason.AUTO, include_session_data=True, include_lap_telemetry=True)
-    await _writes_finish(handler)
-
-    assert [write.holds for write in _writes(fake_subsystem)] == [(False, True)]
 
 
 @allure.story("Gating")
@@ -259,40 +241,16 @@ async def test_no_event_info_builds_no_request(manager: InjectingTelemetryManage
                                                handler: F1TelemetryHandler, fake_subsystem: FakeSubsystem,
                                                user_data_dir: Path, session: SessionType24) -> None:
     """UID 100 arrives on an SSTA, then PARTICIPANTS, laps and lap histories, but no SESSION packet, so there's no
-    event name. Then a save is started with both halves.
+    event name. Then a save is started.
 
     Expected: no request is built, nothing is written and no container name is left claimed."""
     await manager.inject(packets.event(PacketEventData.EventPacketType.SESSION_STARTED, None, session_uid=UID))
     await _session(manager, packets, session, with_session=False)
 
-    assert handler.startUnifiedSave(SaveReason.MANUAL, include_session_data=True, include_lap_telemetry=True) is None
+    assert handler.startUnifiedSave(SaveReason.MANUAL) is None
     assert not _writes(fake_subsystem)
     assert _claims_under(user_data_dir) == []
 
-
-@allure.story("Gating")
-@UNIFIED
-@pytest.mark.parametrize("session", [RACE])
-@allure.title("The session-saved token is reported only for a container with session data ({session})")
-async def test_session_saved_token_only_with_session_data(manager: InjectingTelemetryManager, packets: Packets,
-                                                          state: SessionState, handler: F1TelemetryHandler,
-                                                          settings: PngSettings, fake_subsystem: FakeSubsystem,
-                                                          tokens: TokenRecorder, session: SessionType24) -> None:
-    """Race with its JSON autosave off to FINAL_CLASSIFICATION, which saves lap telemetry only. Then a manual save,
-    which holds both.
-
-    Expected: two containers. The session-saved token is reported for the manual one only, as the integration
-    runner expects."""
-    _set_gates(handler, state, settings, session, session_data_gate=False)
-    await _session(manager, packets, session)
-    await _final_classification(manager, packets)
-    await _writes_finish(handler)
-    await _manual_save(handler)
-    await _writes_finish(handler)
-
-    auto, manual = _writes(fake_subsystem)
-    assert (auto.holds, manual.holds) == ((True, False), (True, True))
-    assert _tokens(tokens, SAVED) == [str(manual.dest_path)]
 
 @allure.story("Hot swap")
 @pytest.mark.parametrize("unified_save", [False, True], indirect=True, ids=["off to on", "on to off"])
@@ -324,55 +282,59 @@ async def test_unified_save_format_hot_swaps(manager: InjectingTelemetryManager,
 @UNIFIED
 @GATES
 @pytest.mark.parametrize("session", ALL_SESSIONS)
-@allure.title("A just-in-case save holds what its gates allow ({session_data_gate}, {lap_telemetry_gate}, {session})")
+@allure.title("A just-in-case save holds what its settings allow ({autosave}, {lap_analyzer}, {session})")
 async def test_jic_each_gate_combination(manager: InjectingTelemetryManager, packets: Packets, state: SessionState,
                                          handler: F1TelemetryHandler, settings: PngSettings,
                                          fake_subsystem: FakeSubsystem, session: SessionType24,
-                                         session_data_gate: bool, lap_telemetry_gate: bool) -> None:
-    """Any session type on UID 100 with lap data and no FINAL_CLASSIFICATION, the two gates each on or off, then
-    a LAP_DATA on UID 200.
+                                         autosave: bool, lap_analyzer: bool) -> None:
+    """Any session type on UID 100 with lap data and no FINAL_CLASSIFICATION, this session type's autosave and the
+    lap analyzer each on or off, then a LAP_DATA on UID 200.
 
-    Expected: as the autosave: one container holding the halves whose gates are on, or nothing with neither. Its
-    name carries the Just_in_case token, and so does its debug reason."""
-    _set_gates(handler, state, settings, session, session_data_gate=session_data_gate,
-               lap_telemetry_gate=lap_telemetry_gate)
+    Expected: as the autosave: with autosave on, one container holding the session data, and lap telemetry if the
+    lap analyzer is on. Its name carries the Just_in_case token, and so does its debug reason. With autosave off,
+    nothing."""
+    _set_gates(handler, state, settings, session, autosave=autosave,
+               lap_analyzer=lap_analyzer)
     await _session(manager, packets, session)
     name = state.getEventInfoStr()
     await _uid_change(manager, packets)
     await _writes_finish(handler)
 
     writes = _writes(fake_subsystem)
-    if not (session_data_gate or lap_telemetry_gate):
+    if not autosave:
         assert not writes
         return
     [write] = writes
-    assert write.holds == (lap_telemetry_gate, session_data_gate)
+    assert write.holds == (lap_analyzer, True)
     assert write.dest_path.name.startswith(f"{name}Just_in_case_")
-    if session_data_gate:
-        assert write.session_data["debug"]["reason"] == "Just_in_case"
+    assert write.session_data["debug"]["reason"] == "Just_in_case"
 
 
-@allure.story("Just-in-case")
-@UNIFIED
+@allure.story("Gating")
+@SAVE_FORMATS
+@pytest.mark.parametrize("trigger", ["final_classification", "just_in_case"])
 @pytest.mark.parametrize("session", [RACE])
-@allure.title("A just-in-case save with no session data keeps the lap telemetry half ({session})")
-async def test_jic_without_session_data_keeps_the_lap_half(manager: InjectingTelemetryManager, packets: Packets,
+@allure.title("A {trigger} autosave with no session data saves nothing ({session})")
+async def test_autosave_without_session_data_saves_nothing(manager: InjectingTelemetryManager, packets: Packets,
                                                            handler: F1TelemetryHandler,
-                                                           fake_subsystem: FakeSubsystem,
+                                                           fake_subsystem: FakeSubsystem, saves: SaveRecorder,
                                                            caplog: pytest.LogCaptureFixture,
-                                                           session: SessionType24) -> None:
+                                                           session: SessionType24, trigger: str) -> None:
     """Race on UID 100 with SESSION, lap data and lap histories but no PARTICIPANTS, so there's no session data to
-    build (is_data_available is false). Both gates on. Then a LAP_DATA on UID 200.
+    build. Autosave and lap analyzer on. Then FINAL_CLASSIFICATION, or a LAP_DATA on UID 200.
 
-    Expected: the save isn't aborted. One container holding lap telemetry only, and a warning that the JSON was
-    left out."""
+    Expected: no JSON, .pngt or container, and a warning that nothing was saved."""
     await _session(manager, packets, session, with_participants=False)
     with caplog.at_level(logging.WARNING):
-        await _uid_change(manager, packets)
+        if trigger == "final_classification":
+            await _final_classification(manager, packets)
+        else:
+            await _uid_change(manager, packets)
     await _writes_finish(handler)
 
-    assert [write.holds for write in _writes(fake_subsystem)] == [(True, False)]
-    assert "No session data available for the JSON. Saving without it." in caplog.messages
+    assert saves.requests == []
+    assert not _writes(fake_subsystem)
+    assert any("Nothing saved" in message or "Not saving just in case" in message for message in caplog.messages)
 
 
 @allure.story("Just-in-case")
@@ -453,51 +415,50 @@ async def test_jic_skipped_while_a_separate_files_save_runs(manager: InjectingTe
 
 @allure.story("Manual save")
 @UNIFIED
-@pytest.mark.parametrize("lap_telemetry_gate", [True, False], ids=["lap telemetry gate on", "lap telemetry gate off"])
+@pytest.mark.parametrize("lap_analyzer", [True, False], ids=["lap analyzer on", "lap analyzer off"])
 @pytest.mark.parametrize("session", [RACE])
-@allure.title("A manual save replies with its container, and ignores the autosave gate ({lap_telemetry_gate}, "
+@allure.title("A manual save replies with its container, and ignores the autosave flag ({lap_analyzer}, "
               "{session})")
-async def test_manual_save_response_and_gates(manager: InjectingTelemetryManager, packets: Packets,
+async def test_manual_save_response_and_settings(manager: InjectingTelemetryManager, packets: Packets,
                                               state: SessionState, handler: F1TelemetryHandler,
                                               settings: PngSettings, fake_subsystem: FakeSubsystem,
-                                              session: SessionType24, lap_telemetry_gate: bool) -> None:
-    """Race with its JSON autosave off and the lap analyzer on or off. Then a manual save.
+                                              session: SessionType24, lap_analyzer: bool) -> None:
+    """Race with its autosave off and the lap analyzer on or off. Then a manual save.
 
     Expected: the reply is success with the container's path. The container holds session data anyway, and lap
     telemetry only with the lap analyzer on."""
-    _set_gates(handler, state, settings, session, session_data_gate=False, lap_telemetry_gate=lap_telemetry_gate)
+    _set_gates(handler, state, settings, session, autosave=False, lap_analyzer=lap_analyzer)
     await _session(manager, packets, session)
     response = await _manual_save(handler)
     await _writes_finish(handler)
 
     [write] = _writes(fake_subsystem)
     assert response == {"status": "success", "message": str(write.dest_path)}
-    assert write.holds == (lap_telemetry_gate, True)
+    assert write.holds == (lap_analyzer, True)
 
 
 @allure.story("Manual save")
-@UNIFIED
-@pytest.mark.parametrize("nothing_to_save", ["no event name", "no session data and no sensors"])
+@SAVE_FORMATS
+@pytest.mark.parametrize("nothing_to_save", ["no event name", "no session data"])
 @pytest.mark.parametrize("session", [RACE])
 @allure.title("A manual save with nothing to save replies with an error ({nothing_to_save}, {session})")
-async def test_manual_save_without_data(manager: InjectingTelemetryManager, packets: Packets, state: SessionState,
-                                        handler: F1TelemetryHandler, settings: PngSettings,
-                                        fake_subsystem: FakeSubsystem, session: SessionType24,
-                                        nothing_to_save: str) -> None:
-    """Race with no SESSION packet yet, or with SESSION and laps but no PARTICIPANTS and every sensor off. Then a
+async def test_manual_save_without_data(manager: InjectingTelemetryManager, packets: Packets,
+                                        handler: F1TelemetryHandler, fake_subsystem: FakeSubsystem,
+                                        saves: SaveRecorder, session: SessionType24, nothing_to_save: str) -> None:
+    """Race with no SESSION packet yet, or with SESSION and laps but no PARTICIPANTS. Every sensor is on. Then a
     manual save.
 
-    Expected: the reply is exactly {"status": "error", "message": "No data available to save"}, and nothing is
-    written."""
+    Expected: the reply is exactly {"status": "error", "message": "No data available to save"}, and no JSON or
+    .pngt is saved."""
     if nothing_to_save == "no event name":
         await _session(manager, packets, session, with_session=False)
     else:
-        _no_sensors(state, settings)
         await _session(manager, packets, session, with_participants=False)
     response = await _manual_save(handler)
 
     assert response == {"status": "error", "message": "No data available to save"}
     assert not _writes(fake_subsystem)
+    assert saves.requests == []
 
 
 @allure.story("Manual save")
@@ -564,7 +525,6 @@ async def test_claim_released_when_nothing_is_written(manager: InjectingTelemetr
     nothing. Then PARTICIPANTS arrive, and a second manual save in the same second.
 
     Expected: the first claims a name and gives it back. The second gets the unshifted name."""
-    _no_sensors(state, settings)
     await _session(manager, packets, session, with_participants=False)
     assert (await _manual_save(handler))["status"] == "error"
     assert _claims_under(user_data_dir) == []
@@ -680,6 +640,68 @@ async def test_stop_cancels_a_save_that_exceeds_the_wait(manager: InjectingTelem
     assert len(_tokens(tokens, SAVE_END)) == 1
 
 # ------------------------- UNIFIED SAVE OFF (THE DEFAULT) -------------------------------------------------------------
+
+@allure.story("Unified save off")
+@pytest.mark.parametrize("unified_save", [False], indirect=True)
+@pytest.mark.parametrize("session", [RACE])
+@allure.title("With unified save off, a manual save whose JSON write fails writes no .pngt ({session})")
+async def test_unified_off_failed_json_write_skips_the_pngt(manager: InjectingTelemetryManager, packets: Packets,
+                                                            handler: F1TelemetryHandler,
+                                                            fake_subsystem: FakeSubsystem,
+                                                            monkeypatch: pytest.MonkeyPatch,
+                                                            session: SessionType24) -> None:
+    """Unified save off. A race, then a manual save whose JSON write raises OSError.
+
+    Expected: the reply is an error, and no .pngt write is fired."""
+    async def disk_full(*_args: Any) -> None:
+        raise OSError("disk full")
+    monkeypatch.setattr(manual_save_module, "save_json_to_file", disk_full)
+    await _session(manager, packets, session)
+
+    response = await _manual_save(handler)
+
+    assert response["status"] == "error"
+    assert "Manual Save Lap Telemetry Write" not in fake_subsystem.fired_names
+
+
+@allure.story("Unified save off")
+@pytest.mark.parametrize("unified_save", [False], indirect=True)
+@pytest.mark.parametrize("session", [RACE])
+@allure.title("With unified save off, a manual .pngt holds the session as it was when saved ({session})")
+async def test_unified_off_manual_pngt_is_snapshotted_before_the_write(manager: InjectingTelemetryManager,
+                                                                       packets: Packets,
+                                                                       handler: F1TelemetryHandler,
+                                                                       settings: PngSettings,
+                                                                       monkeypatch: pytest.MonkeyPatch,
+                                                                       session: SessionType24) -> None:
+    """Unified save off, just-in-case off. A race on UID 100, then a manual save, with a LAP_DATA on UID 200
+    arriving while the JSON is being written, which clears the session.
+
+    Expected: the .pngt write is UID 100's, with lap 1 of both cars."""
+    fired: List[tuple] = []
+
+    async def write_across_a_uid_change(_save_rsp: ManualSaveRsp) -> Dict[str, Any]:
+        with allure.step(f"LAP_DATA on UID {NEXT_UID} while the JSON is being written"):
+            await _uid_change(manager, packets)
+        return {"status": "success", "message": ""}
+
+    with allure.step("Turn just-in-case off, and capture the .pngt write"):
+        handler.updateCaptureSettings(settings.Capture.model_copy(update={"just_in_case_autosave": False}))
+        monkeypatch.setattr(ManualSaveRsp, "saveToDisk", write_across_a_uid_change)
+        monkeypatch.setattr(handler, "fireLapTelemetryWrite", lambda write, _uid: fired.append(write))
+
+    with allure.step(f"Both cars complete lap 1 on UID {UID}"):
+        await _session(manager, packets, session)
+
+    await _manual_save(handler)
+
+    with allure.step(f"The .pngt write is UID {UID}'s, with lap 1 of both cars"):
+        [(_, args)] = fired
+        _, session_metadata, _, _, driver_data, _ = args
+        assert session_metadata.session_uid == UID
+        assert {index: [lap.metadata.lap_number for lap in export.completed_laps]
+                for index, export in driver_data.items()} == {0: [1], 1: [1]}
+
 
 @allure.story("Unified save off")
 @pytest.mark.parametrize("unified_save", [False], indirect=True)

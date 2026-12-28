@@ -35,7 +35,7 @@ from lib.f1_types import (ActualTyreCompound, CarDamageData, CarMotionData, CarS
                           PacketLapData, PacketMotionData, PacketParticipantsData,
                           PacketSessionData, PacketSessionHistoryData,
                           PacketTyreSetsData, ParticipantData, Platform,
-                          ResultStatus, SessionType23, SessionType24,
+                          ResultStatus, SafetyCarType, SessionType23, SessionType24,
                           TelemetrySetting, TrackID, TractionControlAssistMode,
                           TyreSetData, VisualTyreCompound,
                           WeatherForecastSample, get_team_id_class)
@@ -57,6 +57,7 @@ TYRE_SET_ALLOCATION = (
     [(ActualTyreCompound.WET, VisualTyreCompound.WET)] * 3
 )
 FIRST_SOFT_IDX, FIRST_MEDIUM_IDX, FIRST_HARD_IDX = 0, 8, 11
+ACTUAL_COMPOUNDS = {visual: actual for actual, visual in TYRE_SET_ALLOCATION}
 
 # ------------------------- SPECS --------------------------------------------------------------------------------------
 
@@ -75,6 +76,11 @@ class CarSpec:
     s1_time_ms: int
     s2_time_ms: int
     lap_invalid: bool
+    corner_cutting_warnings: int
+    total_warnings: int
+    penalties_s: int
+    unserved_drive_throughs: int
+    unserved_stop_gos: int
 
 
 def car(index: int, lap: int, lap_distance: float, *,
@@ -84,13 +90,19 @@ def car(index: int, lap: int, lap_distance: float, *,
         result_status: int = ResultStatus.ACTIVE.value,
         pit_status: int = LapData.PitStatus.NONE.value,
         sector: LapData.Sector = LapData.Sector.SECTOR1,
-        s1_time_ms: int = 0, s2_time_ms: int = 0, lap_invalid: bool = False) -> CarSpec:
+        s1_time_ms: int = 0, s2_time_ms: int = 0, lap_invalid: bool = False,
+        corner_cutting_warnings: int = 0, total_warnings: int = 0, penalties_s: int = 0,
+        unserved_drive_throughs: int = 0, unserved_stop_gos: int = 0) -> CarSpec:
     """A car on track. Position defaults to index + 1. result_status and pit_status are wire values, so a test can
-    send one the enums don't declare. The sector times are this lap's finished sectors, 0 until then."""
+    send one the enums don't declare. The sector times are this lap's finished sectors, 0 until then.
+    total_warnings includes the corner cutting ones, as on the wire. penalties_s is the time penalties in seconds."""
     return CarSpec(index=index, lap=lap, lap_distance=lap_distance,
                    position=index + 1 if position is None else position,
                    status=status, lap_time_ms=lap_time_ms, result_status=result_status, pit_status=pit_status,
-                   sector=sector, s1_time_ms=s1_time_ms, s2_time_ms=s2_time_ms, lap_invalid=lap_invalid)
+                   sector=sector, s1_time_ms=s1_time_ms, s2_time_ms=s2_time_ms, lap_invalid=lap_invalid,
+                   corner_cutting_warnings=corner_cutting_warnings, total_warnings=total_warnings,
+                   penalties_s=penalties_s, unserved_drive_throughs=unserved_drive_throughs,
+                   unserved_stop_gos=unserved_stop_gos)
 
 
 @dataclass(frozen=True)
@@ -153,16 +165,19 @@ class StatusSpec:
     tyres_age_laps: int
     ers_store_energy: float
     ers_harvested_mguh: float
+    ers_harvest_limit: float
+    compound: VisualTyreCompound
 
 
 def fuel_and_ers(index: int, *, fuel_in_tank: float = 0.0, ers_harvested_mguk: float = 0.0,
                  ers_deployed: float = 0.0, tyres_age_laps: int = 0, ers_store_energy: float = 0.0,
-                 ers_harvested_mguh: float = 0.0) -> StatusSpec:
-    """A car's fuel in kg, its MGU-K and MGU-H harvest and ERS deployment this lap and its ERS store in joules,
-    and its tyres' age in laps. Unset values are 0."""
+                 ers_harvested_mguh: float = 0.0, ers_harvest_limit: float = 0.0,
+                 compound: VisualTyreCompound = VisualTyreCompound.MEDIUM) -> StatusSpec:
+    """A car's fuel in kg, its MGU-K and MGU-H harvest and ERS deployment this lap, its ERS store and its MGU-K
+    harvest limit per lap in joules, and its tyres' visual compound and age in laps. Unset values are 0."""
     return StatusSpec(index=index, fuel_in_tank=fuel_in_tank, ers_harvested_mguk=ers_harvested_mguk,
                       ers_deployed=ers_deployed, tyres_age_laps=tyres_age_laps, ers_store_energy=ers_store_energy,
-                      ers_harvested_mguh=ers_harvested_mguh)
+                      ers_harvested_mguh=ers_harvested_mguh, ers_harvest_limit=ers_harvest_limit, compound=compound)
 
 
 @dataclass(frozen=True)
@@ -239,22 +254,32 @@ class Packets:
                 track_length: int,
                 weather: WeatherForecastSample.WeatherCondition = WeatherForecastSample.WeatherCondition.CLEAR,
                 formula: PacketSessionData.FormulaType = PacketSessionData.FormulaType.F1_MODERN,
-                is_spectating: bool = False, spectator_car_index: int = 255,
+                is_spectating: bool = False, spectator_car_index: int = 255, track_temp: int = 0, air_temp: int = 0,
+                safety_car_status: SafetyCarType = SafetyCarType.NO_SAFETY_CAR,
+                session_time_left: int = 0, time_of_day: int = 0,
                 **header_kwargs: Optional[int]) -> PacketSessionData:
         """A SESSION packet. session_type is the enum member name (e.g. "RACE", "SHORT_QUALIFYING",
         "TIME_TRIAL"), resolved per format, since the numeric values differ between SessionType23 and
-        SessionType24. weather is the single forecast sample's weather, which the state layer reads as the
-        current weather. spectator_car_index is 255, the game's "none", unless set."""
+        SessionType24. weather is the current weather and the single forecast sample's, which curr_weather reads.
+        Temperatures are in degrees Celsius. spectator_car_index is 255, the game's "none", unless set."""
         session_type_enum = self._session_type(session_type)
         forecast = WeatherForecastSample.from_values(
             self.packet_format, session_type_enum, time_offset=0, weather=weather,
             track_temp=0, track_temp_change=WeatherForecastSample.TrackTemperatureChange.NO_CHANGE,
             air_temp=0, air_temp_change=WeatherForecastSample.AirTemperatureChange.NO_CHANGE, rain_percentage=0)
-        return PacketSessionData.from_values(
+        packet = PacketSessionData.from_values(
             self.header(F1PacketType.SESSION, session_uid, **header_kwargs),
             session_type_enum, track, total_laps=total_laps, track_length=track_length,
             weather_forecast_samples=[forecast], formula=formula, is_spectating=is_spectating,
             spectator_car_index=spectator_car_index)
+        # from_values() leaves these zero
+        packet.m_weather = weather
+        packet.m_trackTemperature = track_temp
+        packet.m_airTemperature = air_temp
+        packet.m_safetyCarStatus = safety_car_status
+        packet.m_sessionTimeLeft = session_time_left
+        packet.m_timeOfDay = time_of_day
+        return packet
 
     def participants(self, *drivers: DriverSpec, session_uid: int, **header_kwargs: Optional[int]) -> PacketParticipantsData:
         """A PARTICIPANTS packet. drivers fill car indices 0.. in order. The rest of the grid is
@@ -275,12 +300,12 @@ class Packets:
 
     def drive(self, index: int, *, lap: int, distances: List[float], session_uid: int,
               status: LapData.DriverStatus = LapData.DriverStatus.ON_TRACK,
-              pit_status: int = LapData.PitStatus.NONE.value,
+              pit_status: int = LapData.PitStatus.NONE.value, sector: LapData.Sector = LapData.Sector.SECTOR1,
               lap_time_ms: Optional[int] = None) -> List[PacketLapData]:
         """One LAP_DATA per distance, for car index on lap, frames counting up. Inject them in order. The lap timer is
         lap_time_ms if given. Otherwise it counts up by a second per LAP_DATA, from the car's last one on this lap. As
         in the game, it is 0 in the garage and on an out lap from there, but runs on through a race pit stop."""
-        return [self.lap(car(index, lap=lap, lap_distance=distance, status=status, pit_status=pit_status,
+        return [self.lap(car(index, lap=lap, lap_distance=distance, status=status, pit_status=pit_status, sector=sector,
                              lap_time_ms=self._next_lap_time(index, lap, status) if lap_time_ms is None else lap_time_ms),
                          session_uid=session_uid)
                 for distance in distances]
@@ -293,13 +318,13 @@ class Packets:
             return 0
         return last_ms + 1000
 
-    def session_history(self, *, car_idx: int, laps: List[LapHistoryData], session_uid: int, best_lap_num: int = 0,
-                        best_s1_lap: int = 0, best_s2_lap: int = 0,
+    def session_history(self, *, car_idx: int, laps: List[LapHistoryData], session_uid: int,
+                        best_s1_lap: int = 0, best_s2_lap: int = 0, best_lap: int = 0,
                         **header_kwargs: Optional[int]) -> PacketSessionHistoryData:
-        """A SESSION_HISTORY packet for one car. The best lap and best sector laps are 0 for none yet."""
+        """A SESSION_HISTORY packet for one car. The best laps are 0 for none yet."""
         return PacketSessionHistoryData.from_values(
             self.header(F1PacketType.SESSION_HISTORY, session_uid, **header_kwargs), car_idx, laps,
-            best_s1_lap_num=best_s1_lap, best_s2_lap_num=best_s2_lap, best_lap_num=best_lap_num)
+            best_s1_lap_num=best_s1_lap, best_s2_lap_num=best_s2_lap, best_lap_num=best_lap)
 
     def session_history_burst(self, *, laps: List[LapHistoryData], session_uid: int,
                               overall_frame: int) -> List[PacketSessionHistoryData]:
@@ -347,8 +372,8 @@ class Packets:
             self.header(F1PacketType.TYRE_SETS, session_uid, **header_kwargs), car_idx, sets, fitted_idx)
 
     def car_status(self, *cars: StatusSpec, session_uid: int, **header_kwargs: Optional[int]) -> PacketCarStatusData:
-        """A CAR_STATUS packet. Every car is on C3 / MEDIUM. Fuel, ERS and tyre age come from cars, and are zero
-        for any car index not in cars, as is everything else."""
+        """A CAR_STATUS packet. Fuel, ERS, visual compound and tyre age come from cars, and the actual compound is
+        the visual one's in TYRE_SET_ALLOCATION. A car index not in cars is on MEDIUM, with everything else zero."""
         by_index: Dict[int, StatusSpec] = {spec.index: spec for spec in cars}
         entries = [self._car_status(by_index.get(index, fuel_and_ers(index)))
                    for index in range(get_num_cars(self.packet_format))]
@@ -381,12 +406,13 @@ class Packets:
                 packet_format=self.packet_format))
         return PacketMotionData.from_values(self.header(F1PacketType.MOTION, session_uid, **header_kwargs), entries)
 
-    def car_telemetry_2(self, *, session_uid: int, **header_kwargs: Optional[int]) -> PacketCarTelemetry2Data:
-        """A CAR_TELEMETRY_2 packet (2026 only) with an all-zero entry for every car."""
+    def car_telemetry_2(self, *, session_uid: int, overtake_active: bool = False, regulations_2026: bool = False,
+                        **header_kwargs: Optional[int]) -> PacketCarTelemetry2Data:
+        """A CAR_TELEMETRY_2 packet (2026 only) with the same entry for every car, all zero but the arguments."""
         entry = CarTelemetry2Data.from_values(
             active_aero_mode=CarTelemetry2Data.ActiveAeroMode.CORNER_MODE, active_aero_available=False,
-            active_aero_activation_distance=0, overtake_available=False, overtake_active=False,
-            overtake_activation_distance=0, regulations_2026=False, driving_wrong_way=False)
+            active_aero_activation_distance=0, overtake_available=False, overtake_active=overtake_active,
+            overtake_activation_distance=0, regulations_2026=regulations_2026, driving_wrong_way=False)
         return PacketCarTelemetry2Data.from_values(
             self.header(F1PacketType.CAR_TELEMETRY_2, session_uid, **header_kwargs),
             [entry] * get_num_cars(self.packet_format))
@@ -412,12 +438,13 @@ class Packets:
             traction_control=TractionControlAssistMode.OFF, anti_lock_brakes=False,
             fuel_mix=CarStatusData.FuelMix.LEAN, front_brake_bias=0, pit_limiter_status=False,
             fuel_in_tank=spec.fuel_in_tank, fuel_capacity=0.0, fuel_remaining_laps=0.0, max_rpm=0, idle_rpm=0,
-            max_gears=0, drs_allowed=0, drs_activation_distance=0, actual_tyre_compound=ActualTyreCompound.C3,
-            visual_tyre_compound=VisualTyreCompound.MEDIUM, tyres_age_laps=spec.tyres_age_laps,
+            max_gears=0, drs_allowed=0, drs_activation_distance=0, actual_tyre_compound=ACTUAL_COMPOUNDS[spec.compound],
+            visual_tyre_compound=spec.compound, tyres_age_laps=spec.tyres_age_laps,
             m_vehicle_fia_flags=CarStatusData.VehicleFIAFlags.NONE, engine_power_ice=0.0, engine_power_mguk=0.0,
             ers_store_energy=spec.ers_store_energy, ers_deploy_mode=CarStatusData.ERSDeployMode.NONE,
             ers_harvested_this_lap_mguk=spec.ers_harvested_mguk, ers_harvested_this_lap_mguh=spec.ers_harvested_mguh,
-            ers_deployed_this_lap=spec.ers_deployed, network_paused=0, packet_format=self.packet_format)
+            ers_deployed_this_lap=spec.ers_deployed, network_paused=0, packet_format=self.packet_format,
+            ers_harvested_limit_per_lap=spec.ers_harvest_limit)
 
     def _session_type(self, name: str) -> Union[SessionType23, SessionType24]:
         return (SessionType23 if self.packet_format == 2023 else SessionType24)[name]
@@ -440,9 +467,12 @@ class Packets:
             current_lap_num=spec.lap if active else 0,
             pit_status=spec.pit_status if active else 0, num_pit_stops=0,
             sector=spec.sector.value if active else 0,
-            current_lap_invalid=int(spec.lap_invalid) if active else 0, penalties=0,
-            total_warnings=0, corner_cutting_warnings=0,
-            num_unserved_drive_through_pens=0, num_unserved_stop_go_pens=0,
+            current_lap_invalid=int(spec.lap_invalid) if active else 0,
+            penalties=spec.penalties_s if active else 0,
+            total_warnings=spec.total_warnings if active else 0,
+            corner_cutting_warnings=spec.corner_cutting_warnings if active else 0,
+            num_unserved_drive_through_pens=spec.unserved_drive_throughs if active else 0,
+            num_unserved_stop_go_pens=spec.unserved_stop_gos if active else 0,
             grid_position=spec.position if active else 0,
             driver_status=spec.status.value if active else 0,
             result_status=spec.result_status if active else ResultStatus.INVALID.value,

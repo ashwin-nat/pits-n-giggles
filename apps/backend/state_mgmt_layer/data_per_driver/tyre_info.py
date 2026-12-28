@@ -100,13 +100,17 @@ class TyreSetHistoryEntry:
         m_end_lap (Optional[int]): The lap at which the tire set was removed.
                                         Must be set using the _computeTyreStintEndLaps method
         m_tyre_wear_history (List[TyreWearPerLap]): The list of tyre wears for the fitted tire set.
+        m_detected_lap_num (Optional[int]): Lap the set was first seen fitted on. None for the set the session began on.
+        m_detected_lap_time_ms (Optional[int]): Lap timer when the set was first seen fitted. None as above.
     """
 
     def __init__(self,
                  start_lap: int,
                  index: int,
                  tyre_set_key: Optional[str] = None,
-                 initial_tyre_wear: Optional[TyreWearPerLap] = None):
+                 initial_tyre_wear: Optional[TyreWearPerLap] = None,
+                 detected_lap_num: Optional[int] = None,
+                 detected_lap_time_ms: Optional[int] = None):
         """Initialize the TyreSetHistoryEntry object. The m_end_lap attribute will be set to None
 
         Args:
@@ -114,11 +118,15 @@ class TyreSetHistoryEntry:
             index (int): The index representing the fitted tire set.
             tyre_set_key (Optional[str]): The key of the fitted tire set.
             initial_tyre_wear (TyreWearPerLap): The starting tyre wear for this set (can be non 0 in case of reuse)
+            detected_lap_num (Optional[int]): Lap the set was first seen fitted on
+            detected_lap_time_ms (Optional[int]): Lap timer when the set was first seen fitted
         """
         self.m_start_lap : int                          = start_lap
         self.m_fitted_index : int                       = index
         self.m_tyre_set_key : Optional[str]             = tyre_set_key
         self.m_end_lap : int                            = None
+        self.m_detected_lap_num : Optional[int]         = detected_lap_num
+        self.m_detected_lap_time_ms : Optional[int]     = detected_lap_time_ms
         if initial_tyre_wear:
             self.m_tyre_wear_history : List[TyreWearPerLap] = [initial_tyre_wear]
         else:
@@ -446,16 +454,55 @@ class TyreInfo:
         last_stint = history.getLastEntry() if history.length else None
         history.remove(outdated_laps)
         self.m_tyre_wear_extrapolator.remove(outdated_laps)
+        self._refillExtrapolatorIfStopUndone(last_stint)
+
+        # Flashback is too error prone with tyre wear rolling history, so we just clear it.
+        # User made the bed, they can lie in it.
+        self.tyre_wear.clear()
+
+    def handleFlashbackLanding(self, lap: int, lap_time_ms: int) -> List[TyreSetHistoryEntry]:
+        """Drop the stints whose set was first seen fitted after where a flashback landed. The first stint stays.
+        Scenario:
+            1. Box for new tyres
+            2. Stop at pit box and get new tyres fitted
+            3. Flashback to before the stop
+
+        Args:
+            lap (int): Lap the car landed in
+            lap_time_ms (int): Lap timer the car landed at
+
+        Returns:
+            List[TyreSetHistoryEntry]: The dropped stints, oldest first
+        """
+        # Lap timers only compare across a flashback because it is single player.
+        #   Online, the game moves other cars' timers back or to 0
+        history = self.m_tyre_set_history_manager
+        if history.length < 2:
+            return []
+        last_stint = history.getLastEntry()
+        landing = (lap, lap_time_ms)
+        kept = history.m_history[:1]
+        dropped = []
+        for entry in history.m_history[1:]:
+            is_kept = (entry.m_detected_lap_num, entry.m_detected_lap_time_ms) <= landing
+            (kept if is_kept else dropped).append(entry)
+        history.m_history = kept
+        self._refillExtrapolatorIfStopUndone(last_stint)
+        return dropped
+
+    def _refillExtrapolatorIfStopUndone(self, last_stint: Optional[TyreSetHistoryEntry]) -> None:
+        """Refill the extrapolator from the last stint, if it is no longer last_stint
+
+        Args:
+            last_stint (Optional[TyreSetHistoryEntry]): The last stint before the flashback
+        """
+        history = self.m_tyre_set_history_manager
         restored_stint = history.getLastEntry() if history.length else None
         if restored_stint is not None and restored_stint is not last_stint:
             # A stop was rewound. The extrapolator only held the dropped stint, so refill it from the one fitted again
             self.m_tyre_wear_extrapolator.clear()
             for wear in restored_stint.m_tyre_wear_history:
                 self.m_tyre_wear_extrapolator.add(wear)
-
-        # Flashback is too error prone with tyre wear rolling history, so we just clear it.
-        # User made the bed, they can lie in it.
-        self.tyre_wear.clear()
 
     def _arrToDict(self, arr: Optional[List[int]]) -> Optional[Dict[int, int]]:
         if arr is None:

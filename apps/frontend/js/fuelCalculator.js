@@ -180,8 +180,10 @@ class FuelCalculator {
 
             const usagePerLapCell = document.createElement('td');
             let usagePerLap = 0;
-            if (previousFuelLoad !== null) {
-                usagePerLap = previousFuelLoad - lapData["car-status-data"]["fuel-in-tank"];
+            // After a practice garage visit the lap starts with its own fuel load; older saves lack the field
+            const lapStartFuel = lapData["lap-start"]?.["fuel-in-tank"] ?? previousFuelLoad;
+            if (lapStartFuel !== null) {
+                usagePerLap = lapStartFuel - lapData["car-status-data"]["fuel-in-tank"];
                 if (usagePerLap > 0) {
                     usagePerLapCell.textContent = usagePerLap.toFixed(2);
                     checkbox.dataset.fuelUsage = usagePerLap.toFixed(4);

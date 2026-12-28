@@ -7,10 +7,8 @@
         "broker_router_port": 53836,
         "bind_address": "0.0.0.0",
         "udp_tyre_delta_action_code": null,
-        "udp_custom_action_code": null,
         "wdt_interval_sec": 30,
-        "enable_pkt_ordering": true,
-        "udp_action_button_debounce_ms": 100
+        "enable_pkt_ordering": true
     },
     "Capture": {
         "post_race_data_autosave": true,
@@ -21,32 +19,6 @@
         "just_in_case_autosave": true,
         "unified_save_format": true,
         "session_dir": "data"
-    },
-    "Display": {
-        "auto_open_dashboard": "Hub",
-        "refresh_interval": 200,
-        "local_telemetry_rate": 5,
-        "realtime_overlay_fps": 60,
-        "use_cpu_acceleration": false,
-        "save_viewer_poll_interval_secs": 10,
-        "wdt_timeout": 5.0
-    },
-    "Privacy": {
-        "process_car_setup": false
-    },
-    "Forwarding": {
-        "target_1": "",
-        "target_2": "",
-        "target_3": ""
-    },
-    "StreamOverlay": {
-        "show_sample_data_at_start": false,
-        "stream_overlay_update_interval_ms": 100
-    },
-    "HTTPS": {
-        "enabled": false,
-        "key_file_path": "",
-        "cert_file_path": ""
     },
     "HUD": {
         "enabled": true,
@@ -114,6 +86,7 @@
         },
         "timing_tower_tyre_info_mode": "Hybrid",
         "timing_tower_relative_best_last_lap": false,
+        "my_team_logo_path": null,
         "timing_tower_combined_tl_pens": false,
         "timing_tower_toggle_udp_action_code": null,
         "show_mfd": true,
@@ -168,8 +141,6 @@
         "mfd_interaction_udp_action_code": null,
         "cycle_mfd_udp_action_code": null,
         "prev_mfd_page_udp_action_code": null,
-        "show_track_map": false,
-        "track_map_toggle_udp_action_code": null,
         "show_input_overlay": true,
         "input_overlay_toggle_udp_action_code": null,
         "input_overlay_buffer_duration_sec": 5.0,
@@ -177,6 +148,7 @@
         "track_radar_overlay_toggle_udp_action_code": null,
         "track_radar_idle_opacity": 30,
         "track_radar_range_m": 25,
+        "track_radar_show_track": true,
         "show_hud_overlay": true,
         "hud_overlay_toggle_udp_action_code": null,
         "show_circuit_info": true,
@@ -203,8 +175,10 @@
         "show_traffic_monitor": true,
         "traffic_monitor_show_title": true,
         "show_last_corner_stats": false,
+        "last_corner_stats_show_title": false,
         "show_rivals_status": false,
         "rivals_status_show_title": true,
+        "rivals_status_tyre_info_mode": "Hybrid",
         "show_tyres_status": false,
         "tyres_status_show_title": true,
         "auto_hide_in_menu": true,
@@ -214,99 +188,245 @@
             "lap_timer": {
                 "x": -1573,
                 "y": 225,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "timing_tower": {
                 "x": -1737,
                 "y": 17,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "mfd": {
                 "x": -842,
                 "y": 27,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "input_telemetry": {
                 "x": -863,
                 "y": 512,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "track_radar": {
                 "x": -413,
                 "y": 421,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "hud_overlay": {
                 "x": -525,
                 "y": 294,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "circuit_info": {
                 "x": -1326,
                 "y": 895,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "pu": {
                 "x": -1831,
                 "y": 217,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "fuel_info": {
                 "x": -422,
                 "y": 26,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "tyre_info": {
                 "x": -1261,
                 "y": 24,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "lap_times_standalone": {
                 "x": -1161,
                 "y": 359,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "weather_standalone": {
                 "x": -850,
                 "y": 351,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "pit_rejoin_standalone": {
                 "x": -1373,
                 "y": 570,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "tyre_sets_standalone": {
                 "x": -1695,
                 "y": 403,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "pace_comp_standalone": {
                 "x": -1900,
                 "y": 661,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "traffic_monitor_standalone": {
                 "x": -684,
                 "y": 810,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "last_corner_stats_standalone": {
                 "x": 10,
                 "y": 1070,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "rivals_status_standalone": {
                 "x": 420,
                 "y": 1070,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             },
             "tyres_status_standalone": {
                 "x": 10,
                 "y": 330,
-                "scale_factor": 1.0
+                "scale_factor": 1.0,
+                "opacity_override": {
+                    "enabled": false,
+                    "value": 100
+                }
             }
         }
+    },
+    "LapAnalyzer": {
+        "enable": true,
+        "Sensors": {
+            "throttle": true,
+            "brake": true,
+            "steering": true,
+            "gear": true,
+            "speed": true,
+            "engine_rpm": true,
+            "ers_deploy_mode": true,
+            "ers_store_energy_j": true,
+            "ers_store_energy_perc": true,
+            "ers_deployed_j": true,
+            "ers_harvested_mguk_j": true,
+            "ers_harvested_mguh_j": true,
+            "tyre_wear_fl": true,
+            "tyre_wear_fr": true,
+            "tyre_wear_rl": true,
+            "tyre_wear_rr": true,
+            "tyre_surface_temp_fl": true,
+            "tyre_surface_temp_fr": true,
+            "tyre_surface_temp_rl": true,
+            "tyre_surface_temp_rr": true,
+            "tyre_inner_temp_fl": true,
+            "tyre_inner_temp_fr": true,
+            "tyre_inner_temp_rl": true,
+            "tyre_inner_temp_rr": true,
+            "tyre_pressure_fl": true,
+            "tyre_pressure_fr": true,
+            "tyre_pressure_rl": true,
+            "tyre_pressure_rr": true,
+            "surface_type_fl": true,
+            "surface_type_fr": true,
+            "surface_type_rl": true,
+            "surface_type_rr": true,
+            "motion_pos_x": true,
+            "motion_pos_y": true,
+            "motion_pos_z": true,
+            "motion_yaw": true
+        }
+    },
+    "SaveViewer": {
+        "enable_write_api": true
+    },
+    "Display": {
+        "auto_open_dashboard": "Hub",
+        "refresh_interval": 200,
+        "local_telemetry_rate": 5,
+        "realtime_overlay_fps": 60,
+        "use_cpu_acceleration": false,
+        "save_viewer_poll_interval_secs": 10,
+        "wdt_timeout": 5.0
+    },
+    "Privacy": {
+        "process_car_setup": false
+    },
+    "Forwarding": {
+        "target_1": "",
+        "target_2": "",
+        "target_3": ""
+    },
+    "StreamOverlay": {
+        "show_sample_data_at_start": false,
+        "stream_overlay_update_interval_ms": 100
+    },
+    "HTTPS": {
+        "enabled": false,
+        "key_file_path": "",
+        "cert_file_path": ""
     },
     "TimeLossInPitsF1": {
         "Melbourne": 18.0,
@@ -380,50 +500,5 @@
     "MCP": {
         "mcp_http_server_enable": true,
         "mcp_http_port": 4770
-    },
-    "LapAnalyzer": {
-        "enable": true,
-        "record_in_race": true,
-        "record_in_quali": true,
-        "record_in_fp": true,
-        "record_in_tt": true,
-        "Sensors": {
-            "throttle": true,
-            "brake": true,
-            "steering": true,
-            "gear": true,
-            "speed": true,
-            "engine_rpm": true,
-            "ers_deploy_mode": true,
-            "ers_store_energy_j": true,
-            "ers_store_energy_perc": true,
-            "tyre_wear_fl": true,
-            "tyre_wear_fr": true,
-            "tyre_wear_rl": true,
-            "tyre_wear_rr": true,
-            "tyre_surface_temp_fl": false,
-            "tyre_surface_temp_fr": false,
-            "tyre_surface_temp_rl": false,
-            "tyre_surface_temp_rr": false,
-            "tyre_inner_temp_fl": false,
-            "tyre_inner_temp_fr": false,
-            "tyre_inner_temp_rl": false,
-            "tyre_inner_temp_rr": false,
-            "tyre_pressure_fl": false,
-            "tyre_pressure_fr": false,
-            "tyre_pressure_rl": false,
-            "tyre_pressure_rr": false,
-            "surface_type_fl": false,
-            "surface_type_fr": false,
-            "surface_type_rl": false,
-            "surface_type_rr": false,
-            "motion_pos_x": true,
-            "motion_pos_y": true,
-            "motion_pos_z": true,
-            "motion_yaw": true
-        }
-    },
-    "SaveViewer": {
-        "enable_write_api": true
     }
 }

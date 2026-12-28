@@ -1,0 +1,5 @@
+{
+  "description": "The environment telemetry holds a `humidity` array the manifest doesn't list",
+  "error": "CorruptedEnvironmentTelemetryError",
+  "at": "environment_telemetry"
+}

@@ -35,6 +35,9 @@ Find the report to analyze, in this order:
 
 Read the report header first (`base_commit`, `generated_at`, `working_tree_checks_passed`,
 `diff_violations`), then parse the `[DIFF] <file> <url>` blocks with their DeepDiff payloads.
+The closing `BACKEND GC` section is report only: call out any recording whose tracked-object
+count grew noticeably over base (a retention regression candidate), and don't treat pause
+differences as findings, since they follow the replay pace.
 
 **Do not present raw diff dumps as findings.** Categorize every diff before reporting
 anything as a regression — this report has produced false leads before that only resolved

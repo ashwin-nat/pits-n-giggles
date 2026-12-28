@@ -161,3 +161,42 @@ def diff_captures(base_capture: dict, current_capture: dict,
                 report.extend(f"         {line}" for line in str(delta).splitlines())
 
     return violations, report
+
+
+def report_gc(base_gc: dict, current_gc: dict) -> List[str]:
+    """Report the backend's GC numbers side by side. Report only: nothing here counts as a difference.
+
+    Args:
+        base_gc (dict): {file_stem: GC numbers or None} from the base commit; empty for an old cache.
+        current_gc (dict): {file_stem: GC numbers or None} from the working tree.
+
+    Returns:
+        List[str]: Human-readable report lines.
+    """
+    def _objects(entry: Optional[dict]) -> str:
+        return f"{entry['tracked_objects']:,}" if entry else "n/a"
+
+    def _pauses(entry: Optional[dict]) -> str:
+        if not entry:
+            return "n/a"
+        return f"{entry['gen2_pauses']} (avg {entry['gen2_avg_ms']} ms, max {entry['gen2_max_ms']} ms)"
+
+    file_stems = list(current_gc) + [stem for stem in base_gc if stem not in current_gc]
+    width = max((len(stem) for stem in file_stems), default=0)
+    report = ["BACKEND GC (report only, not counted as differences)",
+              "Tracked objects after each recording:"]
+    for stem in file_stems:
+        base, current = base_gc.get(stem), current_gc.get(stem)
+        line = f"  {stem:<{width}}  base {_objects(base):>10}  current {_objects(current):>10}"
+        if base and current:
+            delta = current["tracked_objects"] - base["tracked_objects"]
+            line += f"  ({delta:+,}, {delta / base['tracked_objects']:+.1%})"
+        report.append(line)
+
+    # Pause stats are cumulative, so the last recording's entry covers the whole run
+    last_base = list(base_gc.values())[-1] if base_gc else None
+    last_current = list(current_gc.values())[-1] if current_gc else None
+    report.append("Gen-2 pauses over the run (replay pace, so no threshold):")
+    report.append(f"  base     {_pauses(last_base)}")
+    report.append(f"  current  {_pauses(last_current)}")
+    return report

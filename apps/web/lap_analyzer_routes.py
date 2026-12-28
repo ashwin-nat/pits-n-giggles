@@ -47,6 +47,7 @@ from watchfiles import awatch
 from lib.file_discovery import watch_filter
 from lib.pngt import (LapNotFoundError, PngtError, read_lap_telemetry,
                       rename_session)
+from lib.pngt import open as open_pngt
 
 from .lap_analyzer_api import (RenameSessionRequest, api_error,
                                driver_laps_to_api, driver_to_api,
@@ -142,6 +143,22 @@ def _read_lap_json(
             'INTERNAL_ERROR', 'Failed to read telemetry from the recording', HTTPStatus.INTERNAL_SERVER_ERROR
         ) from exc
     # orjson writes each float32 as its shortest text, which reads back to the same float32, and NaN as null.
+    return orjson.dumps(arrays, option=orjson.OPT_SERIALIZE_NUMPY)
+
+
+def _read_environment_json(server: "WebServer", entry: PngtSessionEntry) -> bytes:
+    """Every environment sensor's samples and their frame_id, as a JSON object of float32 arrays by key, null for a
+    missing sample. An empty object for a recording without environment sensors."""
+    full_path = server.m_session_dir / entry.rel_path
+    try:
+        with open_pngt(full_path) as f:
+            keys = ("frame_id", *f.environment_sensors) if f.environment_sensors else ()
+            arrays = {key: f.environment_telemetry.get_sensor(key) for key in keys}
+    except PngtError as exc:
+        server.m_logger.exception("Lap-analyzer environment: failed to read %s: %s", full_path, exc)
+        raise _TelemetryRequestError(
+            'INTERNAL_ERROR', 'Failed to read environment data from the recording', HTTPStatus.INTERNAL_SERVER_ERROR
+        ) from exc
     return orjson.dumps(arrays, option=orjson.OPT_SERIALIZE_NUMPY)
 
 
@@ -312,6 +329,16 @@ def define_lap_analyzer_routes(server: "WebServer") -> None:
             entry = _resolve_telemetry_session(session_id)
             _check_telemetry_driver(entry, driver_index)
             body = await asyncio.to_thread(_read_lap_json, server, entry, driver_index, lap_number)
+        except _TelemetryRequestError as exc:
+            return api_error(exc.code, exc.message), exc.status
+        return body, HTTPStatus.OK, {'Content-Type': 'application/json'}
+
+    @server.http_route_compressed('/lap-analyzer/api/v1/sessions/<session_id>/environment')
+    async def apiLapAnalyzerEnvironment(session_id: str):
+        await _cache_ready.wait()
+        try:
+            entry = _resolve_telemetry_session(session_id)
+            body = await asyncio.to_thread(_read_environment_json, server, entry)
         except _TelemetryRequestError as exc:
             return api_error(exc.code, exc.message), exc.status
         return body, HTTPStatus.OK, {'Content-Type': 'application/json'}

@@ -50,7 +50,7 @@ def test_default_values():
     assert settings.post_tt_data_autosave is False
     assert settings.save_race_ctrl_msg is True
     assert settings.just_in_case_autosave is True
-    assert settings.unified_save_format is False
+    assert settings.unified_save_format is True
     assert settings.session_dir == "data"
 
 # -------------------------------------- SESSION DIR -------------------------------------------------------------------

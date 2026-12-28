@@ -29,6 +29,7 @@ from unittest.mock import AsyncMock, MagicMock
 import allure
 import pytest
 
+from apps.web import save_viewer_routes
 from lib.logger import PngLogger
 from lib.web_server.client_types import ClientType
 from lib.web_server.server import BaseWebServer
@@ -224,3 +225,81 @@ async def test_compressed_route_leaves_errors_alone():
     assert "Content-Encoding" not in response.headers
     assert await response.get_json() == {"error": "Not found"}
     assert "Accept-Encoding" in response.vary
+
+
+@pytest.mark.parametrize("filename, gzipped", [
+    ("chunk.js", True),
+    ("style.css", True),
+    ("still.avif", False),
+    ("font.woff2", False),
+])
+@allure.title("A compressed route serving {filename} gzips it: {gzipped}")
+@allure.story("Compressed routes")
+async def test_compressed_route_gzips_only_text_files(tmp_path, filename, gzipped):
+    """GET a file through a compressed route, accepting gzip.
+
+    Expected: text files gzipped, images and fonts sent as they are; the file's contents intact either way."""
+    (tmp_path / filename).write_bytes(_LAP)
+    server = _make_server()
+
+    @server.http_route_compressed("/file")
+    async def file():
+        return await server.send_from_directory(tmp_path, filename)
+
+    response = await server.m_app.test_client().get("/file", headers={"Accept-Encoding": "gzip"})
+    body = await response.get_data()
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.headers.get("Content-Encoding") == ("gzip" if gzipped else None)
+    assert (gzip.decompress(body) if gzipped else body) == _LAP
+
+
+@allure.title("A compressed file's ETag is weak with gzip, and still revalidates")
+@allure.story("Compressed routes")
+async def test_compressed_file_etag_is_weak_and_revalidates(tmp_path):
+    """GET a file through a compressed route with and without gzip, then revalidate the gzipped one.
+
+    Expected: a weak ETag on the gzipped response, a strong one on the plain one, and an empty 304 repeating
+    the weak ETag."""
+    (tmp_path / "chunk.js").write_bytes(_LAP)
+    server = _make_server()
+
+    @server.http_route_compressed("/file")
+    async def file():
+        return await server.send_from_directory(tmp_path, "chunk.js")
+
+    client = server.m_app.test_client()
+    plain = await client.get("/file")
+    gzipped = await client.get("/file", headers={"Accept-Encoding": "gzip"})
+    revalidated = await client.get("/file", headers={"Accept-Encoding": "gzip",
+                                                     "If-None-Match": gzipped.headers["ETag"]})
+
+    assert not plain.headers["ETag"].startswith("W/")
+    assert gzipped.headers["ETag"] == f'W/{plain.headers["ETag"]}'
+    assert revalidated.status_code == HTTPStatus.NOT_MODIFIED
+    assert revalidated.headers["ETag"] == gzipped.headers["ETag"]
+    assert await revalidated.get_data() == b""
+
+
+@pytest.mark.parametrize("url", ["/save-viewer/", "/save-viewer/sessions/some-slug", "/save-viewer/assets/chunk.js"])
+@allure.title("The save viewer gzips {url}")
+@allure.story("Compressed routes")
+async def test_save_viewer_pages_and_assets_are_gzipped(tmp_path, url):
+    """GET the save viewer's index, a client-side route and a built asset, accepting gzip.
+
+    Expected: each one gzipped, with the file's contents in it."""
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "chunk.js").write_bytes(_LAP)
+    (tmp_path / "index.html").write_bytes(_LAP)
+
+    server = _make_server()
+    server.m_headless = True
+    server.m_save_viewer_poll_interval_secs = None
+    save_viewer_routes.init_save_viewer_routes(tmp_path)
+    save_viewer_routes.define_save_viewer_routes(server)
+
+    response = await server.m_app.test_client().get(url, headers={"Accept-Encoding": "gzip"})
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.headers.get("Content-Encoding") == "gzip"
+    assert _LAP in gzip.decompress(await response.get_data())

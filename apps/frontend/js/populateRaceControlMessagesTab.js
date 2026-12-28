@@ -177,11 +177,20 @@ function formatRaceCtrlLocation(msg) {
 }
 
 /**
+ * Lap to show for a message: the given driver's own lap if the message has it, else the message's lap-number.
+ */
+function getRaceCtrlLapNumber(msg, driverIndex) {
+    const position = msg['involved-drivers']?.indexOf(driverIndex);
+    return msg['car-laps']?.[position] ?? msg['lap-number'];
+}
+
+/**
  * Populates the Race Control Messages tab with an AG Grid.
  * This function will fetch race control messages and display them in a sortable, paginated grid.
  * It is designed to be easily extensible for new message types.
+ * Pass driverIndex when the list belongs to one driver, to show that driver's own laps.
  */
-function populateRaceControlMessagesTab(containerElement, initialRowData) {
+function populateRaceControlMessagesTab(containerElement, initialRowData, driverIndex = null) {
     // Clear any existing content in the container
     containerElement.textContent = '';
 
@@ -234,7 +243,13 @@ function populateRaceControlMessagesTab(containerElement, initialRowData) {
     const columnDefs = [
         { headerName: 'ID', field: 'id', sortable: true, filter: false, width: 80 },
         { headerName: 'Message Type', field: 'message-type', sortable: true, filter: false, width: 150 },
-        { headerName: 'Lap Number', field: 'lap-number', sortable: true, filter: false, width: 150 },
+        {
+            headerName: 'Lap Number',
+            sortable: true,
+            filter: false,
+            width: 150,
+            valueGetter: params => getRaceCtrlLapNumber(params.data, driverIndex),
+        },
         {
             headerName: 'Location',
             sortable: false,

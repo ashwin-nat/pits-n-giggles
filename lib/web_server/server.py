@@ -52,6 +52,12 @@ from lib.logger import PngLogger
 from .client_types import ClientType
 from .socket import get_socket_for_uvicorn
 
+# -------------------------------------- CONSTANTS ---------------------------------------------------------------------------
+
+# x-javascript: what some Windows registries map .js to.
+_COMPRESSIBLE_MIMETYPES = frozenset({"application/javascript", "application/x-javascript", "application/json",
+                                     "image/svg+xml"})
+
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
 class BaseWebServer:
@@ -186,14 +192,22 @@ class BaseWebServer:
         return decorator
 
     def http_route_compressed(self, path: str, **kwargs) -> Callable:
-        """Register a HTTP route like http_route(), gzipping a 200 response for a client that accepts gzip."""
+        """Register a HTTP route like http_route(), gzipping a 200 text response for a client that accepts gzip."""
         def decorator(func: Callable[..., Coroutine]) -> Callable:
             @wraps(func)
             async def compressed(*args: Any, **inner_kwargs: Any) -> Response:
                 response = await quart_make_response(await func(*args, **inner_kwargs))
                 response.vary.add("Accept-Encoding")
-                if (response.status_code == HTTPStatus.OK and "Content-Encoding" not in response.headers
-                        and quart_request.accept_encodings["gzip"]):
+                # Images and fonts are already compressed, so only text types are worth the time.
+                mimetype = response.mimetype or ""
+                compressible = mimetype.startswith("text/") or mimetype in _COMPRESSIBLE_MIMETYPES
+                if not (compressible and quart_request.accept_encodings["gzip"]):
+                    return response
+                # Gzip and identity bytes differ, so they must not share a strong ETag. A 304 repeats the 200's.
+                etag, _ = response.get_etag()
+                if etag and response.status_code in (HTTPStatus.OK, HTTPStatus.NOT_MODIFIED):
+                    response.set_etag(etag, weak=True)
+                if response.status_code == HTTPStatus.OK and "Content-Encoding" not in response.headers:
                     # Level 1: level 6 takes 4x the time for 13% less. zlib releases the GIL, so a thread helps.
                     body = await response.get_data()
                     gzipped = await asyncio.to_thread(gzip.compress, body, 1)

@@ -28,6 +28,7 @@
         f.session, f.drivers, f.sensors, f.laps(5)
         lap = f.lap(5, 12)
         speed = lap.get_sensor("speed")   # float32 array, NaN where a sample has no value
+        track_temp = f.environment_telemetry.get_sensor("track_temp")   # environment, by frame_id, or None
 """
 
 # The published package's __init__.py: the wheel ships it as pngt/__init__.py. The app imports lib.pngt.
@@ -36,18 +37,20 @@
 
 from .dto import (Contents, Driver, Sensor, SensorType, Session, SessionBest,
                   SessionLaps, Track)
-from .exceptions import (CorruptedTelemetryError, DriverNotFoundError,
+from .exceptions import (CorruptedEnvironmentTelemetryError,
+                         CorruptedTelemetryError, DriverNotFoundError,
                          EntryTooLargeError, FileClosedError,
                          InvalidHeaderError, InvalidManifestError,
                          LapNotFoundError, MalformedSessionError,
                          NotAZipFileError, PngtError, SectionNotPresentError,
                          UnsupportedFormatError, UnsupportedVersionError)
-from .reader import Drivers, Lap, Manifest, PngtFile, open  # pylint: disable=redefined-builtin
+from .reader import Drivers, Lap, Manifest, PngtFile, EnvironmentTelemetry, open  # pylint: disable=redefined-builtin
 
 # -------------------------------------- EXPORTS -----------------------------------------------------------------------
 
 __all__ = [
     'Contents',
+    'CorruptedEnvironmentTelemetryError',
     'CorruptedTelemetryError',
     'Driver',
     'DriverNotFoundError',
@@ -69,6 +72,7 @@ __all__ = [
     'Session',
     'SessionBest',
     'SessionLaps',
+    'EnvironmentTelemetry',
     'Track',
     'UnsupportedFormatError',
     'UnsupportedVersionError',

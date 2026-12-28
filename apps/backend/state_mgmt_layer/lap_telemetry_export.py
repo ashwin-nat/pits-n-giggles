@@ -29,7 +29,8 @@ from typing import TYPE_CHECKING, Optional, Tuple
 from lib.config import LapAnalyzerSettings
 from lib.f1_types import CarStatusData, PacketSessionData
 from lib.pngt import (MANDATORY_TELEMETRY_KEYS, CompletedLap, DriverExportData,
-                      DriverRecord, Sensor, SessionMetadata, Track)
+                      DriverRecord, Sensor, SessionMetadata, EnvironmentTelemetryData,
+                      Track)
 
 from .data_per_driver.telemetry_recorder.telemetry_recorder import F1_SENSORS
 
@@ -70,7 +71,8 @@ def build_lap_telemetry_write_args(
     session_state: "SessionState",
     dest_path: Path,
     lap_analyzer_settings: LapAnalyzerSettings,
-) -> Tuple[Path, SessionMetadata, list[Sensor], list[DriverRecord], dict[int, DriverExportData]]:
+) -> Tuple[Path, SessionMetadata, list[Sensor], list[DriverRecord], dict[int, DriverExportData],
+           Optional[EnvironmentTelemetryData]]:
     """Builds write_session()'s args from session_state -- F1-specific identity data
     the format-agnostic writer has no access to. Cheap (dict/list construction only)
 
@@ -82,7 +84,7 @@ def build_lap_telemetry_write_args(
             so a hot swap mid-save can't give the sensor list and the driver scope different views.
 
     Returns:
-        Tuple: (dest_path, session, sensors, drivers, driver_data), ready for
+        Tuple: (dest_path, session, sensors, drivers, driver_data, environment_telemetry), ready for
             write_session(*result).
     """
     sensors = selected_sensors(lap_analyzer_settings)
@@ -133,4 +135,4 @@ def build_lap_telemetry_write_args(
         for index, driver_obj in enumerate(session_state.m_driver_data)
         if driver_obj is not None and driver_obj.is_valid
     ]
-    return dest_path, session, sensors, drivers, driver_data
+    return dest_path, session, sensors, drivers, driver_data, session_state.m_env_tel_rec.export()

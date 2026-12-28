@@ -29,7 +29,7 @@ import pytest
 from pydantic import ValidationError
 
 from lib.config import NetworkSettings
-from lib.config.schema.utils import PortConflictError, UdpActionCodeConflictError
+from lib.config.schema.utils import PortConflictError
 
 pytestmark = allure.feature("Network settings")
 
@@ -52,24 +52,10 @@ def test_default_values():
     assert settings.broker_router_port == 53836
     assert settings.bind_address == "0.0.0.0"
     assert settings.udp_tyre_delta_action_code is None
-    assert settings.udp_custom_action_code is None
     assert settings.wdt_interval_sec == 30
     assert settings.enable_pkt_ordering is False
 
 # -------------------------------------- CROSS-FIELD RULES -------------------------------------------------------------
-
-@allure.story("Cross-field rules")
-@allure.title("The tyre delta and custom UDP action codes must differ")
-def test_udp_action_codes_must_differ():
-    """
-    Sets both UDP action codes to 5.
-
-    Expected: a ValidationError saying the two must not be the same.
-    """
-    with pytest.raises(ValidationError, match="must not be the same") as exc:
-        NetworkSettings(udp_tyre_delta_action_code=5, udp_custom_action_code=5)
-    assert isinstance(exc.value.errors()[0]["ctx"]["error"], UdpActionCodeConflictError)
-
 
 _PORT_CONFLICTS = {
     "two TCP ports": {"server_port": 5000, "broker_xpub_port": 5000},

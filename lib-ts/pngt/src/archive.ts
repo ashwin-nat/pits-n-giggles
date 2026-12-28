@@ -21,6 +21,7 @@ export const CONTENT_SESSION_DATA = "session_data";
 export const MANIFEST_ENTRY = "manifest.json";
 export const SESSION_ENTRY = "session.json";
 export const DRIVERS_ENTRY = "drivers.json";
+export const ENVIRONMENT_TELEMETRY_ENTRY = "environment_telemetry.npz";
 /** Largest decompressed size an entry may declare. fflate inflates no further than that, so this bounds a zip bomb. */
 export const MAX_ENTRY_BYTES = 256 * 1024 * 1024;
 const HEADER_ENTRY = "header.json";
@@ -102,6 +103,8 @@ export interface LapRow {
   readonly max_gap_m: number | null;
   /** The lap started from rest on the grid; its coverage may begin anywhere past the line. */
   readonly standing_start: boolean | null;
+  /** The car had overtake mode on this lap (2026 regulations). */
+  readonly overtake_active: boolean | null;
 }
 
 const textDecoder = new TextDecoder("utf-8");
@@ -265,6 +268,7 @@ export function toLapRow(raw: unknown, path: string, pitFlagsKnown: boolean): La
     end_distance_m: optional(lap, "end_distance_m") as number | null,
     max_gap_m: optional(lap, "max_gap_m") as number | null,
     standing_start: optional(lap, "standing_start") as boolean | null,
+    overtake_active: optional(lap, "overtake_active") as boolean | null,
   });
 }
 

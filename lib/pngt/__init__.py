@@ -48,9 +48,11 @@ from .dto import (
     SessionDataEntry,
     SessionLaps,
     SessionMetadata,
+    EnvironmentTelemetryData,
     Track,
 )
 from .exceptions import (
+    CorruptedEnvironmentTelemetryError,
     CorruptedTelemetryError,
     DriverNotFoundError,
     EntryTooLargeError,
@@ -72,6 +74,7 @@ from .reader import (  # pylint: disable=redefined-builtin
     Manifest,
     ParsedSession,
     PngtFile,
+    EnvironmentTelemetry,
     open,
     read_contents,
     read_driver_laps,
@@ -80,7 +83,8 @@ from .reader import (  # pylint: disable=redefined-builtin
     read_session,
     read_session_data,
 )
-from .recorder import BaseTelemetrySnapshot, DriverTelemetryRecorder, RecordedSensor
+from .recorder import (BaseEnvironmentSnapshot, BaseTelemetrySnapshot, DriverTelemetryRecorder, RecordedSensor,
+                       EnvironmentTelemetryRecorder)
 from .writer import write_container, write_session, write_session_data_only
 
 # -------------------------------------- EXPORTS -----------------------------------------------------------------------
@@ -88,9 +92,11 @@ from .writer import write_container, write_session, write_session_data_only
 __all__ = [
     'COMPLETE_LAP_TOLERANCE_M',
     'DEFAULT_ENCODING',
+    'BaseEnvironmentSnapshot',
     'BaseTelemetrySnapshot',
     'CompletedLap',
     'Contents',
+    'CorruptedEnvironmentTelemetryError',
     'CorruptedTelemetryError',
     'DeleteLapsResult',
     'Driver',
@@ -131,6 +137,9 @@ __all__ = [
     'SessionDataEntry',
     'SessionLaps',
     'SessionMetadata',
+    'EnvironmentTelemetry',
+    'EnvironmentTelemetryData',
+    'EnvironmentTelemetryRecorder',
     'Track',
     'UnsupportedFormatError',
     'UnsupportedVersionError',

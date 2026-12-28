@@ -67,6 +67,8 @@ export interface Lap {
   isGood: boolean;
   // Started from rest on the grid; null or absent in files written before it existed.
   standingStart?: boolean | null;
+  // Had overtake mode (2026 regulations); null or absent when unknown.
+  overtakeActive?: boolean | null;
   // Official elapsed time at the ends of sectors 1 and 2, ms; null or absent when unknown.
   sectorEndsMs?: [number, number] | null;
   // Whether the recording covers the lap start to finish; absent for local files.

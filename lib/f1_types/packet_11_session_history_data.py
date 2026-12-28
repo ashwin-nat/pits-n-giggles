@@ -590,7 +590,7 @@ class PacketSessionHistoryData(F1PacketBase):
                     lap_history: List[LapHistoryData],
                     best_s1_lap_num: int = 0,
                     best_s2_lap_num: int = 0,
-                    *, best_lap_num: int = 0) -> "PacketSessionHistoryData":
+                    best_lap_num: int = 0) -> "PacketSessionHistoryData":
         """Create a PacketSessionHistoryData object from values. There are no tyre stints, and the
         best sector 3 lap number is 0 (none yet).
 
@@ -600,7 +600,7 @@ class PacketSessionHistoryData(F1PacketBase):
             lap_history (List[LapHistoryData]): One entry per lap, including the current partial lap
             best_s1_lap_num (int): Lap with the best sector 1 time. 0 for none yet
             best_s2_lap_num (int): Lap with the best sector 2 time. 0 for none yet
-            best_lap_num (int): Lap the best lap time was achieved on. 0 for none yet
+            best_lap_num (int): Lap with the best lap time. 0 for none yet
 
         Returns:
             PacketSessionHistoryData: The created object

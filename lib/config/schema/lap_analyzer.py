@@ -28,7 +28,6 @@ from typing import Any, ClassVar, Dict, Optional, Set
 from pydantic import BaseModel, Field
 
 from .diff import ConfigDiffMixin
-from .utils import check_box_row_field
 
 # -------------------------------------- ENUMS -------------------------------------------------------------------------
 
@@ -59,11 +58,11 @@ SENSOR_GROUP_INFO: Dict[SensorGroup, str] = {
 # Average compressed .pngt bytes per sample of a sensor in each group, from race recordings. Feeds the launcher's
 # size estimate, so every group needs an entry
 SENSOR_GROUP_BYTES_PER_SAMPLE: Dict[SensorGroup, float] = {
-    SensorGroup.DRIVER_INPUTS: 0.5,
-    SensorGroup.CAR_STATE: 0.5,
+    SensorGroup.DRIVER_INPUTS: 0.45,
+    SensorGroup.CAR_STATE: 0.3,
     SensorGroup.ERS: 0.12,
     SensorGroup.TYRE_WEAR: 0.1,
-    SensorGroup.MOTION: 0.95,
+    SensorGroup.MOTION: 0.45,
     SensorGroup.TYRE_STATUS: 0.07,
 }
 
@@ -266,18 +265,6 @@ class LapAnalyzerSettings(ConfigDiffMixin, BaseModel):
             }
         }
     )
-    record_in_race: bool = check_box_row_field(
-        "Record laps during race sessions", default=True,
-        row="Record laps during", row_label="Race")
-    record_in_quali: bool = check_box_row_field(
-        "Record laps during qualifying sessions", default=True,
-        row="Record laps during", row_label="Qualifying")
-    record_in_fp: bool = check_box_row_field(
-        "Record laps during free practice sessions", default=False,
-        row="Record laps during", row_label="Free Practice")
-    record_in_tt: bool = check_box_row_field(
-        "Record laps during time trial sessions", default=False,
-        row="Record laps during", row_label="Time Trial")
     Sensors: LapAnalyzerSensorSettings = Field(
         default_factory=LapAnalyzerSensorSettings,
         description="Sensors",

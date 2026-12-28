@@ -30,7 +30,9 @@ poetry run pytest tests/tests_session_state/ -rx -q             # list the known
 | `packet_helpers.py` | `Packets` (typed packet builders bound to a packet format) and the per-car specs: `car()`, `player()`, `ai()`, `classified()`, `damage()`, `fuel_and_ers()`, `speed()`, `world_position()`, `lap_time()` |
 | `tests_lap_boundaries.py` | Lap boundaries: which samples the lap recorder keeps, and under which lap |
 | `tests_flashbacks.py` | Flashbacks across the lap recorder, the delta manager and the per-lap snapshots |
-| `tests_lap_rebaseline.py` | Per-lap re-baseline: the lap-0 snapshot, a stint's starting wear, the per-lap stats |
+| `tests_lap_rebaseline.py` | Per-lap re-baseline: the lap-0 snapshot, a stint's starting wear, the per-lap stats, a lap's start fuel |
+| `tests_lap_metadata.py` | Lap metadata: the fields a lap is saved with (tyres, ERS harvest limit, overtake mode) are its own, wherever the game sends another lap's, for every formula. Every test checks every field. A new field has to be added here. Also each lap's tyres in the stream overlay and the session save |
+| `tests_fastest_lap.py` | Fastest lap: its tyre is the one it was driven on, through tyre changes, at the flag, and when the app was started after it |
 | `tests_pit_laps.py` | Pit laps: which recorded laps are flagged as in-laps and out-laps |
 | `tests_tyre_change.py` | Tyre change: pending set changes, the tyre set history, flashbacks across it |
 | `tests_frame_gate_scenarios.py` | Frame gate: several packets of one type on one frame |
@@ -43,6 +45,7 @@ poetry run pytest tests/tests_session_state/ -rx -q             # list the known
 | `tests_sector_status.py` | Current lap sector status: a finished sector is N/A until the car's session history covers it, then gets its colour |
 | `tests_undeclared_values.py` | Undeclared wire values: a status the enums don't declare yet is treated as no special state, not a failed packet |
 | `tests_race_control.py` | Race control messages: the overall frame each was issued on, each involved car's own lap, the frames of the recorded samples, and the messages left after a flashback |
+| `tests_warnings_penalties.py` | Warnings and penalties: the history entry for each counter change, where on the lap it happened, joining mid-session, flashbacks |
 | `tests_overlay_payload.py` | Overlay payload: the car positions in the stream overlay message, read back through the HUD's own types |
 
 ## Adding a test
@@ -152,14 +155,14 @@ await manager.inject(packets.lap(car(0, lap=1, lap_distance=1000), car(1, lap=1,
 | `frame_gate_enabled` | False by default. `@pytest.mark.parametrize("frame_gate_enabled", [True], indirect=True)` turns the frame gate on |
 | `state`, `handler` | The real `SessionState` and `F1TelemetryHandler`. `handler` is stopped at teardown, which waits for its save tasks |
 | `save_task_stop_timeout_s` | 5 s by default, how long the handler's `stop()` waits for each save task. `@pytest.mark.parametrize("save_task_stop_timeout_s", [0.01], indirect=True)` shortens it |
-| `settings` | Every session type autosaves and records laps, every lap analyzer sensor on, just-in-case saves on |
+| `settings` | Every session type autosaves, the lap analyzer on with every sensor, just-in-case saves on |
 | `unified_save` | False by default (separate JSON and `.pngt` files, as the app ships). `@pytest.mark.parametrize("unified_save", [True], indirect=True)` turns on `Capture.unified_save_format`, and `harness.SAVE_FORMATS` runs a test on both |
 | `saves` | Records save requests as (trigger, content, session UID), e.g. `("just_in_case", "pngt", 100)`, the same on either save format: separate-files saves write nothing, and each half of a unified container counts as a JSON or `.pngt` request. Triggers are `final_classification`, `just_in_case` and `manual`. Also keeps each `.pngt` save's `write_session()` args (`pngt_args`), and, once the task runs, the JSON's debug block (`json_debug`) and the `.pngt` name (`pngt_names`) |
 | `tokens` | Records the handler's `report_*_from_child` tokens (save skipped, session saved, `.pngt` save start and end) |
 | `fake_subsystem` | Records `fire_and_forget` names, `dealer.fire` calls and `run_in_process` calls (where unified saves land), runs nothing. `block()` / `release()` / `fail_with()` control when a `run_in_process` call finishes. `run_in_process` pickles its args as the real process pool does |
 | `user_data_dir` | Autouse. `lib.file_path.get_app_base_dir` points at `tmp_path`, so every `resolve_user_file` lands there and nothing is written under the real `data/` |
 | `track` | Both `LAP_TRACKS` (Silverstone normal, Monaco weird), so a test on `player_car` runs on each. A module can override it, as `tests_tyre_change.py` does to add an unrecognised track |
-| `player_car` | `harness.PlayerCar`, the player's car on `track`. `session()`, `baseline()`, `drive(status, lap, *distances)`, `drive_timed(status, lap, *(distance, lap_time_ms))`, `flashback(status, lap, distance)` (its lap time is just past the last one there, or that of `after`, a given LAP_DATA), `car_status()`, `car_damage()`, `tyre_sets()`, `speed()` and `position()` send packets. `completed_laps()`, `in_progress_lap()`, `delta_laps()`, `stints()` and `fuel(lap)` read the lap recorder, the delta manager, the tyre set history and the per-lap snapshots |
+| `player_car` | `harness.PlayerCar`, the player's car on `track`. `session()`, `baseline()`, `drive(status, lap, *distances)`, `drive_timed(status, lap, *(distance, lap_time_ms))`, `flashback(status, lap, distance)` (its lap time is just past the last one there, or that of `after`, a given LAP_DATA), `car_status()`, `car_damage()`, `tyre_sets()`, `speed()`, `position()` and `session_tick()` (a SESSION packet, which makes the lap in progress a racing lap) send packets. `completed_laps()`, `in_progress_lap()`, `snapshot_laps()`, `delta_laps()`, `stints()` and `fuel(lap)` read the lap recorder, the delta manager, the tyre set history and the per-lap snapshots |
 | `caplog` | Wired to the real `PngLogger` the state layer uses |
 
 `harness.py` also has the driver status aliases (`GARAGE`, `OUT_LAP`, `FLYING`, `IN_LAP`, `ON_TRACK`),

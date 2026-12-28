@@ -242,6 +242,22 @@ async def test_filename_date_is_used_when_the_save_has_no_timestamp(tmp_path):
     assert entry['date'] == _EXPECTED_DATE
 
 
+@allure.story("Session list")
+@allure.title("Session list entry carries the save's game year ({game_year})")
+@pytest.mark.parametrize('game_year', [25, None])
+async def test_entry_carries_game_year(tmp_path, game_year):
+    """The save viewer scopes session URLs by game year. Expected: `gameYear` matches the save's
+    `game-year`, and is left out when the save has none."""
+    payload = _save()
+    if game_year is not None:
+        payload['game-year'] = game_year
+    _write(tmp_path, _GOOD_NAME, payload)
+
+    entry = (await _build(tmp_path))[0]
+
+    assert entry.get('gameYear') == game_year
+
+
 # -------------------------------------- .pngt containers --------------------------------------------------------------
 
 def _container(directory: Path, name: str, payload=None, *, lap_telemetry: bool = False) -> Path:
@@ -341,6 +357,7 @@ async def test_build_session_list_skips_unreadable_container(tmp_path):
 
 
 @allure.story("Unreadable container")
+@allure.title("The session API answers 422 for an unreadable container")
 async def test_api_session_unreadable_container_returns_422(tmp_path, monkeypatch):
     """GET /save-viewer/api/sessions/<slug> for a container of an unsupported version.
     Expected: HTTP 422 with the reason in `error`, not an unhandled exception."""
@@ -356,7 +373,7 @@ async def test_api_session_unreadable_container_returns_422(tmp_path, monkeypatc
     def http_route(path, **_):
         return lambda fn: handlers.setdefault(path, fn)
 
-    server = SimpleNamespace(http_route=http_route, m_session_dir=tmp_path, m_logger=_logger())
+    server = SimpleNamespace(http_route=http_route, http_route_compressed=http_route, m_session_dir=tmp_path, m_logger=_logger())
     ready = asyncio.Event()
     ready.set()
     monkeypatch.setattr(routes, "_cache_ready", ready)

@@ -25,19 +25,16 @@
 import json
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from apps.backend.app_ctx import AppCtx
 from apps.backend.state_mgmt_layer.data_per_driver import DataPerDriver
+from apps.backend.state_mgmt_layer.data_per_driver.telemetry_recorder.telemetry_recorder import (
+    F1_ENVIRONMENT_SENSORS, EnvironmentSnapshot)
 from apps.backend.state_mgmt_layer.external_api import handleExternalApiUpdate
-from apps.backend.state_mgmt_layer.overtakes import (GetOvertakesStatus,
-                                                     OvertakesHistory)
 from apps.backend.state_mgmt_layer.session_info import SessionInfo
 from apps.backend.state_mgmt_layer.tyre_delta import TyreDeltaMessage
-from lib.collisions_analyzer import (CollisionAnalyzer, CollisionAnalyzerMode,
-                                     CollisionRecord)
 from lib.config import CaptureSettings, LapAnalyzerSettings
-from lib.custom_marker_tracker import CustomMarkerEntry, CustomMarkersHistory
 from lib.f1_types import (MAX_DRIVERS, CarStatusData, F1Utils,
                           FinalClassificationData, LapData,
                           PacketCarDamageData, PacketCarSetupData,
@@ -47,10 +44,9 @@ from lib.f1_types import (MAX_DRIVERS, CarStatusData, F1Utils,
                           PacketLapPositionsData, PacketMotionData,
                           PacketParticipantsData, PacketSessionData,
                           PacketSessionHistoryData, PacketTimeTrialData,
-                          PacketTyreSetsData)
-from lib.overtake_analyzer import (OvertakeAnalyzer, OvertakeAnalyzerMode,
-                                   OvertakeRecord)
-from lib.race_analyzer import getFastestTimesJson, getTyreStintRecordsDict
+                          PacketTyreSetsData, ResultStatus)
+from lib.pngt import EnvironmentTelemetryRecorder
+from lib.race_analyzer import getFastestTimesJson
 from lib.race_ctrl import (DriverAiStatusChange, MessageType,
                            OvertakeRaceCtrlMsg, SessionRaceControlManager,
                            race_ctrl_event_msg_factory)
@@ -94,19 +90,16 @@ class SessionState:
         'm_race_completed',
         'm_is_player_dnf',
         'm_ideal_pit_stop_window',
-        'm_collision_records',
         'm_fastest_s1_ms',
         'm_fastest_s2_ms',
         'm_fastest_s3_ms',
         'm_time_trial_packet',
-        'm_overtakes_history',
         'm_session_info',
         'm_process_car_setups',
         'm_save_race_ctrl_msgs',
         'm_weather_aware_prediction',
         'm_tyre_wear_window_size',
         'm_power_filter_window_size',
-        'm_custom_markers_history',
         'm_first_session_update_received',
         'm_png_version',
         'm_pkt_fmt',
@@ -118,6 +111,7 @@ class SessionState:
         'm_track_segments_db',
         'm_subsystem',
         'm_lap_analyzer_settings',
+        'm_env_tel_rec',
     )
 
     def __init__(self, ctx: AppCtx) -> None:
@@ -140,12 +134,10 @@ class SessionState:
         self.m_race_completed: Optional[bool] = None
         self.m_is_player_dnf : Optional[bool] = None
         self.m_ideal_pit_stop_window : Optional[int] = None
-        self.m_collision_records : List[CollisionRecord] = []
         self.m_fastest_s1_ms: Optional[int] = None
         self.m_fastest_s2_ms: Optional[int] = None
         self.m_fastest_s3_ms: Optional[int] = None
         self.m_time_trial_packet : Optional[PacketTimeTrialData] = None
-        self.m_overtakes_history = OvertakesHistory()
         self.m_session_info: SessionInfo = SessionInfo(ctx.settings, self.m_logger)
         self.m_first_session_update_received: bool = False
         self.m_png_version: str = ctx.subsystem.version
@@ -159,8 +151,9 @@ class SessionState:
         self.m_tyre_wear_window_size: Optional[int] = ctx.settings.Prediction.tyre_wear_window_size
         self.m_power_filter_window_size: int = ctx.settings.Prediction.harvest_power_window_size
         self.m_lap_analyzer_settings: LapAnalyzerSettings = ctx.settings.LapAnalyzer
+        self.m_env_tel_rec: EnvironmentTelemetryRecorder[EnvironmentSnapshot] = \
+            EnvironmentTelemetryRecorder(F1_ENVIRONMENT_SENSORS)
 
-        self.m_custom_markers_history = CustomMarkersHistory()
         self.m_connected_to_sim: bool = False
         self.m_in_menu: bool = True
 
@@ -187,16 +180,14 @@ class SessionState:
         self.m_race_completed = None
         self.m_is_player_dnf = None
         self.m_ideal_pit_stop_window = None
-        self.m_collision_records.clear()
         self.m_fastest_s1_ms = None
         self.m_fastest_s2_ms = None
         self.m_fastest_s3_ms = None
-        self.m_overtakes_history.clear()
         self.m_first_session_update_received = False
         self.m_session_info.clear()
-        self.m_custom_markers_history.clear()
         self.m_race_ctrl.clear()
         self.m_flashback_occurred = False
+        self.m_env_tel_rec = EnvironmentTelemetryRecorder(F1_ENVIRONMENT_SENSORS)
 
         self.m_pkt_count = 0
         self.m_pkt_fmt = None
@@ -291,6 +282,15 @@ class SessionState:
             session_time (float): The packet's session time (seconds)
         """
         self.m_race_ctrl.session_time = session_time
+
+    def setFrame(self, frame: int, overall_frame: int) -> None:
+        """Set the packet's frames. Call for every packet of a session, before it's processed.
+
+        Args:
+            frame (int): The packet's frame identifier, which goes back on a rewind
+            overall_frame (int): The packet's overall frame identifier
+        """
+        self.m_env_tel_rec.on_frame(frame, overall_frame)
 
     def setConnectedToSim(self, connected: bool) -> None:
         """Set whether the client is connected to the simulator. Based on WDT
@@ -394,25 +394,24 @@ class SessionState:
         rewound = False
         if self.m_flashback_occurred:
             # This packet is where the rewind landed, possibly back across the line
-            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, lap_data.m_currentLapTimeInMS,
-                                   self.m_session_info.m_session_type)
+            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, lap_data.m_currentLapTimeInMS)
             rewound = True
         elif new_lap > current_lap:
-            if self._isSessionSkip(driver_obj, lap_data):
-                self.m_logger.debug('Driver %s. Lap %d -> %d without crossing the line. Session skipped to its end',
+            if self._isLapSkip(driver_obj, lap_data):
+                self.m_logger.debug('Driver %s. Lap %d -> %d without crossing the line. Laps skipped',
                                     driver_obj, current_lap, new_lap)
-                driver_obj.onSessionSkip(new_lap)
+                driver_obj.onLapSkip(new_lap)
             else:
                 driver_obj.onLapChange(old_lap_number=current_lap)
         elif new_lap == current_lap - 1 and new_lap >= 1:
             # The sim can rewind the session without a FLBK (practice, f1_26_sp_career_fp_singapore)
             self.m_logger.debug('Driver %s. Lap count went back without a FLBK (lap %d -> %d). Handling as a flashback',
                                 driver_obj, current_lap, new_lap)
-            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, lap_data.m_currentLapTimeInMS,
-                                   self.m_session_info.m_session_type)
+            driver_obj.onFlashback(new_lap, lap_data.m_lapDistance, lap_data.m_currentLapTimeInMS)
             rewound = True
         elif new_lap < current_lap:
-            # A flashback goes back one lap at most, so this isn't one. Its history is kept
+            # A flashback goes back one lap at most, so this isn't one. Its history is kept, except the unfinished lap
+            driver_obj.dropUnfinishedLapSnapshot()
             self.m_logger.debug('Driver %s. Lap count went back without a FLBK (lap %d -> %d). Not a rewind, ignored',
                                 driver_obj, current_lap, new_lap)
 
@@ -421,23 +420,29 @@ class SessionState:
             driver_obj.notifyLapChanged()
         return rewound
 
-    def _isSessionSkip(self, driver_obj: DataPerDriver, lap_data: LapData) -> bool:
-        """Whether this packet's lap number increase is the sim skipping a practice or quali to its end, not the car
-        crossing the line. A crossing wraps the lap distance from about the track length to about 0.
+    def _isLapSkip(self, driver_obj: DataPerDriver, lap_data: LapData) -> bool:
+        """Whether the sim moved the car to a later lap without it crossing the line, as it does when a session is
+        simulated to its end. A crossing wraps the lap distance from about the track length to about 0. In a race, the
+        car's result status is no longer ACTIVE either.
 
         Args:
             driver_obj: Driver object, with the previous LAP_DATA copy still in place
             lap_data: Lap data for this packet, whose lap number is higher than the previous one
 
         Returns:
-            bool: True if the lap distance didn't wrap
+            bool: True if the car was moved to the new lap, not driven to it
         """
         session_type = self.m_session_info.m_session_type
         track_len = self.m_session_info.m_track_len
         prev = driver_obj.m_packet_copies.m_packet_lap_data
-        if not session_type or session_type.isRaceTypeSession() or not track_len or prev is None:
+        if not session_type or not track_len or prev is None:
             return False
-        return prev.m_lapDistance - lap_data.m_lapDistance <= track_len / 2
+        # Race only: in quali, some cars are still ACTIVE when they jump (f1_25_mp_coop_quali_australia)
+        if session_type.isRaceTypeSession() and lap_data.m_resultStatus == ResultStatus.ACTIVE:
+            return False
+        # Crossing the line drops the distance by about a full lap, a skip barely moves it. Half a lap tells them apart,
+        # with room for the car's movement between packets
+        return (prev.m_lapDistance - lap_data.m_lapDistance) <= (track_len / 2)
 
     def _handleLapBoundaries(self, driver_obj: DataPerDriver, lap_data: LapData) -> None:
         """Report the lap boundaries the sim's lap number doesn't show: going into the garage, out lap -> flying lap,
@@ -508,15 +513,12 @@ class SessionState:
         # Speed trap
         driver_obj.m_lap_info.m_speed_trap_record = lap_data.m_speedTrapFastestSpeed
 
-        # Delta - not supported in time trial
-        if self.m_session_info.m_session_type and \
-            not self.m_session_info.m_session_type.isTimeTrialTypeSession():
-            # DO NOT check for driver status. let the UI component handle that
-            driver_obj.m_delta_mgr.record_data_point(
-                lap_num=lap_data.m_currentLapNum,
-                curr_distance=lap_data.m_lapDistance,
-                curr_time_ms=lap_data.m_currentLapTimeInMS
-            )
+        # Delta. DO NOT check for driver status. let the UI component handle that
+        driver_obj.m_delta_mgr.record_data_point(
+            lap_num=lap_data.m_currentLapNum,
+            curr_distance=lap_data.m_lapDistance,
+            curr_time_ms=lap_data.m_currentLapTimeInMS
+        )
 
     def processFastestLapUpdate(self, packet: PacketEventData.FastestLap) -> None:
         """Process the fastest lap update event notification
@@ -655,8 +657,9 @@ class SessionState:
 
             # F1 2026 onwards
             obj_to_be_updated.m_car_info.m_ers_harv_limit_per_lap_j = car_status_data.m_ersHarvestedLimitPerLap
+            obj_to_be_updated.updateLapMetadata()
 
-    def processFinalClassificationUpdate(self, packet: PacketFinalClassificationData) -> Dict[str, Any]:
+    def processFinalClassificationUpdate(self, packet: PacketFinalClassificationData) -> Optional[Dict[str, Any]]:
         """
         Updates internal state with data from final classification packet.
 
@@ -677,19 +680,29 @@ class SessionState:
 
         for index, data in enumerate(packet.m_classificationData):
             driver = self._getObjectByIndex(index, create=False)
+            if driver is None:
+                # The app started so late in the session that no packet has named this car
+                self.m_logger.silent("No driver at index %d for the final classification", index)
+                continue
 
-            # Only the lap in progress at the flag. An earlier one was booked at its lap change, or was
-            # never driven (a practice skipped to its end jumps the lap number)
+            # Only the lap in progress at the flag. An earlier one was finalised at its lap change or never driven, and
+            # a later one was only simulated (the player retired): the lap in progress stays unfinished
             current_lap = driver.m_lap_info.m_current_lap
-            if current_lap is None or data.m_numLaps >= current_lap:
+            if current_lap is not None and current_lap == driver.m_lap_info.m_skipped_to_lap:
+                # A race simulated to its end leaves lead-lap cars on their classified lap, which they never drove
+                self.m_logger.debug("Driver %s - lap %d was skipped to, not driven. Classified lap %d not finalised",
+                                    driver, current_lap, data.m_numLaps)
+            elif data.m_numLaps == current_lap:
+                # The session ended with the car on its last lap, at the line or still short of it. Its lap number stays
+                # there, so no lap change has finalised that lap
                 driver.onLapChange(old_lap_number=data.m_numLaps)
             else:
-                self.m_logger.debug("Driver %s - final classification lap %d is behind current lap %d, not booked",
+                self.m_logger.silent("Driver %s - final classification lap %d is not the current lap %s, not finalised",
                                     driver, data.m_numLaps, current_lap)
 
             if data.m_position and data.m_position != 255:
                 driver.m_driver_info.position = data.m_position
-                if snapshot := driver.m_per_lap_snapshots.get(data.m_numLaps):
+                if snapshot := driver.getLapSnapshot(data.m_numLaps):
                     snapshot.m_track_position = data.m_position
                 else:
                     self.m_logger.debug("Driver %s - no lap %d snapshot for final classification position %d",
@@ -736,13 +749,14 @@ class SessionState:
         ]
         return packet
 
-    def buildFinalClassificationJSON(self) -> Dict[str, Any]:
+    def buildFinalClassificationJSON(self) -> Optional[Dict[str, Any]]:
         """
         Constructs the final classification JSON from internal state.
         If no final classification packet is available, uses an empty skeleton object and fills it.
 
         Returns:
-            Dict[str, Any]: JSON-compatible dict with full final classification info.
+            Optional[Dict[str, Any]]: JSON-compatible dict with full final classification info. None if no
+                driver has data to put in it.
         """
         # --- Determine session info and packet format
         session_info = self.m_session_info
@@ -816,17 +830,10 @@ class SessionState:
 
         # --- Mark race as completed and add any final annotations
         self.setRaceCompleted()
-        final_json["custom-markers"] = self.m_custom_markers_history.getJSONList()
-
-        # Add the overtakes as well
-        final_json['overtakes'] = {
-            'records': [record.toJSON() for record in self.m_overtakes_history.getRecords()]
-        }
 
         # Next, fastest lap and sector records
         final_json['records'] = {
             'fastest' : getFastestTimesJson(final_json),
-            'tyre-stats' : getTyreStintRecordsDict(final_json)
         }
 
         # Finally, race control messages and app version
@@ -834,7 +841,7 @@ class SessionState:
             final_json['race-control'] = self.getRaceControlMessagesJSON(driver_info_dict)
         final_json['version'] = self.m_png_version
         final_json['game-version'] = self.m_game_version
-        return final_json
+        return final_json if final_json["classification-data"] else None
 
     def processCarDamageUpdate(self, packet: PacketCarDamageData) -> None:
         """Process the car damage update packet and update the necessary fields
@@ -869,9 +876,6 @@ class SessionState:
         obj_to_be_updated.m_packet_copies.m_packet_session_history = packet
         if (packet.m_bestLapTimeLapNum > 0) and (packet.m_bestLapTimeLapNum <= packet.m_numLaps):
             obj_to_be_updated.m_lap_info.m_best_lap_ms = packet.m_lapHistoryData[packet.m_bestLapTimeLapNum-1].m_lapTimeInMS
-            tyre_set_info_at_best_lap = obj_to_be_updated.getTyreSetInfoAtLap(packet.m_bestLapTimeLapNum-1)
-            obj_to_be_updated.m_lap_info.m_best_lap_tyre = tyre_set_info_at_best_lap.m_visual_tyre_compound \
-                if tyre_set_info_at_best_lap else None
 
         # Recompute fastest lap if required
         if self._shouldRecomputeFastestLap(obj_to_be_updated):
@@ -906,7 +910,8 @@ class SessionState:
         if best_lap_obj:
             obj_to_be_updated.m_lap_info.m_best_lap_ms = best_lap_obj.m_lapTimeInMS
             obj_to_be_updated.m_lap_info.m_best_lap_obj = best_lap_obj
-            obj_to_be_updated.m_lap_info.m_best_lap_tyre = obj_to_be_updated.m_tyre_info.tyre_vis_compound
+            obj_to_be_updated.m_lap_info.m_best_lap_tyre = obj_to_be_updated.getLapTyreCompound(
+                packet.m_bestLapTimeLapNum)
         else:
             # Clear the last lap obj (can linger if flashback is used or practice programme is restarted)
             if obj_to_be_updated.m_lap_info.m_best_lap_obj:
@@ -919,10 +924,15 @@ class SessionState:
                 self.m_fastest_index = None
                 self.m_logger.debug("Cleared fastest_index f%s", packet.m_carIdx)
 
-        if self.m_session_info.m_session_type and \
-            not self.m_session_info.m_session_type.isTimeTrialTypeSession() and \
-                packet.m_bestLapTimeLapNum:
-            obj_to_be_updated.m_delta_mgr.set_best_lap(packet.m_bestLapTimeLapNum)
+        delta_ref_lap_num = packet.m_bestLapTimeLapNum
+        session_type = self.m_session_info.m_session_type
+        if not best_lap_obj and session_type and session_type.isTimeTrialTypeSession():
+            # Time trial can send 199 as the best lap number all session, despite valid laps
+            valid_laps = [(lap.m_lapTimeInMS, lap_num) for lap_num, lap in enumerate(packet.m_lapHistoryData, start=1)
+                          if lap.m_lapTimeInMS and lap.isLapValid()]
+            delta_ref_lap_num = min(valid_laps)[1] if valid_laps else None
+        if delta_ref_lap_num:
+            obj_to_be_updated.m_delta_mgr.set_best_lap(delta_ref_lap_num)
 
     def processTyreSetsUpdate(self, packet: PacketTyreSetsData) -> None:
         """Process the tyre sets update packet and update the necessary fields
@@ -1003,6 +1013,7 @@ class SessionState:
             obj_to_be_updated.m_car_info.m_overtake_active = car_telemetry_data.m_overtakeActive
             obj_to_be_updated.m_car_info.m_overtake_dist = car_telemetry_data.m_overtakeActivationDistance
             obj_to_be_updated.m_car_info.m_2026_regs = car_telemetry_data.m_2026Regulations
+            obj_to_be_updated.updateLapMetadata()
 
     async def processSessionUpdate(self, packet: PacketSessionData) -> None:
         """Update the data strctures with session data.
@@ -1018,32 +1029,10 @@ class SessionState:
 
         session_changed = self._processSessionUpdateHelper(packet)
         self.m_session_info.processSessionUpdate(packet)
+        if self.m_lap_analyzer_settings.enable:
+            self.m_env_tel_rec.update(EnvironmentSnapshot.from_packet(packet))
         if session_changed:
             self._notifyExternalApiTask()
-
-    def processCollisionEvent(self, packet: PacketEventData.Collision) -> None:
-        """Process the collision event update packet and update the necessary fields
-
-        Args:
-            packet (PacketEventData.Collision): The collision event update packet
-        """
-
-        collision_obj = self._getCollisionObj(packet.m_vehicle_1_index, packet.m_vehicle_2_index)
-        if collision_obj:
-            self.m_driver_data[packet.m_vehicle_1_index].m_collision_records.append(collision_obj)
-            self.m_driver_data[packet.m_vehicle_2_index].m_collision_records.append(collision_obj)
-            self.m_collision_records.append(collision_obj)
-
-    def processOvertakeEvent(self, record: PacketEventData.Overtake) -> None:
-        """Processes an overtake event and adds it to the overtake history
-
-        Args:
-            record (PacketEventData.Overtake): The overtake event packet
-        """
-
-        if (overtake_obj := self._getOvertakeObj(record.overtakingVehicleIdx,
-                                                 record.beingOvertakenVehicleIdx)):
-            self.m_overtakes_history.insert(overtake_obj)
 
     def processFlashbackEvent(self) -> None:
         """Record that a flashback has happened"""
@@ -1152,48 +1141,11 @@ class SessionState:
 
         return {
             "classification-data" : self._getClassificationDataListJSON(),
-            "collisions" : self.getCollisionStatsJSON(),
             "session-info" : self.m_session_info.m_packet_session.toJSON() \
                 if self.m_session_info.m_packet_session else None,
             "race-control" : self.getRaceControlMessagesJSON()
             # "race-control" : self.getRaceControlMessagesJSON() if self.m_save_race_ctrl_msg else None
         }
-
-    def getCollisionStatsJSON(self) -> Dict[str, Any]:
-        """Get the collision stats JSON.
-
-        Returns:
-            Dict[str, Any]: Collision stats JSON
-        """
-
-        collision_analyzer = CollisionAnalyzer(
-            input_mode=CollisionAnalyzerMode.INPUT_MODE_LIST_COLLISION_RECORDS,
-            input_data=self.m_collision_records)
-        return collision_analyzer.toJSON()
-
-    def getOvertakeJSON(self, driver_name: str=None) -> Tuple[GetOvertakesStatus, Dict[str, Any]]:
-        """Get the JSON value containing key overtake information
-
-        Arguments:
-            driver_name (str) - Name of the driver if specific overtake info is required
-
-        Returns:
-            Tuple[GetOvertakesStatus, Dict]: Status, JSON value (may be empty)
-        """
-        final_classification_received = bool(self.m_session_info.m_packet_final_classification)
-        if not final_classification_received:
-            if len(self.m_overtakes_history.m_overtakes_history) == 0:
-                return GetOvertakesStatus.NO_DATA, {}
-            return GetOvertakesStatus.RACE_ONGOING, OvertakeAnalyzer(
-                input_mode=OvertakeAnalyzerMode.INPUT_MODE_LIST_OVERTAKE_RECORDS,
-                input_data=self.m_overtakes_history.m_overtakes_history).toJSON(
-                    driver_name=driver_name,
-                    is_case_sensitive=True)
-        return GetOvertakesStatus.RACE_COMPLETED, OvertakeAnalyzer(
-            input_mode=OvertakeAnalyzerMode.INPUT_MODE_LIST_OVERTAKE_RECORDS,
-            input_data=self.m_overtakes_history.m_overtakes_history).toJSON(
-                driver_name=driver_name,
-                is_case_sensitive=True)
 
     def getTyreDeltaNotificationMessages(self) -> List[TyreDeltaMessage]:
         """Returns a list of tyre delta notification messages
@@ -1282,60 +1234,6 @@ class SessionState:
                 delta=(other_tyre_2.m_lapDeltaTime / 1000)),
         ]
 
-    def getInsertCustomMarkerEntryObj(self) -> Optional[CustomMarkerEntry]:
-        """
-        Retrieves the custom marker entry object for the player.
-
-        Returns:
-            CustomMarkerEntry: The custom marker entry object for the player. None if any data points is not available
-        """
-        # Check if player data is available
-        if self.m_player_index is None:
-            self.m_logger.debug("Player index is None. Cannot generate player_recorded_event_str")
-            return None
-
-        if player_data := self._getObjectByIndex(self.m_player_index, create=False):
-            # CSV string - <track>,<event-type>,<lap-num>,<sector-num>
-            lap_num = player_data.m_lap_info.m_current_lap
-            sector = player_data.m_packet_copies.m_packet_lap_data.m_sector
-            curr_lap_time = F1Utils.millisecondsToMinutesSecondsMilliseconds(
-                player_data.m_packet_copies.m_packet_lap_data.m_currentLapTimeInMS)
-            curr_lap_dist = player_data.m_packet_copies.m_packet_lap_data.m_lapDistance
-
-            track = str(self.m_session_info.m_track)
-            event_type = str(self.m_session_info.m_session_type)
-            curr_lap_percent = (
-                f"{F1Utils.formatFloat(float(curr_lap_dist) / float(self.m_session_info.m_track_len) * 100.0)}%"
-                if curr_lap_dist is not None
-                else None
-            )
-
-        else:
-            lap_num = None
-            sector = None
-            curr_lap_time = None
-            curr_lap_dist = None
-
-            track = None
-            event_type = None
-            curr_lap_percent = None
-
-        mandatory_vars = [track, event_type, lap_num, sector, curr_lap_time, curr_lap_percent]
-        if any(var is None for var in mandatory_vars):
-            self.m_logger.warning("Unable to generate player_recorded_event_str")
-            return None
-
-        obj = CustomMarkerEntry(
-            track=track,
-            event_type=event_type,
-            lap=lap_num,
-            sector=sector,
-            curr_lap_time=curr_lap_time,
-            curr_lap_perc=curr_lap_percent
-        )
-        self.m_custom_markers_history.insert(obj)
-        return obj
-
     def getDriverInfoByPosition(self, position: int) -> Optional[DataPerDriver]:
         """
         Get the driver data by position
@@ -1388,7 +1286,6 @@ class SessionState:
         final_json = self.getRaceInfoJSON()
         final_json['records'] = {
             'fastest' : getFastestTimesJson(final_json),
-            'tyre-stats' : getTyreStintRecordsDict(final_json),
         }
         return final_json
 
@@ -1622,39 +1519,6 @@ class SessionState:
                 f"{str(self.m_session_info.m_session_type)} | "
                 f"{str(self.m_session_info.m_track)}")
 
-    def _getCollisionObj(self, driver_1_index: int, driver_2_index: int) -> Optional[CollisionRecord]:
-        """Returns a collision object containing collision information
-
-        Args:
-            driver_1_index (int): The index of the first driver
-            driver_2_index (int): The index of the second driver
-
-        Returns:
-            Optional[CollisionRecord]: A collision object containing collision information
-        """
-
-        if not self.m_driver_data:
-            return None
-        driver_1_obj = self._getObjectByIndex(driver_1_index, create=False)
-        driver_2_obj = self._getObjectByIndex(driver_2_index, create=False)
-        if driver_1_obj is None or driver_2_obj is None:
-            return None
-
-        if driver_1_obj.m_driver_info.name is None or \
-            driver_1_obj.m_lap_info.m_current_lap is None or \
-                driver_2_obj.m_driver_info.name is None or \
-                    driver_2_obj.m_lap_info.m_current_lap is None:
-            return None
-
-        return CollisionRecord(
-            driver_1_name=driver_1_obj.m_driver_info.name,
-            driver_1_lap=driver_1_obj.m_lap_info.m_current_lap,
-            driver_1_index=driver_1_index,
-            driver_2_name=driver_2_obj.m_driver_info.name,
-            driver_2_lap=driver_2_obj.m_lap_info.m_current_lap,
-            driver_2_index=driver_2_index
-        )
-
     def _getClassificationDataListJSON(self):
         """
         Return a list of dictionaries containing index, driver name, position, and participant data.
@@ -1673,40 +1537,6 @@ class SessionState:
         :return: The smaller of the two integers, or the non-None value if one is None.
         """
         return arg1 if arg2 is None else min(arg1, arg2)
-
-    def _getOvertakeObj(self, overtaking_car_index: int, being_overtaken_index: int) -> Optional[OvertakeRecord]:
-        """Returns an overtake object containing overtake information
-
-        Args:
-            overtaking_car_index (int): The index of the overtaking car
-            being_overtaken_index (int): The index of the car being overtaken
-
-        Returns:
-            str: CSV-formatted string containing 4 values
-                - Current Lap number of overtaking car
-                - Name of driver of overtaking car
-                - Current Lap number of car being overtaken
-                - Name of driver of car being overtaken
-        """
-        if not self.m_driver_data:
-            return None
-        overtaking_car_obj = self._getObjectByIndex(overtaking_car_index, create=False)
-        being_overtaken_car_obj = self._getObjectByIndex(being_overtaken_index, create=False)
-        if overtaking_car_obj is None or being_overtaken_car_obj is None:
-            return None
-
-        # Prepare data for CSV writing
-        if overtaking_car_obj.m_driver_info.name is None or \
-            overtaking_car_obj.m_lap_info.m_current_lap is None or \
-                being_overtaken_car_obj.m_driver_info.name is None or \
-                    being_overtaken_car_obj.m_lap_info.m_current_lap is None:
-            return None
-        return OvertakeRecord(
-            overtaking_driver_name=overtaking_car_obj.m_driver_info.name,
-            overtaking_driver_lap=overtaking_car_obj.m_lap_info.m_current_lap,
-            overtaken_driver_name=being_overtaken_car_obj.m_driver_info.name,
-            overtaken_driver_lap=being_overtaken_car_obj.m_lap_info.m_current_lap,
-        )
 
     def _safeMax(self, curr: Optional[Any], new: Optional[Any]):
         """Returns the maximum of two values, where curr value may be None.

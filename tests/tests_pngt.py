@@ -45,7 +45,7 @@ from lib.pngt import (DEFAULT_ENCODING, MANDATORY_TELEMETRY_ENCODINGS,
                       MalformedSessionError, NotAZipFileError, Contents,
                       SectionNotPresentError, Sensor, SensorType,
                       SessionBest, SessionDataEntry, SessionLaps, SessionMetadata,
-                      Track, UnsupportedFormatError,
+                      EnvironmentTelemetryData, Track, UnsupportedFormatError,
                       UnsupportedVersionError, LapCoverage, delete_laps,
                       judge_lap_coverage, mark_lap_good, measure_lap_coverage,
                       read_contents, read_driver_laps,
@@ -1465,6 +1465,20 @@ def test_judge_lap_coverage_matches_the_viewer_cases():
 
 
 @allure.story("Lap coverage")
+@allure.title("An untimed lap recorded to {end_m} m is judged {expected}")
+@pytest.mark.parametrize(("end_m", "expected"), [
+    (975.3, "first 980 m only"),
+    (4379.0, "no lap time"),
+])
+def test_untimed_lap_reason_says_what_was_recorded(end_m, expected):
+    """Judges a 4381 m lap with no lap time, recorded from the line to end_m.
+
+    Expected: a lap that stopped short says how much was recorded; a fully recorded one says it has no time."""
+    verdict = judge_lap_coverage(None, LapCoverage(1.0, end_m, 9.0), 4381)
+    assert (verdict.complete, verdict.reason) == (False, expected)
+
+
+@allure.story("Lap coverage")
 @allure.title("Coverage is persisted, and files without it read as None")
 def test_write_persists_coverage_and_old_files_read_as_none(tmp_path):
     """Writes the sample session, then strips the coverage keys from a copy's laps.json.
@@ -1490,6 +1504,38 @@ def test_write_persists_coverage_and_old_files_read_as_none(tmp_path):
     _rebuild_zip(path, stripped, _drop)
     old = read_driver_laps(stripped, 1)[0]
     assert (old.start_distance_m, old.end_distance_m, old.max_gap_m, old.standing_start) == (None, None, None, None)
+
+
+@allure.story("Overtake mode")
+@allure.title("The writer persists overtake_active, and files without it read as None")
+def test_write_persists_overtake_active(tmp_path):
+    """Writes laps with overtake_active True, False and None, then strips the key from a copy's laps.json.
+
+    Expected: the written file reads back all three; the stripped copy reads None for every lap."""
+    def lap(number, overtake_active):
+        return CompletedLap(
+            metadata=LapMetadata(lap_number=number, lap_time_ms=95000, valid=True, tyre_compound="Soft",
+                                 tyre_laps=0, pit_in_lap=False, pit_out_lap=False, ers_harvest_limit_j=None,
+                                 overtake_active=overtake_active),
+            telemetry={"lap_distance": [0.5, 2000.0], "lap_time_ms": [10.0, 30000.0], "frame_id": [0, 1]})
+
+    path = tmp_path / "s.pngt"
+    write_session(path, sample_session(), [], sample_drivers()[:1],
+                  {1: DriverExportData(driver_index=1,
+                                       completed_laps=[lap(1, True), lap(2, False), lap(3, None)])})
+    assert [row.overtake_active for row in read_driver_laps(path, 1)] == [True, False, None]
+
+    def _drop(name, data):
+        if not name.endswith("laps.json"):
+            return data
+        doc = json.loads(data)
+        for row in doc["laps"]:
+            row.pop("overtake_active")
+        return json.dumps(doc).encode()
+
+    stripped = tmp_path / "old.pngt"
+    _rebuild_zip(path, stripped, _drop)
+    assert [row.overtake_active for row in read_driver_laps(stripped, 1)] == [None, None, None]
 
 
 @allure.story("Standing start")
@@ -1963,3 +2009,167 @@ def test_sensor_catalogue_is_current():
     catalogue = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(catalogue)
     assert catalogue.CATALOGUE_PATH.read_text(encoding="utf-8") == catalogue.render()
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Environment telemetry
+# ----------------------------------------------------------------------------------------------------------------------
+
+def _environment_telemetry(**telemetry) -> EnvironmentTelemetryData:
+    """Two made-up environment sensors, sampled on frames 10, 40 and 70 unless telemetry says otherwise."""
+    sensors = [Sensor(key="sky_state", label="Sky State", unit="", type=SensorType.DISCRETE,
+                      encoding=SensorEncoding(scale=1, order=0)),
+               Sensor(key="ground.temp", label="Ground Temp", unit="C", type=SensorType.CONTINUOUS,
+                      encoding=SensorEncoding(scale=1, order=1))]
+    return EnvironmentTelemetryData(sensors=sensors, telemetry={
+        "frame_id": [10.0, 40.0, 70.0], "sky_state": [0.0, 2.0, 2.0], "ground.temp": [31.0, float("nan"), 30.0],
+        **telemetry})
+
+
+@allure.story("Environment telemetry")
+@allure.title("Environment telemetry is written beside the laps and reads back as written")
+def test_environment_telemetry_round_trip(tmp_path):
+    """Write a session with environment telemetry: a discrete and a continuous sensor on three frames, one sample
+    missing.
+
+    Expected: the manifest lists the environment sensors under environment_sensors and frame_id under
+    environment_channels, not among the lap sensors. The file reads back the environment sensors and every array as
+    written, NaN included."""
+    dest = tmp_path / "session.pngt"
+    environment_telemetry = _environment_telemetry()
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
+                  environment_telemetry)
+
+    with zipfile.ZipFile(dest) as zf:
+        manifest = json.loads(zf.read("manifest.json"))
+    assert list(manifest["environment_sensors"]) == ["sky_state", "ground.temp"]
+    assert manifest["environment_channels"] == {"frame_id": {"encoding": {"scale": 1, "order": 1}}}
+    assert not set(manifest["environment_sensors"]) & set(manifest["sensors"])
+    with lib.pngt.open(dest) as f:
+        assert list(f.environment_sensors.values()) == environment_telemetry.sensors
+        read = {key: f.environment_telemetry.get_sensor(key) for key in ("frame_id", *f.environment_sensors)}
+    assert {key: np.where(np.isnan(v), -1, v).tolist() for key, v in read.items()} == {
+        "frame_id": [10, 40, 70], "sky_state": [0, 2, 2], "ground.temp": [31, -1, 30]}
+
+
+@allure.story("Environment telemetry")
+@allure.title("A session written without environment telemetry has none")
+def test_environment_telemetry_absent(tmp_path):
+    """Write a session without environment telemetry.
+
+    Expected: no environment_telemetry.npz and no environment sections in the manifest. environment_sensors is empty and
+    environment_telemetry.get_sensor() returns None, for frame_id too."""
+    dest = tmp_path / "session.pngt"
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data())
+
+    with zipfile.ZipFile(dest) as zf:
+        assert "environment_telemetry.npz" not in zf.namelist()
+        assert not {"environment_sensors", "environment_channels"} & set(json.loads(zf.read("manifest.json")))
+    with lib.pngt.open(dest) as f:
+        assert f.environment_sensors == {} and f.environment_telemetry.get_sensor("frame_id") is None
+
+
+@allure.story("Environment telemetry")
+@allure.title("environment_telemetry.get_sensor() caches, returns None for an unknown key, and needs the file open "
+              "once")
+def test_environment_telemetry_get_sensor(tmp_path):
+    """Write a session with environment telemetry. Open it, ask for a sensor twice and for a key it doesn't hold, then
+    close it and ask again. Open it again and close it before the first read.
+
+    Expected: both calls return the same array, and the unknown key gives None. After close, samples already read
+    are still returned, but a first read raises FileClosedError."""
+    dest = tmp_path / "session.pngt"
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
+                  _environment_telemetry())
+    with lib.pngt.open(dest) as f:
+        environment_telemetry = f.environment_telemetry
+        sky_state = environment_telemetry.get_sensor("sky_state")
+        assert environment_telemetry.get_sensor("sky_state") is sky_state
+        assert f.environment_telemetry is environment_telemetry
+        assert environment_telemetry.get_sensor("speed") is None
+    assert environment_telemetry.get_sensor("sky_state") is sky_state
+
+    f = lib.pngt.open(dest)
+    environment_telemetry = f.environment_telemetry
+    f.close()
+    with pytest.raises(lib.pngt.FileClosedError):
+        environment_telemetry.get_sensor("sky_state")
+
+
+@allure.story("Environment telemetry")
+@allure.title("Environment telemetry whose bytes fail the CRC raises CorruptedEnvironmentTelemetryError")
+def test_environment_telemetry_bad_crc(tmp_path):
+    """Write a session with environment telemetry, then flip a byte inside environment_telemetry.npz, which is stored
+    uncompressed, so the ZIP's CRC check fails on read.
+
+    Expected: the file still opens, and environment_telemetry.get_sensor() raises CorruptedEnvironmentTelemetryError."""
+    dest = tmp_path / "session.pngt"
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
+                  _environment_telemetry())
+    with zipfile.ZipFile(dest) as zf:
+        info = zf.getinfo("environment_telemetry.npz")
+    data = bytearray(dest.read_bytes())
+    # Past the 30-byte local header and its name and extra fields, well inside the entry's data
+    data[info.header_offset + 30 + len(info.filename) + len(info.extra) + 64] ^= 0xFF
+    dest.write_bytes(bytes(data))
+
+    with lib.pngt.open(dest) as f:
+        with pytest.raises(lib.pngt.CorruptedEnvironmentTelemetryError):
+            f.environment_telemetry.get_sensor("frame_id")
+
+
+@allure.story("Environment telemetry")
+@allure.title("EnvironmentTelemetryData refuses telemetry {case}")
+@pytest.mark.parametrize("case", ["without frame_id", "without a sensor's array", "with an unknown array",
+                                  "of uneven lengths", "without sensors"])
+def test_environment_telemetry_refuses_bad_telemetry(case):
+    """Build EnvironmentTelemetryData whose telemetry lacks frame_id or a sensor's array, has an array no sensor
+    names, has arrays of different lengths, or has no sensors at all.
+
+    Expected: ValueError."""
+    good = _environment_telemetry().telemetry
+    sensors = [] if case == "without sensors" else _environment_telemetry().sensors
+    telemetry = {"without frame_id": {k: v for k, v in good.items() if k != "frame_id"},
+                 "without a sensor's array": {k: v for k, v in good.items() if k != "sky_state"},
+                 "with an unknown array": {**good, "wind": [0.0, 0.0, 0.0]},
+                 "of uneven lengths": {**good, "sky_state": [0.0, 2.0]},
+                 "without sensors": {"frame_id": good["frame_id"]}}[case]
+    with pytest.raises(ValueError):
+        EnvironmentTelemetryData(sensors=sensors, telemetry=telemetry)
+
+
+@allure.story("Environment telemetry")
+@allure.title("An environment sample the encoding can't hold is written as NaN and printed")
+def test_unencodable_session_sample(tmp_path, capsys):
+    """Write environment telemetry with an infinite ground temperature.
+
+    Expected: it reads back as NaN, and the stdout line names the environment telemetry, the array and a count of 1."""
+    dest = tmp_path / "session.pngt"
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
+                  _environment_telemetry(**{"ground.temp": [31.0, float("inf"), 30.0]}))
+
+    assert capsys.readouterr().out == \
+        f"{dest}: wrote 1 unencodable sample(s) as NaN: environment telemetry ground.temp x1\n"
+    with lib.pngt.open(dest) as f:
+        assert np.isnan(f.environment_telemetry.get_sensor("ground.temp")).tolist() == [False, True, False]
+
+
+@allure.story("Environment telemetry")
+@allure.title("{edit} keeps the environment telemetry")
+@pytest.mark.parametrize("edit", ["rename_session", "mark_lap_good", "delete_laps"])
+def test_edits_keep_environment_telemetry(tmp_path, edit):
+    """Write a session with environment telemetry, then rename it, mark a lap good, or delete a lap.
+
+    Expected: the environment telemetry reads back as before the edit."""
+    dest = tmp_path / "session.pngt"
+    write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
+                  _environment_telemetry())
+    keys = ("frame_id", "sky_state", "ground.temp")
+    with lib.pngt.open(dest) as f:
+        before = {key: f.environment_telemetry.get_sensor(key) for key in keys}
+    {"rename_session": lambda: rename_session(dest, "Renamed"), "mark_lap_good": lambda: mark_lap_good(dest, 1, 1),
+     "delete_laps": lambda: delete_laps(dest, 1, [2])}[edit]()
+
+    with lib.pngt.open(dest) as f:
+        after = {key: f.environment_telemetry.get_sensor(key) for key in keys}
+    for key, values in after.items():
+        np.testing.assert_array_equal(values, before[key], err_msg=key)

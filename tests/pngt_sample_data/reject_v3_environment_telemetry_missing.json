@@ -1,0 +1,5 @@
+{
+  "description": "The manifest lists environment sensors, and the file has no environment_telemetry.npz",
+  "error": "CorruptedEnvironmentTelemetryError",
+  "at": "environment_telemetry"
+}

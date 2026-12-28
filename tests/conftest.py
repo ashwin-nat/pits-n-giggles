@@ -4,6 +4,7 @@ from pathlib import Path
 
 import allure
 import pytest
+from allure_commons.logger import AllureFileLogger
 from allure_commons.types import LabelType
 from hypothesis import Phase
 from hypothesis import settings as hypothesis_settings
@@ -15,6 +16,9 @@ hypothesis_settings.register_profile("png", max_examples=50, deadline=None, data
 hypothesis_settings.register_profile("png-shrink", hypothesis_settings.get_profile("png"),
                                      phases=[Phase.explicit, Phase.generate, Phase.shrink])
 hypothesis_settings.load_profile("png")
+
+# Fixture setup/teardown files are most of the results and of `allure generate` time, so don't write them
+AllureFileLogger.report_container = lambda self, container: None
 
 # tests_wdt.py conflicts with the tests_wdt/ package (same base name).
 # The package supersedes the file; exclude the file so pytest doesn't choke.

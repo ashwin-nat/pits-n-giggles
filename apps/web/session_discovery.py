@@ -33,7 +33,6 @@ import aiofiles
 import orjson
 from async_lru import alru_cache
 
-import lib.overtake_analyzer as OvertakeAnalyzer
 import lib.race_analyzer as RaceAnalyzer
 from lib.f1_types import (F1Utils, PacketSessionData, SessionType23,
                           SessionType24)
@@ -369,6 +368,7 @@ def _parse_session_metadata(path: Path, logger: PngLogger) -> Optional[Dict[str,
     result: Dict[str, Any] = {
         'session_info': session_info,
         'is_spectator': is_spectator,
+        'game_year': data.get('game-year'),
         # Authoritative save time, written by every save path. Preferred over the
         # filename's date so renaming a save doesn't lose it.
         'saved_at': (data.get('debug') or {}).get('timestamp'),
@@ -516,6 +516,9 @@ def _make_session_entry(
     }
     if 'formula' in meta:
         entry['formula'] = meta['formula']
+    # The viewer builds its URL scope (e.g. f2-25) from this, so it must agree with the save
+    if game_year := outcome.get('game_year'):
+        entry['gameYear'] = game_year
     if lap_indicators := outcome.get('lap_indicators'):
         entry['lapIndicators'] = lap_indicators
     if best_ms := outcome.get('best_lap_time_ms'):
@@ -663,20 +666,7 @@ def check_recompute_json(json_data: Dict[str, Any]) -> bool:
     updated |= _fill_missing_tyre_wear(json_data)
     updated |= _ensure_records_container(json_data)
     updated |= _ensure_fastest_records(json_data)
-    updated |= _ensure_tyre_stats(json_data)
-    updated |= _ensure_overtake_records(json_data)
     return updated
-
-
-def _is_valid_json(data: Any) -> bool:
-    """Return True if data is already a dict or a valid JSON string."""
-    if isinstance(data, dict):
-        return True
-    try:
-        orjson.loads(data)
-        return True
-    except orjson.JSONDecodeError:
-        return False
 
 
 def _get_tyre_wear_history(driver_data: Dict[str, Any], start_lap: int, end_lap: int) -> List[Dict[str, Any]]:
@@ -729,56 +719,11 @@ def _ensure_fastest_records(json_data: Dict[str, Any]) -> bool:
     return False
 
 
-def _ensure_tyre_stats(json_data: Dict[str, Any]) -> bool:
-    """Ensure records['tyre-stats'] exists and contains all expected keys; recomputes if missing or stale."""
-    if 'tyre-stats' not in json_data['records']:
-        json_data['records']['tyre-stats'] = RaceAnalyzer.getTyreStintRecordsDict(json_data)
-        return True
-
-    required_keys = ['longest-tyre-stint', 'lowest-tyre-wear-per-lap', 'highest-tyre-wear']
-    for compound_stats in json_data['records']['tyre-stats'].values():
-        if any(key not in compound_stats for key in required_keys):
-            json_data['records']['tyre-stats'] = RaceAnalyzer.getTyreStintRecordsDict(json_data)
-            return True
-    return False
-
-
-def _ensure_overtake_records(json_data: Dict[str, Any]) -> bool:
-    """Ensure overtakes summary keys exist; re-runs OvertakeAnalyzer if the enriched fields are absent."""
-    if 'overtakes' not in json_data:
-        json_data['overtakes'] = {'records': []}
-        return True
-
-    required_keys = ['number-of-overtakes', 'most-heated-rivalries']
-    missing_keys = any(key not in json_data['overtakes'] for key in required_keys)
-    if not missing_keys:
-        return False
-
-    records = json_data['overtakes'].get('records', [])
-    if not records:
-        return True
-
-    mode = (
-        OvertakeAnalyzer.OvertakeAnalyzerMode.INPUT_MODE_LIST_OVERTAKE_RECORDS_JSON
-        if _is_valid_json(records[0])
-        else OvertakeAnalyzer.OvertakeAnalyzerMode.INPUT_MODE_LIST_CSV
-    )
-
-    enriched = OvertakeAnalyzer.OvertakeAnalyzer(
-        input_mode=mode,
-        input_data=records
-    ).toJSON()
-
-    json_data['overtakes'] = {**json_data['overtakes'], **enriched}
-    return True
-
-
 def _ensure_records_container(json_data: Dict[str, Any]) -> bool:
-    """Create the top-level 'records' dict with fastest and tyre-stats if it doesn't exist yet."""
+    """Create the top-level 'records' dict with fastest if it doesn't exist yet."""
     if 'records' not in json_data:
         json_data['records'] = {
             'fastest': RaceAnalyzer.getFastestTimesJson(json_data),
-            'tyre-stats': RaceAnalyzer.getTyreStintRecordsDict(json_data),
         }
         return True
     return False

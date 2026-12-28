@@ -144,14 +144,12 @@ class StreamOverlayData(BaseAPI):
             self.m_corner_cutting_warnings = self.m_ref_obj.m_packet_copies.m_packet_lap_data.m_cornerCuttingWarnings
             self.m_num_dt = self.m_ref_obj.m_packet_copies.m_packet_lap_data.m_numUnservedDriveThroughPens
             self.m_num_sg = self.m_ref_obj.m_packet_copies.m_packet_lap_data.m_numUnservedStopGoPens
-            self.m_num_collisions = len(self.m_ref_obj.m_collision_records)
         else:
             self.m_penalties = 0
             self.m_total_warnings = 0
             self.m_corner_cutting_warnings = 0
             self.m_num_dt = 0
             self.m_num_sg = 0
-            self.m_num_collisions = 0
 
     def __initGForce(self) -> None:
         """Prepares the player's g-force data.
@@ -436,7 +434,6 @@ class StreamOverlayData(BaseAPI):
                 "corner-cutting-warnings": self.m_corner_cutting_warnings,
                 "unserved-drive-through-pens": self.m_num_dt,
                 "unserved-stop-go-pens": self.m_num_sg,
-                "num-collisions" : self.m_num_collisions,
                 "speed-trap-record": self.m_speed_trap_record,
                 "circuit" : str(self.m_circuit),
                 "track-temperature": self.m_track_temp,

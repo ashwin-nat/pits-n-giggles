@@ -63,7 +63,7 @@ jobs:
           node-version: '22'
 
       - name: Set up pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: '10'
 
@@ -106,7 +106,7 @@ jobs:
         shell: bash
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.prep-artifact.outputs.artifact_name }}
           path: ${{ steps.prep-artifact.outputs.artifact_path }}
@@ -119,7 +119,7 @@ jobs:
         shell: bash
       - name: Upload smoke report
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: smoke-report-${{ runner.os }}
           path: smoke-report/
