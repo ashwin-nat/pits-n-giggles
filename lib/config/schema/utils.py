@@ -35,7 +35,7 @@ class ConflictError(ValueError):
     Args:
         message: The error message, as for ValueError.
         fields: Dotted paths of every field the rule involves, relative to the model that raises it
-            ("udp_custom_action_code", "pages.lap_times", "Network.server_port"). The config loader resets
+            ("udp_tyre_delta_action_code", "pages.lap_times", "Network.server_port"). The config loader resets
             all of them to their defaults.
     """
 

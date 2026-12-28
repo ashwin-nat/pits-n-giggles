@@ -51,7 +51,6 @@ class BackendSettingsChangeBase(PngAppMgrBase):
         # The HUD's keybinds are the HUD manager's: the backend only owns the Network ones
         udp_action_codes_applied = self.push_udp_action_codes_change(new_settings, "Network", [
             "udp_tyre_delta_action_code",
-            "udp_custom_action_code",
         ])
 
         # Update forwarding targets if changed - no restart needed

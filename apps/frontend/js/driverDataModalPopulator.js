@@ -841,53 +841,6 @@ class DriverModalPopulator {
         this.createModalDivElelements(tabPane, leftPanePopulator, rightPanePopulator);
     }
 
-    populateCollisionsInfoTab(tabPane) {
-
-        const table = document.createElement('table');
-        table.className = this.tableClassNames ;
-
-        // Create table header
-        const thead = document.createElement('thead');
-        const headerRow = document.createElement('tr');
-        const headers = [
-          'ID',
-          'Colliding driver',
-          'Lap',
-        ];
-
-        headers.forEach(headerText => {
-          const th = document.createElement('th');
-          th.textContent = headerText;
-          headerRow.appendChild(th);
-        });
-        thead.appendChild(headerRow);
-        table.appendChild(thead);
-
-        // Create table body
-        const tbody = document.createElement('tbody');
-        const playerIndex = this.data["index"];
-
-        let records;
-        if (!("collisions" in this.data && "records" in this.data["collisions"])) {
-            records = [];
-        } else {
-            records = this.data["collisions"]["records"];
-        }
-        records.forEach((record, index) => {
-            const otherDriverName = this.getCollisionOtherDriverName(playerIndex, record);
-            const lapNum = this.getCollisionLapNumber(playerIndex, record);
-            const row = tbody.insertRow();
-            this.populateTableRow(row, [
-                index+1,
-                otherDriverName,
-                lapNum
-            ]);
-        });
-
-        table.appendChild(tbody);
-        tabPane.appendChild(table);
-    }
-
     populateTyreSetsInfoTab(tabPane) {
 
         if (!this.telemetryEnabled) {
@@ -999,7 +952,7 @@ class DriverModalPopulator {
 
         // Call the globally accessible function, passing the data
         if (window.populateRaceControlMessagesTab) {
-            window.populateRaceControlMessagesTab(tabPane, messages);
+            window.populateRaceControlMessagesTab(tabPane, messages, this.data["index"]);
         } else {
             console.error('populateRaceControlMessagesTab function not found.');
             this.populateDataNotAvailableMessage(tabPane, "Race Control Messages grid could not be loaded.");
@@ -1021,7 +974,6 @@ class DriverModalPopulator {
             { id: 'ers-history', label: 'ERS Usage' },
             { id: 'car-damage', label: 'Car Damage' },
             { id: 'warns-pens-info', label: 'Warns/Pens' },
-            { id: 'collisions-info', label: 'Collisions' },
             { id: 'tyre-sets', label: 'Tyre Sets' },
             { id: 'player-info', label: 'Player Info' },
             { id: 'race-control', label: 'Race Control' },
@@ -1074,7 +1026,6 @@ class DriverModalPopulator {
             { id: 'ers-history', method: this.populateERSHistoryTab },
             { id: 'car-damage', method: this.populateCarDamageTab },
             { id: 'warns-pens-info', method: this.populateWarnsPensInfoTab },
-            { id: 'collisions-info', method: this.populateCollisionsInfoTab },
             { id: 'tyre-sets', method: this.populateTyreSetsInfoTab },
             { id: 'player-info', method: this.populatePlayerInfoTab },
             { id: 'race-control', method: this.populateRaceControlTab },
@@ -1148,24 +1099,6 @@ class DriverModalPopulator {
         containerDiv.appendChild(rightDiv);
 
         tabPane.appendChild(containerDiv);
-    }
-
-    getCollisionOtherDriverName(index, data) {
-
-        if (index == data["driver-1-index"]) {
-            return data["driver-2-name"];
-        } else {
-            return data["driver-1-name"];
-        }
-    }
-
-    getCollisionLapNumber(index, data) {
-
-        if (index == data["driver-1-index"]) {
-            return data["driver-1-lap"];
-        } else {
-            return data["driver-2-lap"];
-        }
     }
 
     showRawDataInTable(tabPane, data, errorMessage) {

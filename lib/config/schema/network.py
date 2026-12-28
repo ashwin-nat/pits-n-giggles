@@ -32,8 +32,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from meta.meta import APP_NAME
 
 from .diff import ConfigDiffMixin
-from .utils import (PortConflictError, PortType, UdpActionCodeConflictError, port_field,
-                    udp_action_field)
+from .utils import (PortConflictError, PortType, port_field, udp_action_field)
 
 # -------------------------------------- CLASS  DEFINITIONS ------------------------------------------------------------
 
@@ -101,7 +100,6 @@ class NetworkSettings(ConfigDiffMixin, BaseModel):
     )
 
     udp_tyre_delta_action_code: Optional[int] = udp_action_field("Tyre Delta Marker UDP Action Code")
-    udp_custom_action_code: Optional[int] = udp_action_field("Custom Marker UDP Action Code")
 
     wdt_interval_sec: int = Field(
         default=30,
@@ -127,20 +125,6 @@ class NetworkSettings(ConfigDiffMixin, BaseModel):
             }
         }
     )
-
-    @model_validator(mode="after")
-    def check_action_codes(self) -> "NetworkSettings":
-        fields_map = type(self).model_fields
-
-        if (self.udp_custom_action_code and self.udp_tyre_delta_action_code) and \
-                (self.udp_tyre_delta_action_code == self.udp_custom_action_code):
-            desc1 = fields_map["udp_tyre_delta_action_code"].description # pylint: disable=unsubscriptable-object
-            desc2 = fields_map["udp_custom_action_code"].description # pylint: disable=unsubscriptable-object
-            raise UdpActionCodeConflictError(
-                f"{desc1} and {desc2} must not be the same (both are {self.udp_tyre_delta_action_code})",
-                ["udp_tyre_delta_action_code", "udp_custom_action_code"])
-
-        return self
 
     @model_validator(mode="after")
     def check_port_conflicts(self) -> "NetworkSettings":

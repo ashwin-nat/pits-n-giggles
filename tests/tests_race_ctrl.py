@@ -22,9 +22,11 @@
 # pylint: skip-file
 
 import asyncio
+import logging
 import os
 import struct
 import sys
+from unittest.mock import AsyncMock
 
 import allure
 import pytest
@@ -34,6 +36,8 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from tests_base import F1TelemetryUnitTestsBase
 
+from apps.mcp_server.mcp_server.tools.get_session_events_for_driver import \
+    get_session_events_for_driver
 from lib.f1_types import PacketEventData, PacketHeader
 from lib.race_ctrl import (DriverRaceControlManager, MessageType,
                            RaceCtrlMsgBase, SessionRaceControlManager)
@@ -262,6 +266,33 @@ def test_frame_and_car_laps_in_json():
     assert exported["frame-id"] == 108342
     assert exported["involved-drivers"] == [4, 16]
     assert exported["car-laps"] == [12, None]
+
+
+# -------------------------------------- DRIVER'S OWN LAP --------------------------------------------------------------
+
+@allure.epic("Session state")
+@allure.feature("Race control messages")
+@allure.story("MCP driver events")
+@allure.title("MCP lap_num for car {driver_index}, car-laps {car_laps}: {expected}")
+@pytest.mark.parametrize("driver_index, car_laps, expected", [
+    (4, [12, 11], 12),
+    (16, [12, 11], 11),
+    (16, [12, None], 13),
+    (16, None, 13),
+])
+async def test_mcp_driver_events_show_own_lap(driver_index, car_laps, expected):
+    """Car 4 overtakes car 16 while the race leader is on lap 13. The MCP tool lists one driver's events.
+
+    Expected: that driver's own lap, or the leader's lap if car-laps is missing or has no lap for the driver."""
+    message = {"message-type": "OVERTAKE", "lap-number": 13, "involved-drivers": [4, 16]}
+    if car_laps is not None:
+        message["car-laps"] = car_laps
+    dealer = AsyncMock()
+    dealer.request.return_value = {"ok": True, "data": {"race-control": [message]}}
+
+    rsp = await get_session_events_for_driver(dealer, logging.getLogger(__name__), driver_index)
+
+    assert [msg["lap_num"] for msg in rsp["race_ctrl_msgs"]] == [expected]
 
 
 # -------------------------------------- 2026 SEASON PACK EVENTS -------------------------------------------------------

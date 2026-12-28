@@ -27,8 +27,6 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Tuple
 
-from lib.collisions_analyzer import (CollisionAnalyzer, CollisionAnalyzerMode,
-                                     CollisionRecord)
 from lib.delta import LapDeltaManager
 from lib.f1_types import (CarDamageData, CarStatusData,
                           F1Utils, LapData, PacketLapPositionsData,
@@ -105,7 +103,6 @@ class DataPerDriver:
         m_tyre_info (TyreInfo): Information about the driver's tire usage and condition.
         m_pit_info (PitInfo): Information about the driver's pit stops.
         m_car_info (CarInfo): Data related to the driver's car performance.
-        m_collision_records (List[CollisionRecord]): List of collision records involving the driver.
         m_warning_penalty_history (WarningPenaltyHistory): History of warnings and penalties received by the driver.
         m_packet_copies (PacketCopies): Copies of various data packets related to the driver's performance.
         m_per_lap_snapshots (Dict[int, PerLapSnapshotEntry]): Snapshots of the driver's performance per lap,
@@ -131,7 +128,6 @@ class DataPerDriver:
         "m_tyre_info",
         "m_pit_info",
         "m_car_info",
-        "m_collision_records",
         "m_warning_penalty_history",
         "m_packet_copies",
         "m_per_lap_snapshots",
@@ -209,7 +205,6 @@ class DataPerDriver:
         self.m_pit_info: PitInfo = PitInfo()
         self.m_car_info: CarInfo = CarInfo(total_laps, harvest_power_window_size)
 
-        self.m_collision_records: List[CollisionRecord] = []
         self.m_warning_penalty_history: WarningPenaltyHistory = WarningPenaltyHistory()
 
         # packet copies
@@ -354,9 +349,6 @@ class DataPerDriver:
 
         # Insert the lap time history against tyre used
         final_json["lap-time-history"] = self._getLapTimeHistoryJSON() # can be None, handled in frontend
-
-        # Collisions data
-        final_json["collisions"] = self.getCollisionStatsJSON()
 
         # Race control
         if include_race_ctrl_msgs:
@@ -1365,18 +1357,6 @@ class DataPerDriver:
             )
 
         return None
-
-    def getCollisionStatsJSON(self) -> Dict[str, Any]:
-        """Get the collision stats JSON.
-
-        Returns:
-            Dict[str, Any]: Collision stats JSON
-        """
-
-        collision_analyzer = CollisionAnalyzer(
-            input_mode=CollisionAnalyzerMode.INPUT_MODE_LIST_COLLISION_RECORDS,
-            input_data=self.m_collision_records)
-        return collision_analyzer.toJSON()
 
     def getFuelStatsJSON(self) -> Dict[str, Any]:
         """Get the fuel stats JSON.

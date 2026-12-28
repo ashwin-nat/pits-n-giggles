@@ -384,7 +384,6 @@ FIELDS: Dict[Type[BaseModel], Dict[str, FieldSpec]] = {
         "broker_router_port": PORT,
         "bind_address": IPv4(),
         "udp_tyre_delta_action_code": UDP_ACTION_CODE,
-        "udp_custom_action_code": UDP_ACTION_CODE,
         "wdt_interval_sec": IntRange(1, 120),
         "enable_pkt_ordering": FLAG,
     },

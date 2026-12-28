@@ -318,11 +318,6 @@ _HUD_OVERLAY_FLAGS = [name for name, field in HudSettings.model_fields.items()
 
 # File content breaking one rule, expected values afterwards, and values in the same file that must survive
 _BROKEN_RULES = {
-    "Network action codes equal": (
-        {"Network": {"udp_tyre_delta_action_code": 5, "udp_custom_action_code": 5, "server_port": 4999}},
-        {"Network.udp_tyre_delta_action_code": None, "Network.udp_custom_action_code": None},
-        {"Network.server_port": 4999},
-    ),
     "two Network TCP ports equal": (
         {"Network": {"server_port": 5000, "broker_xpub_port": 5000, "telemetry_port": 20800}},
         {"Network.server_port": 4768, "Network.broker_xpub_port": 53838},
@@ -367,9 +362,9 @@ _BROKEN_RULES = {
          "Display.refresh_interval": 300},
     ),
     "UDP action code in Network and HUD": (
-        {"Network": {"udp_custom_action_code": 3, "server_port": 4999},
+        {"Network": {"udp_tyre_delta_action_code": 3, "server_port": 4999},
          "HUD": {"mfd_toggle_udp_action_code": 3, "track_radar_range_m": 30}},
-        {"Network.udp_custom_action_code": None, "HUD.mfd_toggle_udp_action_code": None},
+        {"Network.udp_tyre_delta_action_code": None, "HUD.mfd_toggle_udp_action_code": None},
         {"Network.server_port": 4999, "HUD.track_radar_range_m": 30},
     ),
     "TCP port in Network and MCP": (
@@ -602,7 +597,7 @@ _PARTIAL_CONFIGS = {
         "StreamOverlay": {},
     },
     "partial network": {
-        "Network": {"telemetry_port": 21000, "udp_custom_action_code": 5},
+        "Network": {"telemetry_port": 21000, "udp_tyre_delta_action_code": 5},
     },
     "empty sections": {
         "Network": {}, "Capture": {}, "Display": {}, "Privacy": {}, "Forwarding": {}, "StreamOverlay": {},

@@ -24,7 +24,6 @@
 
 from typing import Any, Dict
 
-from apps.backend.state_mgmt_layer.overtakes import GetOvertakesStatus
 from apps.backend.state_mgmt_layer.session_state import SessionState
 
 from ..base import BaseAPI
@@ -46,10 +45,6 @@ class DriverInfoRsp(BaseAPI):
 
         self.m_rsp = session_state.getDriverInfoJsonByIndex(index)
         assert self.m_rsp
-        status, overtakes_info = session_state.getOvertakeJSON(self.m_rsp["driver-name"])
-        self.m_rsp["overtakes-status-code"] = str(status)
-        self.m_rsp['overtakes'] = overtakes_info
-        assert status != GetOvertakesStatus.INVALID_INDEX
 
     def toJSON(self) -> Dict[str, Any]:
         """Dump this object into JSON

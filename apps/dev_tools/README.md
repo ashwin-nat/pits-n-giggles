@@ -111,7 +111,7 @@ The same checks run automatically after every replay in `tests/integration_test/
 
 ## UDP Action Code Injector
 
-Crafts one synthetic `BUTTON_STATUS` event packet carrying the given UDP action codes and sends it to the backend — useful for triggering UDP-action-bound features (e.g. custom markers) without the game running.
+Crafts one synthetic `BUTTON_STATUS` event packet carrying the given UDP action codes and sends it to the backend — useful for triggering UDP-action-bound features (e.g. the tyre delta) without the game running.
 
 - `--action-code <int> [<int> ...]` (required) — the UDP action codes (1-12) to inject, all pressed in the one packet
 - `--session-uid <int>` (default 0) — header session UID. With 0 the backend keeps its session data, so presses can be injected alongside a replay. A nonzero UID that differs from the current one clears it

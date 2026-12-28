@@ -55,12 +55,12 @@ def test_save_viewer_write_api_on_by_default():
 @allure.title("A UDP action code cannot be used in both Network and HUD")
 def test_udp_action_code_shared_across_sections_rejected():
     """
-    Sets Network.udp_custom_action_code and HUD.mfd_toggle_udp_action_code to 3. Each section is valid on its own.
+    Sets Network.udp_tyre_delta_action_code and HUD.mfd_toggle_udp_action_code to 3. Each section is valid on its own.
 
     Expected: PngSettings raises a ValidationError naming the duplicate code.
     """
     with pytest.raises(ValidationError, match="Duplicate UDP action code 3") as exc:
-        PngSettings(Network=NetworkSettings(udp_custom_action_code=3),
+        PngSettings(Network=NetworkSettings(udp_tyre_delta_action_code=3),
                     HUD=HudSettings(mfd_toggle_udp_action_code=3))
     assert isinstance(exc.value.errors()[0]["ctx"]["error"], UdpActionCodeConflictError)
 
@@ -83,14 +83,14 @@ def test_udp_action_code_shared_within_hud_rejected():
 @allure.title("Distinct UDP action codes in Network and HUD are accepted")
 def test_udp_action_codes_distinct_across_sections_accepted():
     """
-    Sets Network.udp_custom_action_code to 3 and HUD.mfd_toggle_udp_action_code to 4.
+    Sets Network.udp_tyre_delta_action_code to 3 and HUD.mfd_toggle_udp_action_code to 4.
 
     Expected: PngSettings builds and keeps both codes.
     """
-    settings = PngSettings(Network=NetworkSettings(udp_custom_action_code=3),
+    settings = PngSettings(Network=NetworkSettings(udp_tyre_delta_action_code=3),
                            HUD=HudSettings(mfd_toggle_udp_action_code=4))
 
-    assert (settings.Network.udp_custom_action_code, settings.HUD.mfd_toggle_udp_action_code) == (3, 4)
+    assert (settings.Network.udp_tyre_delta_action_code, settings.HUD.mfd_toggle_udp_action_code) == (3, 4)
 
 # -------------------------------------- PORTS -------------------------------------------------------------------------
 
