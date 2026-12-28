@@ -27,8 +27,6 @@ This directory contains shared code used across multiple apps in the Pits N Gigg
 | `packet_forwarder.py` | Forwards raw UDP packets to external targets |
 | `fuel_rate_recommender.py` | Live fuel consumption modelling and recommendations |
 | `race_analyzer.py` | Post-race analysis utilities |
-| `collisions_analyzer.py` | Collision detection and tracking |
-| `overtake_analyzer.py` | Overtake detection |
 | `track_geometry.py` | Reads the per-layout track edges in `assets/track-data/c<n>.npz` and smooths them into plain-Python point loops |
 | `rolling_history.py` | Rolling window data history |
 | `rate_limiter.py` | Rate limiting for event emissions |

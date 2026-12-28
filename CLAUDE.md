@@ -127,7 +127,7 @@ Reusable modules consumed by multiple apps:
 - **`event_counter/`** — Rate/count statistics tracking for telemetry performance metrics
 - **`track_segment_info/`** — Track segment metadata and per-circuit sector boundary database
 
-`lib/` also holds ~19 single-file utility modules at the top level (e.g. `packet_cap.py`, `fuel_rate_recommender.py`, `race_analyzer.py`, `overtake_analyzer.py`, `collisions_analyzer.py`, `logger.py`, `version.py`) — see `lib/README.md` for the full table. Rules for `lib/`: no UI code or app-specific logic; no internal dependency on `lib/logger.py` — pass a logger object in instead.
+`lib/` also holds ~19 single-file utility modules at the top level (e.g. `packet_cap.py`, `fuel_rate_recommender.py`, `race_analyzer.py`, `logger.py`, `version.py`) — see `lib/README.md` for the full table. Rules for `lib/`: no UI code or app-specific logic; no internal dependency on `lib/logger.py` — pass a logger object in instead.
 
 ### Data Flow
 
