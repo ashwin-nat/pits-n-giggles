@@ -47,7 +47,7 @@ from lib.f1_types import (MAX_DRIVERS, CarStatusData, F1Utils,
                           PacketSessionHistoryData, PacketTimeTrialData,
                           PacketTyreSetsData, ResultStatus)
 from lib.pngt import EnvironmentTelemetryRecorder
-from lib.race_analyzer import getFastestTimesJson, getTyreStintRecordsDict
+from lib.race_analyzer import getFastestTimesJson
 from lib.race_ctrl import (DriverAiStatusChange, MessageType,
                            OvertakeRaceCtrlMsg, SessionRaceControlManager,
                            race_ctrl_event_msg_factory)
@@ -839,7 +839,6 @@ class SessionState:
         # Next, fastest lap and sector records
         final_json['records'] = {
             'fastest' : getFastestTimesJson(final_json),
-            'tyre-stats' : getTyreStintRecordsDict(final_json)
         }
 
         # Finally, race control messages and app version
@@ -1346,7 +1345,6 @@ class SessionState:
         final_json = self.getRaceInfoJSON()
         final_json['records'] = {
             'fastest' : getFastestTimesJson(final_json),
-            'tyre-stats' : getTyreStintRecordsDict(final_json),
         }
         return final_json
 

@@ -666,7 +666,6 @@ def check_recompute_json(json_data: Dict[str, Any]) -> bool:
     updated |= _fill_missing_tyre_wear(json_data)
     updated |= _ensure_records_container(json_data)
     updated |= _ensure_fastest_records(json_data)
-    updated |= _ensure_tyre_stats(json_data)
     return updated
 
 
@@ -720,26 +719,11 @@ def _ensure_fastest_records(json_data: Dict[str, Any]) -> bool:
     return False
 
 
-def _ensure_tyre_stats(json_data: Dict[str, Any]) -> bool:
-    """Ensure records['tyre-stats'] exists and contains all expected keys; recomputes if missing or stale."""
-    if 'tyre-stats' not in json_data['records']:
-        json_data['records']['tyre-stats'] = RaceAnalyzer.getTyreStintRecordsDict(json_data)
-        return True
-
-    required_keys = ['longest-tyre-stint', 'lowest-tyre-wear-per-lap', 'highest-tyre-wear']
-    for compound_stats in json_data['records']['tyre-stats'].values():
-        if any(key not in compound_stats for key in required_keys):
-            json_data['records']['tyre-stats'] = RaceAnalyzer.getTyreStintRecordsDict(json_data)
-            return True
-    return False
-
-
 def _ensure_records_container(json_data: Dict[str, Any]) -> bool:
-    """Create the top-level 'records' dict with fastest and tyre-stats if it doesn't exist yet."""
+    """Create the top-level 'records' dict with fastest if it doesn't exist yet."""
     if 'records' not in json_data:
         json_data['records'] = {
             'fastest': RaceAnalyzer.getFastestTimesJson(json_data),
-            'tyre-stats': RaceAnalyzer.getTyreStintRecordsDict(json_data),
         }
         return True
     return False

@@ -39,7 +39,6 @@ class RaceStatsModalPopulator {
         // Array of tabs with ID and label
         const tabs = [
             { id: 'lap-time-records', label: 'Lap Time Records' },
-            { id: 'tyre-stint-records', label: 'Tyre Stint Records' },
             { id: 'custom-markers', label: 'Custom Markers' },
             { id: 'position-history', label: 'Position History' },
             { id: 'tyre-stint-history', label: 'Tyre Stint History' },
@@ -80,7 +79,6 @@ class RaceStatsModalPopulator {
         // Array of tabs with ID and method to populate content
         const tabs = [
             { id: 'lap-time-records', method: this.populateLapTimeRecordsTab },
-            { id: 'tyre-stint-records', method: this.populateTyreStintRecordsTab },
             { id: 'custom-markers', method: this.populateCustomMarkersTab },
             { id: 'position-history', method: this.populatePositionHistoryTab },
             { id: 'tyre-stint-history', method: this.populateTyreStintHistoryTab },
@@ -176,14 +174,6 @@ class RaceStatsModalPopulator {
 
         table.appendChild(customMarkersTableBody);
         containerDiv.appendChild(table);
-        tabPane.appendChild(containerDiv);
-    }
-
-    populateTyreStintRecordsTab(tabPane) {
-
-        const containerDiv = document.createElement('div');
-        const records = new F1TyreRecords(containerDiv, this.iconCache);
-        records.update(this.data["records"]["tyre-stats"]);
         tabPane.appendChild(containerDiv);
     }
 
@@ -400,37 +390,6 @@ class RaceStatsModalPopulator {
             const cell = row.insertCell();
             cell.textContent = cellValue;
         });
-    }
-
-    insertTyreStintRecordRow(tyreStintRecordsTableBody, compound, compoundRecords) {
-
-        const longestTyreStintDriverName = compoundRecords["longest-tyre-stint"]["driver-name"];
-        const longestTyreStintLength = compoundRecords["longest-tyre-stint"]["value"];
-
-        const lowestTyreWearPerLapDriverName = compoundRecords["lowest-tyre-wear-per-lap"]["driver-name"];
-        const lowestTyreWearPerLap = compoundRecords["lowest-tyre-wear-per-lap"]["value"];
-
-        const highestTyreWearDriverName = compoundRecords["highest-tyre-wear"]["driver-name"];
-        const highestTyreWear = compoundRecords["highest-tyre-wear"]["value"];
-
-        const row1 = tyreStintRecordsTableBody.insertRow();
-        const compoundCell1 = row1.insertCell();
-        compoundCell1.textContent = compound;
-        compoundCell1.setAttribute('rowspan', '3'); // Merge cells vertically
-
-        row1.insertCell().textContent = 'Longest Stint';
-        row1.insertCell().textContent = longestTyreStintDriverName;
-        row1.insertCell().textContent = longestTyreStintLength + " laps";
-
-        const row2 = tyreStintRecordsTableBody.insertRow();
-        row2.insertCell().textContent = 'Least Tyre Wear Per Lap';
-        row2.insertCell().textContent = lowestTyreWearPerLapDriverName;
-        row2.insertCell().textContent = formatFloat(lowestTyreWearPerLap) + "%";
-
-        const row3 = tyreStintRecordsTableBody.insertRow();
-        row3.insertCell().textContent = 'Highest Tyre Wear';
-        row3.insertCell().textContent = highestTyreWearDriverName;
-        row3.insertCell().textContent = formatFloat(highestTyreWear) + "%";
     }
 
     isObjectEmpty(obj) {

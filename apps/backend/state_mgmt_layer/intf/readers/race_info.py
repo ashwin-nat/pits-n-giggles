@@ -63,9 +63,6 @@ class RaceInfoData(BaseAPI):
             except ValueError:
                 self.m_rsp["records"]["fastest"] = None
 
-        if "tyre-stats" not in self.m_rsp["records"]:
-            self.m_rsp["records"]["tyre-stats"] = RaceAnalyzer.getTyreStintRecordsDict(self.m_rsp)
-
         self.m_rsp["custom-markers"] = self.m_session_state.m_custom_markers_history.getJSONList()
         if self.m_session_state.m_session_info.is_valid:
             drivers_list_rsp = DriversListRsp(
