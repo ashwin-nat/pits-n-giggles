@@ -443,8 +443,6 @@ class F1TelemetryHandler:
                 PacketEventData.EventPacketType.FASTEST_LAP: processFastestLapUpdate,
                 PacketEventData.EventPacketType.SESSION_STARTED: handleSessionStartEvent,
                 PacketEventData.EventPacketType.RETIREMENT: processRetirementEvent,
-                PacketEventData.EventPacketType.OVERTAKE: processOvertakeEvent,
-                PacketEventData.EventPacketType.COLLISION: processCollisionsEvent,
                 PacketEventData.EventPacketType.FLASHBACK: handleFlashBackEvent,
                 PacketEventData.EventPacketType.START_LIGHTS: handleStartLightsEvent,
                 PacketEventData.EventPacketType.LIGHTS_OUT: handleStartLightsEvent,
@@ -730,25 +728,6 @@ class F1TelemetryHandler:
             """
 
             self.m_session_state_ref.processRetirement(packet.mEventDetails)
-
-        async def processCollisionsEvent(packet: PacketEventData) -> None:
-            """Update the data structures with collisions event udpate.
-
-            Args:
-                packet (PacketEventData): The event packet
-            """
-
-            record: PacketEventData.Collision = packet.mEventDetails
-            self.m_session_state_ref.processCollisionEvent(record)
-
-        async def processOvertakeEvent(packet: PacketEventData) -> None:
-            """Add the overtake event to the tracker
-
-            Args:
-                packet (PacketEventData): Incoming event packet
-            """
-            record: PacketEventData.Overtake = packet.mEventDetails
-            self.m_session_state_ref.processOvertakeEvent(record)
 
         async def handleChequeredFlagEvent(packet: PacketEventData) -> None:
             """Handle the chequered flag event

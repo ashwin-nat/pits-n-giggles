@@ -66,26 +66,6 @@ class RaceInfoData(BaseAPI):
         if "tyre-stats" not in self.m_rsp["records"]:
             self.m_rsp["records"]["tyre-stats"] = RaceAnalyzer.getTyreStintRecordsDict(self.m_rsp)
 
-        should_recompute_overtakes = False
-        if "overtakes" not in self.m_rsp:
-            self.m_rsp["overtakes"] = {
-                "records" : []
-            }
-            should_recompute_overtakes = True
-
-        expected_keys = [
-            "number-of-overtakes",
-            "number-of-times-overtaken",
-            "most-heated-rivalries"
-        ]
-        for key in expected_keys:
-            if key not in self.m_rsp["overtakes"]:
-                should_recompute_overtakes = True
-
-        if should_recompute_overtakes:
-            _, overtake_records = self.m_session_state.getOvertakeJSON()
-            self.m_rsp["overtakes"] = self.m_rsp["overtakes"] | overtake_records
-
         self.m_rsp["custom-markers"] = self.m_session_state.m_custom_markers_history.getJSONList()
         if self.m_session_state.m_session_info.is_valid:
             drivers_list_rsp = DriversListRsp(
