@@ -9,7 +9,7 @@ OverlayWindow {
 
     property real scaleFactor: 1.0
     readonly property int pastWidth: 450        // window width when not expanded
-    readonly property real lookAheadFrac: 1/3   // strip width as a fraction of pastWidth; tune in the sim
+    readonly property real lookAheadFrac: 1/3   // strip width as a fraction of pastWidth
     readonly property int stripWidth: Math.round(pastWidth * lookAheadFrac)
     readonly property int baseWidth: pastWidth + (expanded ? stripWidth : 0)
     readonly property int tagHeaderHeight: 24   // strip above the chart for the reference tag, only when expanded
@@ -390,7 +390,7 @@ OverlayWindow {
                         Rectangle {
                             width: 1
                             height: parent.height
-                            color: "#808080"
+                            color: "#C0C0C0"
                         }
                     }
                 }
@@ -474,6 +474,17 @@ OverlayWindow {
                         }
                     }
                 }
+            }
+
+            // Border around the past graph and the look-ahead strip, just outside so it doesn't cover the lines at 0 and 100
+            Rectangle {
+                x: mainLayout.x + traceRow.x - 1
+                y: mainLayout.y + traceRow.y - 1
+                width: traceRow.width + 2
+                height: traceRow.height + 2
+                color: "transparent"
+                border.color: "#C0C0C0"
+                border.width: 1
             }
 
             // Reference tag: large at the chart's mid height while flashing, then small in the header strip.
