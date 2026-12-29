@@ -26,7 +26,7 @@ import itertools
 import threading
 from typing import Callable, Dict, Optional, Tuple
 
-import orjson
+import msgspec
 import zmq
 
 from lib.event_counter import EventCounter
@@ -198,7 +198,7 @@ class IpcDealerClient:
         """
         assert self._running, \
             "IpcDealerClient.start() must be running before fire() — run it in a thread first"
-        payload = orjson.dumps(data)
+        payload = msgspec.json.encode(data)
         with self._pipe_lock:
             try:
                 self._pipe_write.send_multipart(
@@ -240,7 +240,7 @@ class IpcDealerClient:
         assert threading.get_ident() != self._loop_thread_id, \
             "IpcDealerClient.request() called from the loop thread — deadlock. Use fire() or a different thread."
 
-        payload = orjson.dumps(data)
+        payload = msgspec.json.encode(data)
         req_id = next(self._req_counter).to_bytes(8, "big")
         event = threading.Event()
         slot: dict = {}
@@ -367,7 +367,7 @@ class IpcDealerClient:
         if len(frames) == 3:
             req_id = frames[1]
             try:
-                reply = orjson.loads(frames[-1])
+                reply = msgspec.json.decode(frames[-1])
             except (ValueError, TypeError):
                 reply = {"status": "error", "reason": "invalid reply payload"}
             self.stats.track_event("__REPLY__", reply.get("status", "data"))
@@ -386,7 +386,7 @@ class IpcDealerClient:
         self.stats.track_packet("__INCOMING__", topic, sum(len(f) for f in frames))
 
         try:
-            data = orjson.loads(payload_bytes)
+            data = msgspec.json.decode(payload_bytes)
         except (ValueError, TypeError):
             self.stats.track_event("__DROP__", "invalid_json")
             if wants_reply:
@@ -459,7 +459,7 @@ class IpcDealerClient:
 
     def _send_reply(self, sender_id: bytes, req_id: bytes, reply: dict) -> None:
         try:
-            self.socket.send_multipart([sender_id, req_id, orjson.dumps(reply)], flags=zmq.NOBLOCK)
+            self.socket.send_multipart([sender_id, req_id, msgspec.json.encode(reply)], flags=zmq.NOBLOCK)
             self.stats.track_event("__REPLY__", reply.get("status", "data"))
         except zmq.ZMQError as e:  # pragma: no cover - needs a socket faulted mid-send
             self.stats.track_event("__ERROR__", "reply_send_failed")

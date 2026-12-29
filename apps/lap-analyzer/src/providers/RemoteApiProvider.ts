@@ -72,7 +72,7 @@ export class RemoteApiProvider implements LapAnalyzerProvider {
   ): Promise<TelemetryPoint[]> {
     const path = `${API_ROOT}/telemetry/${encodeURIComponent(sessionId)}/${driverIndex}/${lapNumber}`;
     const lap = await getJson<Record<string, (number | null)[]>>(path);
-    // The values are float32's shortest text, so Float32Array gives back exactly what getSensor() decodes.
+    // The values are float32 widened to float64, so Float32Array gives back exactly what getSensor() decodes.
     const arrays: Record<string, Float32Array> = {};
     for (const key of new Set(["lap_distance", "lap_time_ms", ...sensors])) {
       if (lap[key] !== undefined) {

@@ -39,7 +39,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List
 
-import orjson
+import msgspec
 from pydantic import ValidationError
 from quart import url_for
 from watchfiles import awatch
@@ -142,8 +142,8 @@ def _read_lap_json(
         raise _TelemetryRequestError(
             'INTERNAL_ERROR', 'Failed to read telemetry from the recording', HTTPStatus.INTERNAL_SERVER_ERROR
         ) from exc
-    # orjson writes each float32 as its shortest text, which reads back to the same float32, and NaN as null.
-    return orjson.dumps(arrays, option=orjson.OPT_SERIALIZE_NUMPY)
+    # float32 values become Python floats, which read back to the same float32. NaN becomes null.
+    return msgspec.json.encode({key: array.tolist() for key, array in arrays.items()})
 
 
 def _read_environment_json(server: "WebServer", entry: PngtSessionEntry) -> bytes:
@@ -159,7 +159,7 @@ def _read_environment_json(server: "WebServer", entry: PngtSessionEntry) -> byte
         raise _TelemetryRequestError(
             'INTERNAL_ERROR', 'Failed to read environment data from the recording', HTTPStatus.INTERNAL_SERVER_ERROR
         ) from exc
-    return orjson.dumps(arrays, option=orjson.OPT_SERIALIZE_NUMPY)
+    return msgspec.json.encode({key: array.tolist() for key, array in arrays.items()})
 
 
 def _update_cached_session_name(session_id: str, new_name: str) -> None:

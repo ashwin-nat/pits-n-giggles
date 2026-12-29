@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import allure
-import orjson
+import msgspec
 import pytest
 
 from lib.file_discovery import DiscoveryConfig, discover_all, watch_filter
@@ -194,9 +194,9 @@ async def test_unloadable_cache_entry_is_reparsed(tmp_path):
     await _run_all(tmp_path, [_make_handler("*.alpha", ".cache_alpha.json.gz")])
 
     cache_path = tmp_path / ".cache_alpha.json.gz"
-    cache = orjson.loads(gzip.decompress(cache_path.read_bytes()))
+    cache = msgspec.json.decode(gzip.decompress(cache_path.read_bytes()))
     del cache["a.alpha"]["data"]["content"]
-    cache_path.write_bytes(gzip.compress(orjson.dumps(cache)))
+    cache_path.write_bytes(gzip.compress(msgspec.json.encode(cache)))
 
     calls = []
     results = await _run_all(tmp_path, [_counting(_make_handler("*.alpha", ".cache_alpha.json.gz"), calls)])

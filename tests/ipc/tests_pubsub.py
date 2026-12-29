@@ -28,7 +28,6 @@ import time
 import sys
 import os
 import zmq
-import orjson
 from unittest.mock import Mock
 
 # Add the parent directory to the Python path
