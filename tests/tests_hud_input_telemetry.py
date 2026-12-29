@@ -26,17 +26,21 @@ ghost and look-ahead helpers."""
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 import math
-from typing import Optional
+import sys
+from typing import Iterator, Optional
+from unittest.mock import MagicMock
 
 import allure
 import pytest
 
 from apps.hud.common import format_delta, is_safety_car
 from apps.hud.ui.hf_types import InputTelemetryData
-from apps.hud.ui.overlays.input_telemetry.input_telemetry import _delta_display, _is_new_sample
+from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
+from apps.hud.ui.overlays.input_telemetry.input_telemetry import (InputTelemetryOverlay, _delta_display,
+                                                                  _is_new_sample)
 from apps.hud.ui.overlays.input_telemetry.reference import (ahead_index, build_reference, delta_ms,
                                                             failure_tag, ghost_at, mode_tag)
-from lib.config import ReferenceMode
+from lib.config import OverlayPosition, PngSettings, ReferenceMode
 
 pytestmark = allure.feature("Input telemetry overlay")
 
@@ -318,3 +322,142 @@ def test_delta_display(case: str, ref_delta_ms: float, is_sc: bool, sc_delta_sec
     """As in the lap timer: the delta to the reference, or under SC/VSC the game's SC delta in its place; `---` in
     white when the one in play is missing."""
     assert _delta_display(ref_delta_ms, is_sc, sc_delta_sec) == expected
+
+
+# -------------------------------------- WINDOW POSITION ---------------------------------------------------------------
+
+_X, _Y = 700, 400
+
+@pytest.fixture(name="overlay_window", scope="module")
+def _overlay_window() -> Iterator[InputTelemetryOverlay]:
+    """The real overlay on Qt's offscreen platform. One for the file: Qt crashes if its app is made again and again."""
+    if sys.platform != "win32":
+        pytest.skip("overlay windows are Windows only")
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("QT_QPA_PLATFORM", "offscreen")
+        env.setenv("QT_QUICK_BACKEND", "software")
+        from PySide6.QtWidgets import QApplication  # pylint: disable=import-outside-toplevel
+        app = QApplication.instance() or QApplication([])
+        overlay = InputTelemetryOverlay(OverlayCtx(PngSettings(), MagicMock(), MagicMock()))
+        overlay.set_window_manager(MagicMock())
+        yield overlay
+        # Else Qt still calls the filter at exit, on a half torn down overlay
+        overlay.root.removeEventFilter(overlay)
+        overlay.root.close()
+        app.processEvents()
+
+@pytest.fixture(name="overlay")
+def _overlay(overlay_window: InputTelemetryOverlay) -> InputTelemetryOverlay:
+    """The overlay locked, with no reference, at (_X, _Y) and 1x."""
+    overlay_window.set_locked_state(True)
+    overlay_window.dispatch_event("session_reset", {"seq": 0})
+    _set_config(overlay_window, 1.0)
+    return overlay_window
+
+def _set_config(overlay: InputTelemetryOverlay, scale: float):
+    overlay.dispatch_event("__set_config__", OverlayPosition(x=_X, y=_Y, scale_factor=scale).toJSON())
+
+def _set_mode(overlay: InputTelemetryOverlay, mode: ReferenceMode):
+    overlay.dispatch_event("set_reference_mode", {"mode": mode.value, "seq": 1})
+
+def _saved(overlay: InputTelemetryOverlay) -> tuple:
+    info = overlay.get_window_info()
+    return info.x, info.y
+
+def _geometry(overlay: InputTelemetryOverlay) -> tuple:
+    return overlay.root.x(), overlay.root.y(), overlay.root.width(), overlay.root.height()
+
+
+@allure.story("Window position")
+@allure.title("At {scale}x, expanding by {trigger} keeps the centre and the saved position")
+@pytest.mark.parametrize("trigger", ["reference", "unlock", "both"])
+@pytest.mark.parametrize("scale, wide", [
+    (1.0, (_X - 75, _Y - 24, 600, 166)),
+    (2.0, (_X - 150, _Y - 48, 1200, 332)),
+])
+def test_expand_around_centre(overlay: InputTelemetryOverlay, trigger: str, scale: float, wide: tuple):
+    """A reference mode, or unlocking, widens the window equally on both sides, and adds the header above and the footer
+    below the chart. The position reported for saving never changes, and undoing the trigger puts the window back exactly where it was."""
+    _set_config(overlay, scale)
+    narrow = _geometry(overlay)
+    if trigger != "unlock":
+        _set_mode(overlay, ReferenceMode.PB)
+    if trigger != "reference":
+        overlay.set_locked_state(False)
+    assert _geometry(overlay) == wide
+    assert _saved(overlay) == (_X, _Y)
+
+    if trigger == "both":
+        overlay.set_locked_state(True)
+        assert _geometry(overlay) == wide    # the reference still needs the room
+    overlay.set_locked_state(True)
+    _set_mode(overlay, ReferenceMode.OFF)
+    assert _geometry(overlay) == narrow == (_X, _Y, 450 * scale, 120 * scale)
+    assert _saved(overlay) == (_X, _Y)
+
+
+@allure.story("Window position")
+@allure.title("Mode {before} -> {after} while unlocked: no move until the lock, then the size follows {after}")
+@pytest.mark.parametrize("before, after, locked_geometry", [
+    ("off", "pb", (_X - 75, _Y - 24, 600, 166)),
+    ("pb", "sb", (_X - 75, _Y - 24, 600, 166)),
+    ("sb", "off", (_X, _Y, 450, 120)),
+])
+def test_mode_change_while_unlocked(overlay: InputTelemetryOverlay, before: str, after: str, locked_geometry: tuple):
+    """Unlocked, the window is already at full size, so a mode change leaves it alone. Locking sizes it for the
+    new mode, not the one it was unlocked in, and the saved position never changes."""
+    _set_mode(overlay, ReferenceMode(before))
+    overlay.set_locked_state(False)
+    _set_mode(overlay, ReferenceMode(after))
+    assert _geometry(overlay) == (_X - 75, _Y - 24, 600, 166)
+    assert overlay.root.property("referenceEnabled") is (after != "off")
+    assert _saved(overlay) == (_X, _Y)
+
+    overlay.set_locked_state(True)
+    assert _geometry(overlay) == locked_geometry
+    assert _saved(overlay) == (_X, _Y)
+
+
+@allure.story("Window position")
+@allure.title("A new session while unlocked leaves the window wide until the lock")
+def test_session_reset_while_unlocked(overlay: InputTelemetryOverlay):
+    """The session reset turns the reference off, but the window stays at full size while the user places it."""
+    _set_mode(overlay, ReferenceMode.PB)
+    overlay.set_locked_state(False)
+    overlay.dispatch_event("session_reset", {"seq": 2})
+    assert _geometry(overlay) == (_X - 75, _Y - 24, 600, 166)
+    overlay.set_locked_state(True)
+    assert _geometry(overlay) == (_X, _Y, 450, 120)
+
+
+@allure.story("Window position")
+@allure.title("A new session narrows the window back to its saved position")
+def test_session_reset_restores_position(overlay: InputTelemetryOverlay):
+    """The session reset turns the reference off, so the window returns to its normal width and place."""
+    _set_mode(overlay, ReferenceMode.SB)
+    overlay.dispatch_event("session_reset", {"seq": 2})
+    assert _geometry(overlay) == (_X, _Y, 450, 120)
+
+
+@allure.story("Window position")
+@allure.title("A layout applied while expanded is placed using its own scale")
+def test_set_config_while_expanded(overlay: InputTelemetryOverlay):
+    """The layout holds the normal-size position. Applied to an expanded window with a new scale, the shift comes from
+    the new scale and the saved position reads back unchanged."""
+    overlay.set_locked_state(False)
+    _set_config(overlay, 2.0)
+    assert _geometry(overlay) == (_X - 150, _Y - 48, 1200, 332)
+    assert _saved(overlay) == (_X, _Y)
+
+
+@allure.story("Window position")
+@allure.title("Resizing while expanded keeps the centre when the window narrows")
+def test_resize_while_expanded(overlay: InputTelemetryOverlay):
+    """After a scale change in unlocked mode, locking narrows the window around the centre it was left at."""
+    overlay.set_locked_state(False)
+    overlay.set_ui_scale(1.5)
+    centre = overlay.root.x() + overlay.root.width() / 2
+    overlay.set_locked_state(True)
+    assert overlay.root.width() == 675
+    assert overlay.root.x() + overlay.root.width() / 2 == pytest.approx(centre, abs=1)
+    assert _saved(overlay) == (overlay.root.x(), overlay.root.y())

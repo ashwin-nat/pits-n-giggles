@@ -396,7 +396,7 @@ class BaseOverlay(QmlBridge, QObject):
         self._root.setIcon(icon)
 
     def apply_config(self):
-        self._root.setPosition(self.config.x, self.config.y)
+        self._root.setPosition(QPoint(self.config.x, self.config.y) - self.expand_shift(self.scale_factor))
         self._root.setOpacity(1.0 if self.get_visibility() else 0.0)
         self.set_opacity(self.opacity)
 
@@ -542,14 +542,22 @@ class BaseOverlay(QmlBridge, QObject):
         self._shown = visible
         self.animate_fade(visible)
 
+    def expand_shift(self, _scale: float) -> QPoint:
+        """How far left of and above its saved position the window currently sits, at the given scale. 0 by default.
+
+        Override in overlays that also grow left or up, so the saved position stays that of the normal size.
+        """
+        return QPoint(0, 0)
+
     def get_window_info(self) -> OverlayPosition:
-        pos = self._root.position()
+        pos = self._root.position() + self.expand_shift(self.scale_factor)
         return OverlayPosition(x=pos.x(), y=pos.y(), scale_factor=self.scale_factor,
                                opacity_override=self.config.opacity_override)
 
     def set_window_position(self, config: OverlayPosition):
         self.config = config
-        self._root.setPosition(config.x, config.y)
+        # The config's scale, as the caller applies it only after this
+        self._root.setPosition(QPoint(config.x, config.y) - self.expand_shift(config.scale_factor))
 
     def get_visibility(self) -> bool:
         return self._root.isVisible()

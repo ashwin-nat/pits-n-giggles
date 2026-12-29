@@ -26,6 +26,8 @@ import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, final
 
+from PySide6.QtCore import QPoint
+
 from apps.hud.common import (DELTA_DEFAULT_COLOR, DELTA_DEFAULT_TEXT,
                              format_delta, get_ref_row, is_safety_car)
 from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
@@ -84,6 +86,7 @@ class InputTelemetryOverlay(BaseOverlay):
         self._last_frame_id: Optional[int] = None
         self._ref_mode = ReferenceMode.OFF
         self._ref_seq = 0
+        self._expanded = False  # window has room for the tag header, look-ahead strip and delta
         self._reference: Optional[ReferenceLap] = None
         self._is_sc = False
         self._sc_delta_sec: Optional[float] = None
@@ -137,6 +140,31 @@ class InputTelemetryOverlay(BaseOverlay):
         self.invoke_qml_method("updateTelemetry", data.throttle, data.brake, data.steering, data.rev_pct,
                                ghost_t, ghost_b, ghost_s, ahead_idx)
 
+    @final
+    def set_locked_state(self, locked: bool):
+        """Set locked state. Unlocked, the overlay shows its full size so it can be placed with a reference in mind."""
+        super().set_locked_state(locked)
+        self._update_expanded()
+
+    @final
+    def expand_shift(self, scale: float) -> QPoint:
+        """While expanded, half the look-ahead strip and the whole tag header: the overlay's horizontal centre and
+        the chart's vertical position stay in place."""
+        if not self._expanded:
+            return QPoint(0, 0)
+        return QPoint(round(self.root.property("stripWidth") * scale / 2),
+                      round(self.root.property("tagHeaderHeight") * scale))
+
+    def _update_expanded(self):
+        """Expand or shrink the window in place, to match the reference mode and locked state."""
+        expanded = self._ref_mode != ReferenceMode.OFF or not self.locked
+        if expanded == self._expanded:
+            return
+        saved_pos = self.root.position() + self.expand_shift(self.scale_factor)
+        self._expanded = expanded
+        self.root.setPosition(saved_pos - self.expand_shift(self.scale_factor))
+        self.set_qml_property("expanded", expanded)
+
     def _register_reference_handlers(self):
         """Reference lap and session events from OverlaysMgr. Each carries the seq it belongs to."""
 
@@ -157,6 +185,7 @@ class InputTelemetryOverlay(BaseOverlay):
             self._sc_delta_sec = None
             self._show_delta(DELTA_DEFAULT_TEXT, DELTA_DEFAULT_COLOR)
             self.set_qml_property("referenceEnabled", False)
+            self._update_expanded()
             self.set_qml_property("refTag", "")
             self.invoke_qml_method("resetAll")
 
@@ -168,6 +197,7 @@ class InputTelemetryOverlay(BaseOverlay):
             self._show_delta(DELTA_DEFAULT_TEXT, DELTA_DEFAULT_COLOR)
             self.invoke_qml_method("clearGhost")
             self.set_qml_property("referenceEnabled", self._ref_mode != ReferenceMode.OFF)
+            self._update_expanded()
             self._show_tag(mode_tag(self._ref_mode))
 
         @self.on_event("reference_lap")

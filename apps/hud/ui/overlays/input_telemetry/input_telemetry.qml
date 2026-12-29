@@ -8,13 +8,13 @@ OverlayWindow {
     visible: false
 
     property real scaleFactor: 1.0
-    readonly property int pastWidth: 450        // window width with no reference
+    readonly property int pastWidth: 450        // window width when not expanded
     readonly property real lookAheadFrac: 1/3   // strip width as a fraction of pastWidth; tune in the sim
     readonly property int stripWidth: Math.round(pastWidth * lookAheadFrac)
-    readonly property int baseWidth: pastWidth + (referenceEnabled ? stripWidth : 0)
-    readonly property int tagHeaderHeight: 24   // strip above the chart for the reference tag
-    readonly property int deltaFooterHeight: 22 // strip below the chart for the delta, only with a reference
-    readonly property int baseHeight: 120 + tagHeaderHeight + (referenceEnabled ? deltaFooterHeight : 0)
+    readonly property int baseWidth: pastWidth + (expanded ? stripWidth : 0)
+    readonly property int tagHeaderHeight: 24   // strip above the chart for the reference tag, only when expanded
+    readonly property int deltaFooterHeight: 22 // strip below the chart for the delta, only when expanded
+    readonly property int baseHeight: 120 + (expanded ? tagHeaderHeight + deltaFooterHeight : 0)
 
     width: baseWidth * scaleFactor
     height: baseHeight * scaleFactor
@@ -38,6 +38,8 @@ OverlayWindow {
 
     // Reference lap ghost (NaN = no ghost sample)
     property bool referenceEnabled: false
+    // Room for the tag header, look-ahead strip and delta. Set from Python, which moves the window to match
+    property bool expanded: false
     property string refTag: ""
     property bool tagFlashing: false
     property real ghostAlpha: 0.5
@@ -222,8 +224,8 @@ OverlayWindow {
                 id: mainLayout
                 anchors.fill: parent
                 anchors.margins: 8
-                anchors.topMargin: 8 + root.tagHeaderHeight
-                anchors.bottomMargin: 8 + (root.referenceEnabled ? root.deltaFooterHeight : 0)
+                anchors.topMargin: 8 + (root.expanded ? root.tagHeaderHeight : 0)
+                anchors.bottomMargin: 8 + (root.expanded ? root.deltaFooterHeight : 0)
                 spacing: 10   // tighter spacing between chart and bars
 
             //----------------------------------------------------------------
@@ -236,7 +238,7 @@ OverlayWindow {
 
                     Item {
                         id: graphArea
-                        // Fixed at the no-reference width, so the window's growth all goes to the strip
+                        // Fixed at the unexpanded width, so the window's growth all goes to the strip
                         Layout.preferredWidth: (root.pastWidth - 12 - 2 * mainLayout.anchors.margins
                                                 - mainLayout.spacing - bars.Layout.preferredWidth)
                         Layout.fillHeight: true
@@ -341,7 +343,7 @@ OverlayWindow {
                     // Upcoming reference inputs, at the past graph's pixels per sample
                     Rectangle {
                         id: lookAheadStrip
-                        visible: root.referenceEnabled
+                        visible: root.expanded
                         Layout.preferredWidth: root.stripWidth
                         Layout.fillHeight: true
                         color: "#0d0d0d"
@@ -474,11 +476,10 @@ OverlayWindow {
                 }
             }
 
-            // Reference tag: large over the middle of the chart while flashing, then small in the header strip,
-            // centred over the chart. Hidden after the flash when the reference is off.
+            // Reference tag: large at the chart's mid height while flashing, then small in the header strip.
+            // Centred on the window's full width. Hidden after the flash when the reference is off.
             Text {
                 id: refTagText
-                readonly property real centreX: mainLayout.x + traceRow.x + graphArea.x + graphArea.width / 2
                 readonly property real flashCentreY: mainLayout.y + traceRow.y + graphArea.y + graphArea.height / 2
                 readonly property real headerCentreY: (mainLayout.y - 2) / 2
                 text: root.refTag
@@ -490,8 +491,8 @@ OverlayWindow {
                 styleColor: "#000000"
                 transformOrigin: Item.Center
                 scale: root.tagFlashing ? 1.0 : 0.8
-                x: centreX - width / 2
-                y: (root.tagFlashing ? flashCentreY : headerCentreY) - height / 2
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: (root.tagFlashing || !root.referenceEnabled ? flashCentreY : headerCentreY) - height / 2
                 opacity: root.refTag !== "" && (root.tagFlashing || root.referenceEnabled) ? 1 : 0
                 visible: opacity > 0
 
@@ -500,16 +501,16 @@ OverlayWindow {
                 Behavior on opacity { NumberAnimation { duration: 200 } }
             }
 
-            // Delta to the reference, in the footer strip centred under the chart
+            // Delta to the reference, in the footer strip, centred on the window's full width
             Text {
                 id: deltaLabel
-                visible: root.referenceEnabled
+                visible: root.expanded
                 text: root.deltaText
                 font.pixelSize: 16
                 font.bold: true
                 font.family: "Formula1"
                 color: root.deltaColor
-                x: refTagText.centreX - width / 2
+                anchors.horizontalCenter: parent.horizontalCenter
                 y: mainLayout.y + mainLayout.height + (parent.height - mainLayout.y - mainLayout.height - height) / 2
             }
 
