@@ -398,7 +398,7 @@ class OverlaysMgr:
             return
         if rsp.get("ok") is True:
             lap = rsp["data"]
-            self.logger.silent("Input overlay reference lap shown: %s, %s lap %s, %s ms (seq %d)",
+            self.logger.silent("Input overlay reference lap sent to the overlay: %s, %s lap %s, %s ms (seq %d)",
                                fetch.mode, lap["driver-name"], lap["lap-number"], lap["lap-time-ms"], fetch.seq)
         self.window_manager.unicast_event(
             OverlayId.INPUT_TELEMETRY,

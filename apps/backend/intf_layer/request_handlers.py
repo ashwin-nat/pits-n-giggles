@@ -119,17 +119,27 @@ def _findBestLap(session_state: SessionState, mode: ReferenceMode) -> Union[_Bes
     return _BestLap(index=best.driver_index, name=driver.m_driver_info.name, lap_number=best.lap_number, lap=lap)
 
 
-def _resampleLap(lap: CompletedLap, track_len: float) -> Dict[str, List[float]]:
-    """The lap's time, throttle, brake and steering on a REFERENCE_STEP_M distance grid over [0, track_len)."""
+def _getUsableSamples(lap: CompletedLap) -> Dict[str, np.ndarray]:
+    """The lap's distance and reference channels, without the samples that have a value missing."""
 
-    distance = np.asarray(lap.telemetry["lap_distance"], dtype=np.float64)
+    columns = {key: np.asarray(lap.telemetry[key], dtype=np.float64)
+               for key in ("lap_distance", *_REFERENCE_CHANNELS.values())}
+    # A race's first LAP_DATA comes before any CAR_TELEMETRY, so that sample has no inputs
+    usable = np.all([np.isfinite(column) for column in columns.values()], axis=0)
+    return {key: column[usable] for key, column in columns.items()}
+
+
+def _resampleLap(samples: Dict[str, np.ndarray], track_len: float) -> Dict[str, List[float]]:
+    """The time, throttle, brake and steering on a REFERENCE_STEP_M distance grid over [0, track_len)."""
+
+    distance = samples["lap_distance"]
     # Only samples on the lap; np.interp needs a non-decreasing x, which a flashback breaks
-    keep = np.flatnonzero(np.isfinite(distance) & (distance >= 0) & (distance <= track_len))
+    keep = np.flatnonzero((distance >= 0) & (distance <= track_len))
     x = np.maximum.accumulate(distance[keep])
     grid = np.arange(0.0, track_len, REFERENCE_STEP_M)
 
     return {
-        key: np.round(np.interp(grid, x, np.asarray(lap.telemetry[sensor], dtype=np.float64)[keep]), 1).tolist()
+        key: np.round(np.interp(grid, x, samples[sensor][keep]), 1).tolist()
         for key, sensor in _REFERENCE_CHANNELS.items()
     }
 
@@ -154,7 +164,8 @@ def handleReferenceLapRequest(session_state: SessionState, mode_arg: Any) -> Req
         return best
 
     track_len = float(session_state.m_session_info.m_track_len or 0)
-    coverage = measure_lap_coverage(best.lap.telemetry["lap_distance"])
+    samples = _getUsableSamples(best.lap)
+    coverage = measure_lap_coverage(samples["lap_distance"])
     verdict = judge_lap_coverage(best.lap.metadata.lap_time_ms, coverage, track_len,
                                  standing_start=best.lap.metadata.standing_start)
     if not verdict.complete:
@@ -169,5 +180,5 @@ def handleReferenceLapRequest(session_state: SessionState, mode_arg: Any) -> Req
         "lap-time-ms": best.lap.metadata.lap_time_ms,
         "track-length-m": track_len,
         "step-m": REFERENCE_STEP_M,
-        **_resampleLap(best.lap, track_len),
+        **_resampleLap(samples, track_len),
     })

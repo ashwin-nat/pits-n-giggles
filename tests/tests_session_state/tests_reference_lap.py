@@ -30,6 +30,7 @@ import math
 from typing import Any, Dict, List, Optional
 
 import allure
+import msgspec
 import pytest
 
 from apps.backend.intf_layer.request_handlers import (REFERENCE_STEP_M,
@@ -38,6 +39,7 @@ from apps.backend.intf_layer.request_handlers import (REFERENCE_STEP_M,
                                                       handleReferenceLapRequest)
 from apps.backend.state_mgmt_layer import SessionState
 from apps.backend.state_mgmt_layer.intf import ReferenceLapsData
+from apps.hud.ui.overlays.input_telemetry.reference import build_reference
 from lib.f1_types import PacketEventData, SessionType24
 
 from .harness import (FP, LAP_TRACK_LENGTHS, QUALI, RACE, TT, PlayerCar,
@@ -435,6 +437,39 @@ async def test_best_lap_from_a_standing_start(
         assert result.ok, result.detail
         assert result.data["lap-number"] == 1
         assert len(result.data["throttle"]) == _grid_len(track_len)
+
+
+@allure.story("Standing start")
+@pytest.mark.parametrize("session", [RACE])
+@title("A first sample with no inputs is left out of the reply")
+async def test_first_sample_before_any_car_telemetry(
+        player_car: PlayerCar, state: SessionState, session: SessionType24) -> None:
+    """Built sequence. In the races saved in data/, the game sends LAP_DATA before the first CAR_TELEMETRY, so the
+    first sample of lap 1 has no throttle, brake or steering. The car stands on the grid 160 m past the line then, so
+    that sample is on the lap.
+
+    Expected: every value in the reply is a number, and the HUD can build its reference from it as sent."""
+    track_len = LAP_TRACK_LENGTHS[player_car.track]
+    await player_car.session(session)
+    with allure.step("On the grid: LAP_DATA with no CAR_TELEMETRY before it"):
+        assert state.m_driver_data[0].m_packet_copies.m_packet_car_telemetry is None
+        await player_car.manager.inject(player_car.packets.lap(
+            car(0, lap=1, lap_distance=160.0, status=racing_status(session), lap_time_ms=0), session_uid=UID))
+
+    with allure.step("Lights out: lap 1 driven to the line with inputs, and named as the best lap"):
+        await player_car.lights_out()
+        await _drive(player_car, session, 1, _distances(track_len, start=161.0), {0: PLAYER_LAP_MS})
+        await _finish_lap(player_car, session, {0: PLAYER_LAP_MS})
+
+    result = _request(state, "sb")
+
+    with allure.step("Check the reply, as the HUD gets it"):
+        assert result.ok, result.detail
+        # Encoded as the IPC layer does, which turns NaN into null
+        data = msgspec.json.decode(msgspec.json.encode(result.data))
+        for key in ("time-ms", "throttle", "brake", "steering"):
+            assert None not in data[key]
+        assert build_reference(data, 1000 / 60).ahead_throttle
 
 
 # ------------------------- REFERENCE LAPS UPDATE ----------------------------------------------------------------------
