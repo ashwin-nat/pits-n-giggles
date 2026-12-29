@@ -26,7 +26,7 @@ import asyncio
 import itertools
 from typing import Callable, Dict, Optional
 
-import orjson
+import msgspec
 import zmq
 import zmq.asyncio
 
@@ -215,7 +215,7 @@ class IpcDealerAsync:
         self.stats.track_packet("__INCOMING__", topic, sum(len(f) for f in frames))
 
         try:
-            data = orjson.loads(payload_bytes)
+            data = msgspec.json.decode(payload_bytes)
         except (ValueError, TypeError):
             self.stats.track_event("__DROP__", "invalid_json")
             if wants_reply:
@@ -260,7 +260,7 @@ class IpcDealerAsync:
     async def _send_reply(self, sender_id: bytes, req_id: bytes, reply: dict) -> None:
         try:
             async with self._send_lock:
-                await self.socket.send_multipart([sender_id, req_id, orjson.dumps(reply)])
+                await self.socket.send_multipart([sender_id, req_id, msgspec.json.encode(reply)])
             self.stats.track_event("__REPLY__", reply.get("status", "data"))
         except zmq.ZMQError as e:
             self.stats.track_event("__ERROR__", "reply_send_failed")
@@ -280,7 +280,7 @@ class IpcDealerAsync:
         """
         assert self._recv_task is not None, \
             "IpcDealerAsync.start() must be running before fire() — schedule it as a task first"
-        payload = orjson.dumps(data)
+        payload = msgspec.json.encode(data)
         try:
             async with self._send_lock:
                 await self.socket.send_multipart([dest_identity.encode(), _NO_REPLY, b"", topic.encode(), payload])
@@ -310,7 +310,7 @@ class IpcDealerAsync:
         """
         assert self._recv_task is not None, \
             "IpcDealerAsync.start() must be running before request() — schedule it as a task first"
-        payload = orjson.dumps(data)
+        payload = msgspec.json.encode(data)
         req_id = next(self._req_counter).to_bytes(8, "big")
 
         future: asyncio.Future = asyncio.get_running_loop().create_future()
@@ -345,7 +345,7 @@ class IpcDealerAsync:
             return {"status": "error", "reason": "empty reply"}
 
         try:
-            reply = orjson.loads(frames[-1])
+            reply = msgspec.json.decode(frames[-1])
             self.stats.track_event("__REPLY__", reply.get("status", "data"))
             return reply
         except (ValueError, TypeError):

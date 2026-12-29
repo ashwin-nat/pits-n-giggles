@@ -27,7 +27,7 @@ import logging
 import time
 from typing import Dict, Optional
 
-import orjson
+import msgspec
 import zmq
 
 from lib.event_counter import EventCounter
@@ -142,14 +142,14 @@ class IpcPublisherAsync:
         return current
 
     def _build_meta(self, topic: str, content_type: IpcContentType) -> bytes:
-        return orjson.dumps({
+        return msgspec.json.encode({
             "message_id": self._next_message_id(topic),
             "send_ts_ns": time.time_ns(),
             "content_type": content_type.value,
         })
 
     def _build_envelope(self, topic: str, data: dict) -> tuple:
-        return self._build_meta(topic, IpcContentType.JSON), orjson.dumps(data)
+        return self._build_meta(topic, IpcContentType.JSON), msgspec.json.encode(data)
 
     # ---------------------------------------------------------
     # Publish

@@ -56,7 +56,7 @@ from pathlib import Path
 from typing import (Any, AsyncIterator, Callable, Dict, Generic, List,
                     Optional, Tuple, Type, TypeVar)
 
-import orjson
+import msgspec
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
@@ -139,8 +139,8 @@ def watch_filter(suffix: str, exclude_hidden: bool = True) -> Callable[[Any, str
 def _load_cache(cache_path: Path, app_version: str) -> Dict[str, Any]:
     try:
         with open(cache_path, 'rb') as f:
-            cache: dict = orjson.loads(gzip.decompress(f.read()))
-    except (FileNotFoundError, orjson.JSONDecodeError, gzip.BadGzipFile):
+            cache: dict = msgspec.json.decode(gzip.decompress(f.read()))
+    except (FileNotFoundError, msgspec.DecodeError, gzip.BadGzipFile):
         return {}
     if cache.get(_APP_VERSION_KEY) != app_version:
         return {}
@@ -149,7 +149,7 @@ def _load_cache(cache_path: Path, app_version: str) -> Dict[str, Any]:
 
 def _save_cache(cache_path: Path, cache: Dict[str, Any], app_version: str) -> None:
     with open(cache_path, 'wb') as f:
-        f.write(gzip.compress(orjson.dumps({**cache, _APP_VERSION_KEY: app_version})))
+        f.write(gzip.compress(msgspec.json.encode({**cache, _APP_VERSION_KEY: app_version})))
 
 
 async def _parse_one(

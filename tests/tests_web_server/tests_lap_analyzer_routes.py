@@ -36,8 +36,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import allure
+import msgspec
 import numpy as np
-import orjson
 import pytest
 
 import apps.web.lap_analyzer_routes as routes
@@ -202,7 +202,7 @@ def test_lap_is_sent_decoded_as_float32(tmp_path, case):
     path = Path(shutil.copy(SAMPLE_DIR / f"{case}.pngt", tmp_path))
     entry = dataclasses.replace(_entry("spa-race", "Spa Race"), rel_path=path.name)
 
-    sent = orjson.loads(routes._read_lap_json(_server(tmp_path), entry, 0, 1))
+    sent = msgspec.json.decode(routes._read_lap_json(_server(tmp_path), entry, 0, 1))
 
     expected = read_lap_telemetry(path, 0, 1)
     assert sent.keys() == expected.keys()
@@ -251,8 +251,8 @@ def test_environment_samples_are_sent_as_recorded(tmp_path):
 
     body = routes._read_environment_json(_server(tmp_path), _environment_entry())
 
-    assert orjson.loads(body) == {"frame_id": [10.0, 40.0, 70.0], "weather": [0.0, 0.0, 3.0],
-                                  "track_temp": [31.0, None, 30.0]}
+    assert msgspec.json.decode(body) == {"frame_id": [10.0, 40.0, 70.0], "weather": [0.0, 0.0, 3.0],
+                                         "track_temp": [31.0, None, 30.0]}
 
 
 @allure.title("The environment route sends an empty object for a recording without environment sensors")
@@ -263,7 +263,7 @@ def test_recording_without_environment_sensors_sends_an_empty_object(tmp_path):
     Expected: an empty JSON object, not an error."""
     _write_recording(tmp_path)
 
-    assert orjson.loads(routes._read_environment_json(_server(tmp_path), _environment_entry())) == {}
+    assert msgspec.json.decode(routes._read_environment_json(_server(tmp_path), _environment_entry())) == {}
 
 
 @allure.title("The environment route answers an unreadable recording with INTERNAL_ERROR")
