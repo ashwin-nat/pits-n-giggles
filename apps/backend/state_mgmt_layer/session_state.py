@@ -229,6 +229,26 @@ class SessionState:
             for obj in self.m_driver_data
         )
 
+    @property
+    def is_race_session(self) -> bool:
+        """Whether the current session is a race, sprints included. False while the session type is unknown."""
+        session_type = self.m_session_info.m_session_type
+        return bool(session_type and session_type.isRaceTypeSession())
+
+    @property
+    def has_completed_lap(self) -> bool:
+        """Checks if at least one car completed a lap, valid or not. Read from the final classification once it has
+        arrived, and from the drivers' session histories until then."""
+        if classification := self.m_session_info.m_packet_final_classification:
+            return any(data.m_numLaps for data in classification.m_classificationData)
+        # Only valid drivers: in time trial, cars that aren't in the session have timed laps in their history
+        return any(
+            (obj and obj.is_valid) and
+            (history := obj.m_packet_copies.m_packet_session_history) and
+            any(lap.m_lapTimeInMS for lap in history.m_lapHistoryData)
+            for obj in self.m_driver_data
+        )
+
     def updateCaptureSettings(self, settings: CaptureSettings) -> None:
         """Apply the capture settings owned by this layer.
 
