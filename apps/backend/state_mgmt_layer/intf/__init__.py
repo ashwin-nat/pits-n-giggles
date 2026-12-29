@@ -25,6 +25,7 @@
 from .readers.driver_info import DriverInfoRsp
 from .readers.periodic_update_data import PeriodicUpdateData
 from .readers.race_info import RaceInfoData
+from .readers.reference_laps import ReferenceLapsData
 from .readers.stream_overlay import StreamOverlayData
 from .writers.manual_save import ManualSaveRsp
 
@@ -36,6 +37,7 @@ __all__ = [
     "PeriodicUpdateData",
     "RaceInfoData",
     "DriverInfoRsp",
+    "ReferenceLapsData",
     "StreamOverlayData",
 
     # Writers

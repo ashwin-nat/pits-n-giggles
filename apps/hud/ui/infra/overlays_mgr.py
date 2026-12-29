@@ -34,8 +34,8 @@ from lib.rate_limiter import RateLimiter
 from lib.subsystem import PngSubsysId
 from lib.wdt import WatchDogTimerSync
 
-from ...common import (get_ref_row, get_ref_row_index, is_tt_session,
-                       next_reference_mode)
+from ...common import get_ref_row, get_ref_row_index, is_tt_session
+from ...reference_tracker import ReferenceFetch, ReferenceTracker
 from ..hf_types import (HudOverlayData, InputTelemetryData,
                         LiveSessionMotionInfo)
 from ..overlays import (BaseOverlay, CircuitInfoOverlay, HudOverlay,
@@ -92,11 +92,7 @@ class OverlaysMgr:
         self._telemetry_active: Optional[bool] = None
         self._session_uid: Optional[int] = None
         self._dealer = dealer
-        # Written by the dealer thread (button press) and the subscriber thread (session change)
-        self._ref_lock = threading.Lock()
-        self._ref_mode = ReferenceMode.OFF
-        self._ref_seq = 0
-        self._is_tt = False
+        self._ref_tracker = ReferenceTracker()
         self.wdt = WatchDogTimerSync(
             status_callback=self._wdt_status_callback,
             timeout=settings.Display.wdt_timeout,
@@ -187,6 +183,12 @@ class OverlaysMgr:
         self._hud_overlay_update(data)
         if self.rate_limiter.allows("stream-overlay-update"):
             self.window_manager.emit_event('stream_overlay_update', data)
+
+    def reference_laps_update(self, data: Dict[str, Any]):
+        """Handle the reference laps update: fetch the reference lap again if it is no longer the best one"""
+        if fetch := self._ref_tracker.check_laps(data):
+            self.logger.silent("Input overlay reference lap (%s) is now %s (seq %d)", fetch.mode, fetch.lap, fetch.seq)
+            self._start_reference_fetch(fetch)
 
     # -------------------------------------- CONTROL EVENTS ------------------------------------------------------------
 
@@ -301,19 +303,15 @@ class OverlaysMgr:
         Runs on the dealer thread, so the fetch gets its own thread: request() must not block it. A result
         from an older press is dropped by its seq, so overlapping fetches are harmless.
         """
-        with self._ref_lock:
-            self._ref_mode = next_reference_mode(self._ref_mode, self._is_tt)
-            self._ref_seq += 1
-            mode, seq = self._ref_mode, self._ref_seq
-        self.logger.silent("Input overlay reference mode -> %s (seq %d)", mode, seq)
+        fetch = self._ref_tracker.next_mode()
+        self.logger.silent("Input overlay reference mode -> %s (seq %d)", fetch.mode, fetch.seq)
         self.window_manager.unicast_event(
             OverlayId.INPUT_TELEMETRY,
             "set_reference_mode",
-            {"mode": mode, "seq": seq},
+            {"mode": fetch.mode, "seq": fetch.seq},
             high_prio=True)
-        if mode != ReferenceMode.OFF:
-            threading.Thread(
-                target=self._fetch_reference, args=(mode, seq), daemon=True, name=f"HUD RefLap {seq}").start()
+        if fetch.mode != ReferenceMode.OFF:
+            self._start_reference_fetch(fetch)
 
     def set_overlays_layout(self, layout: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         """Apply overlays layout to specified overlays
@@ -383,21 +381,29 @@ class OverlaysMgr:
         self.logger.debug("Requesting window stats for %s", overlay_id)
         return self.window_manager.request(overlay_id, "get_window_stats", timeout_ms=timeout_ms)
 
-    def _fetch_reference(self, mode: ReferenceMode, seq: int):
+    def _start_reference_fetch(self, fetch: ReferenceFetch):
+        threading.Thread(
+            target=self._fetch_reference, args=(fetch,), daemon=True, name=f"HUD RefLap {fetch.seq}").start()
+
+    def _fetch_reference(self, fetch: ReferenceFetch):
         """Fetch the reference lap from the backend and hand it to the input overlay. Runs on its own thread."""
         try:
-            rsp = self._dealer.request(str(PngSubsysId.BACKEND), "reference-lap-request", {"mode": str(mode)})
+            rsp = self._dealer.request(str(PngSubsysId.BACKEND), "reference-lap-request", {"mode": str(fetch.mode)})
         except Exception:  # pylint: disable=broad-exception-caught
-            self.logger.exception("Reference lap request failed (mode=%s)", mode)
+            self.logger.exception("Reference lap request failed (mode=%s)", fetch.mode)
+            rsp = {}
+        if not self._ref_tracker.finish(fetch, rsp):
+            self.logger.silent("Not showing the reference lap reply (seq %d, ok=%s, error=%s)",
+                               fetch.seq, rsp.get("ok"), rsp.get("error_code"))
             return
-        with self._ref_lock:
-            if seq != self._ref_seq:
-                self.logger.silent("Dropping stale reference lap (seq %d, now %d)", seq, self._ref_seq)
-                return
+        if rsp.get("ok") is True:
+            lap = rsp["data"]
+            self.logger.silent("Input overlay reference lap shown: %s, %s lap %s, %s ms (seq %d)",
+                               fetch.mode, lap["driver-name"], lap["lap-number"], lap["lap-time-ms"], fetch.seq)
         self.window_manager.unicast_event(
             OverlayId.INPUT_TELEMETRY,
             "reference_lap",
-            {"seq": seq, "rsp": rsp},
+            {"seq": fetch.seq, "rsp": rsp},
             high_prio=True)
 
     def _input_telemetry_update(self, data: Dict[str, Any]):
@@ -446,11 +452,7 @@ class OverlaysMgr:
     def _reset_reference(self, is_tt: bool):
         """New session: record whether it is Time Trial, put the reference mode back to off and reset the input
         overlay. The seq bump makes any fetch still in flight stale."""
-        with self._ref_lock:
-            self._is_tt = is_tt
-            self._ref_mode = ReferenceMode.OFF
-            self._ref_seq += 1
-            seq = self._ref_seq
+        seq = self._ref_tracker.reset(is_tt)
         self.window_manager.unicast_event(OverlayId.INPUT_TELEMETRY, "session_reset", {"seq": seq},
                                           high_prio=True)
 

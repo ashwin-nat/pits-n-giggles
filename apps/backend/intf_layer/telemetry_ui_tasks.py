@@ -24,6 +24,7 @@
 
 from apps.backend.state_mgmt_layer import SessionState
 from apps.backend.state_mgmt_layer.intf import (PeriodicUpdateData,
+                                                ReferenceLapsData,
                                                 StreamOverlayData)
 from lib.ipc import IpcPublisherAsync
 
@@ -41,6 +42,19 @@ async def lowFreqLocalUpdateTask(
 
     race_table_data = PeriodicUpdateData(session_state, send_position_data=True).toJSON()
     await ipc_pub.publish("race-table-update", race_table_data) # IPC publish is O(1) so do it always
+
+async def referenceLapsUpdateTask(
+        session_state: SessionState,
+        ipc_pub: IpcPublisherAsync) -> None:
+    """Periodic task to publish which laps are the reference laps
+
+    Args:
+        session_state (SessionState): The session state
+        ipc_pub (IpcPublisherAsync): The IPC publisher
+    """
+
+    data = ReferenceLapsData(session_state).toJSON()
+    await ipc_pub.publish("reference-laps-update", data)
 
 async def highFreqLocalUpdateTask(
     session_state: SessionState,

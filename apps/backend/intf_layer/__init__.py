@@ -22,9 +22,12 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
-from .telemetry_ui_tasks import highFreqLocalUpdateTask, lowFreqLocalUpdateTask
+from .telemetry_ui_tasks import (highFreqLocalUpdateTask,
+                                 lowFreqLocalUpdateTask,
+                                 referenceLapsUpdateTask)
 
 __all__ = [
     "highFreqLocalUpdateTask",
     "lowFreqLocalUpdateTask",
+    "referenceLapsUpdateTask",
 ]

@@ -21,7 +21,7 @@
 # SOFTWARE.
 
 """Reference lap scenarios: what the reference-lap-request handler returns for the personal best and the session
-best, built from laps the lap recorder stored and the best lap number Session History reports.
+best, and which laps reference-laps-update names for them, built from laps the lap recorder stored and the best lap number Session History reports.
 """
 
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
@@ -37,6 +37,7 @@ from apps.backend.intf_layer.request_handlers import (REFERENCE_STEP_M,
                                                       RequestResult,
                                                       handleReferenceLapRequest)
 from apps.backend.state_mgmt_layer import SessionState
+from apps.backend.state_mgmt_layer.intf import ReferenceLapsData
 from lib.f1_types import PacketEventData, SessionType24
 
 from .harness import (FP, LAP_TRACK_LENGTHS, QUALI, RACE, TT, PlayerCar,
@@ -70,26 +71,28 @@ async def _drive(player_car: PlayerCar, session: SessionType24, lap: int, distan
     AI_THROTTLE. The lap time advances in step with the distance."""
     track_len = LAP_TRACK_LENGTHS[player_car.track]
     manager, packets = player_car.manager, player_car.packets
-    for distance in distances:
-        fraction = distance / track_len
-        inputs = [speed(index, 200, throttle=fraction, brake=1.0 - fraction, steer=2 * fraction - 1.0)
-                  if index == 0 else speed(index, 200, throttle=AI_THROTTLE)
-                  for index in lap_ms]
-        await manager.inject(packets.car_telemetry(*inputs, session_uid=UID))
-        await manager.inject(packets.lap(
-            *[car(index, lap=lap, lap_distance=distance, status=racing_status(session),
-                  lap_time_ms=int(total_ms * fraction)) for index, total_ms in lap_ms.items()],
-            session_uid=UID))
+    with allure.step(f"Lap {lap} from {distances[0]} m to {distances[-1]} m, car index to lap time in ms: {lap_ms}"):
+        for distance in distances:
+            fraction = distance / track_len
+            inputs = [speed(index, 200, throttle=fraction, brake=1.0 - fraction, steer=2 * fraction - 1.0)
+                      if index == 0 else speed(index, 200, throttle=AI_THROTTLE)
+                      for index in lap_ms]
+            await manager.inject(packets.car_telemetry(*inputs, session_uid=UID))
+            await manager.inject(packets.lap(
+                *[car(index, lap=lap, lap_distance=distance, status=racing_status(session),
+                      lap_time_ms=int(total_ms * fraction)) for index, total_ms in lap_ms.items()],
+                session_uid=UID))
 
 
 async def _finish_lap(player_car: PlayerCar, session: SessionType24, lap_ms: Dict[int, int],
                       best_lap_num: Optional[int] = 1) -> None:
     """Cross the line into lap 2, then report each car's lap 1 (its time from lap_ms) and best lap number."""
-    await player_car.drive(racing_status(session), 2, 0.6)
-    for index, total_ms in lap_ms.items():
-        await player_car.manager.inject(player_car.packets.session_history(
-            car_idx=index, laps=[lap_time(total_ms, True), lap_time(0, False)], session_uid=UID,
-            best_lap=best_lap_num or 0))
+    with allure.step(f"Over the line into lap 2, then Session History with best lap number {best_lap_num}"):
+        await player_car.drive(racing_status(session), 2, 0.6)
+        for index, total_ms in lap_ms.items():
+            await player_car.manager.inject(player_car.packets.session_history(
+                car_idx=index, laps=[lap_time(total_ms, True), lap_time(0, False)], session_uid=UID,
+                best_lap=best_lap_num or 0))
 
 
 async def _recorded_player_lap(player_car: PlayerCar, session: SessionType24) -> None:
@@ -99,8 +102,31 @@ async def _recorded_player_lap(player_car: PlayerCar, session: SessionType24) ->
     await _finish_lap(player_car, session, {0: PLAYER_LAP_MS})
 
 
-def _error(result: RequestResult) -> Optional[RequestError]:
-    return result.error
+def _request(state: SessionState, mode: Any) -> RequestResult:
+    """Make a reference lap request for mode. For a valid mode, reference-laps-update must name the same lap."""
+    with allure.step(f"Request the reference lap, mode {mode!r}"):
+        result = handleReferenceLapRequest(state, mode)
+    if result.error is RequestError.INVALID_PARAM:
+        return result
+
+    with allure.step(f"reference-laps-update agrees with the reply, mode {mode!r}"):
+        lap = _payload(state)[mode]
+        if result.ok:
+            assert lap == {key: result.data[key] for key in ("driver-index", "lap-number", "lap-time-ms")}
+        else:
+            # The payload doesn't judge how much of the lap was recorded, only that it was
+            assert (lap is not None) == (result.error is RequestError.LAP_INCOMPLETE)
+    return result
+
+
+def _payload(state: SessionState) -> Dict[str, Optional[Dict[str, int]]]:
+    """The reference-laps-update message."""
+    return ReferenceLapsData(state).toJSON()
+
+
+def _check_error(result: RequestResult, expected: RequestError) -> None:
+    with allure.step(f"Check the reply: {expected.name}"):
+        assert result.error is expected
 
 
 def _grid_len(track_len: int) -> int:
@@ -124,23 +150,24 @@ async def test_personal_best_resolves_to_the_recorded_lap(
     await _recorded_player_lap(player_car, session)
     track_len = LAP_TRACK_LENGTHS[player_car.track]
 
-    result = handleReferenceLapRequest(state, "pb")
+    result = _request(state, "pb")
 
-    assert result.ok, result.detail
-    data: Dict[str, Any] = result.data
-    assert (data["mode"], data["driver-index"], data["is-ref-driver"], data["lap-number"]) == ("pb", 0, True, 1)
-    assert data["lap-time-ms"] == PLAYER_LAP_MS
-    assert (data["track-length-m"], data["step-m"]) == (track_len, REFERENCE_STEP_M)
-    for key in ("time-ms", "throttle", "brake", "steering"):
-        assert len(data[key]) == _grid_len(track_len)
-    assert data["time-ms"] == sorted(data["time-ms"])
-    for at_m in (100, 1000, track_len // 2 - track_len // 2 % 2, track_len - 20):
-        k = at_m // 2
-        fraction = at_m / track_len
-        assert data["time-ms"][k] == pytest.approx(PLAYER_LAP_MS * fraction, abs=50)
-        assert data["throttle"][k] == pytest.approx(100 * fraction, abs=0.5)
-        assert data["brake"][k] == pytest.approx(100 * (1 - fraction), abs=0.5)
-        assert data["steering"][k] == pytest.approx(100 * (2 * fraction - 1), abs=0.5)
+    with allure.step("Check the reply"):
+        assert result.ok, result.detail
+        data: Dict[str, Any] = result.data
+        assert (data["mode"], data["driver-index"], data["is-ref-driver"], data["lap-number"]) == ("pb", 0, True, 1)
+        assert data["lap-time-ms"] == PLAYER_LAP_MS
+        assert (data["track-length-m"], data["step-m"]) == (track_len, REFERENCE_STEP_M)
+        for key in ("time-ms", "throttle", "brake", "steering"):
+            assert len(data[key]) == _grid_len(track_len)
+        assert data["time-ms"] == sorted(data["time-ms"])
+        for at_m in (100, 1000, track_len // 2 - track_len // 2 % 2, track_len - 20):
+            k = at_m // 2
+            fraction = at_m / track_len
+            assert data["time-ms"][k] == pytest.approx(PLAYER_LAP_MS * fraction, abs=50)
+            assert data["throttle"][k] == pytest.approx(100 * fraction, abs=0.5)
+            assert data["brake"][k] == pytest.approx(100 * (1 - fraction), abs=0.5)
+            assert data["steering"][k] == pytest.approx(100 * (2 * fraction - 1), abs=0.5)
 
 
 @allure.story("Session best")
@@ -158,24 +185,72 @@ async def test_session_best_resolves_to_another_car(
     await player_car.manager.inject(player_car.packets.participants(player("Player"), ai("Rival"), session_uid=UID))
     lap_ms = {0: PLAYER_LAP_MS, 1: AI_LAP_MS}
     await _drive(player_car, session, 1, _distances(LAP_TRACK_LENGTHS[player_car.track]), lap_ms)
-    await player_car.manager.inject(player_car.packets.event(
-        PacketEventData.EventPacketType.FASTEST_LAP,
-        PacketEventData.FastestLap.from_values(1, AI_LAP_MS / 1000, player_car.packets.packet_format),
-        session_uid=UID))
+    with allure.step("FASTEST_LAP event for the AI car"):
+        await player_car.manager.inject(player_car.packets.event(
+            PacketEventData.EventPacketType.FASTEST_LAP,
+            PacketEventData.FastestLap.from_values(1, AI_LAP_MS / 1000, player_car.packets.packet_format),
+            session_uid=UID))
     await _drive(player_car, session, 2, [0.6], lap_ms)
-    for index, total_ms in lap_ms.items():
-        await player_car.manager.inject(player_car.packets.session_history(
-            car_idx=index, laps=[lap_time(total_ms, True), lap_time(0, False)], session_uid=UID, best_lap=1))
 
-    best = handleReferenceLapRequest(state, "sb")
-    personal = handleReferenceLapRequest(state, "pb")
+    with allure.step("Session History names lap 1 as each car's best"):
+        for index, total_ms in lap_ms.items():
+            await player_car.manager.inject(player_car.packets.session_history(
+                car_idx=index, laps=[lap_time(total_ms, True), lap_time(0, False)], session_uid=UID, best_lap=1))
 
-    assert best.ok, best.detail
-    assert (best.data["driver-index"], best.data["driver-name"], best.data["is-ref-driver"]) == (1, "Rival", False)
-    assert best.data["lap-time-ms"] == AI_LAP_MS
-    assert set(best.data["throttle"]) == {AI_THROTTLE * 100}
-    assert personal.ok, personal.detail
-    assert (personal.data["driver-index"], personal.data["is-ref-driver"]) == (0, True)
+    best = _request(state, "sb")
+    personal = _request(state, "pb")
+
+    with allure.step("Check the reply"):
+        assert best.ok, best.detail
+        assert (best.data["driver-index"], best.data["driver-name"], best.data["is-ref-driver"]) == (1, "Rival", False)
+        assert best.data["lap-time-ms"] == AI_LAP_MS
+        assert set(best.data["throttle"]) == {AI_THROTTLE * 100}
+        assert personal.ok, personal.detail
+        assert (personal.data["driver-index"], personal.data["is-ref-driver"]) == (0, True)
+
+
+@allure.story("Session best")
+@pytest.mark.parametrize("session", [FP, QUALI, RACE])
+@title("A new session best is served once Session History has it")
+async def test_new_session_best_waits_for_session_history(
+        player_car: PlayerCar, state: SessionState, session: SessionType24) -> None:
+    """Built sequence, not a recording. The player's lap 1 is the session best at 88.5 s, ahead of the AI car's 89.0 s.
+    The AI car then drives lap 2 in 88.0 s. The FASTEST_LAP event for it arrives first, and the AI car's Session
+    History with lap 2 arrives after.
+
+    Expected: between the two, "sb" is still the player's lap 1, never the AI car's slower lap 1. After Session
+    History it is the AI car's lap 2."""
+    player_ms, rival_first_ms = 88_500, 89_000
+    packets, inject = player_car.packets, player_car.manager.inject
+    distances = _distances(LAP_TRACK_LENGTHS[player_car.track])
+    with allure.step("Two laps each: the player's lap 1 is the session best, then the AI car's lap 2 beats it"):
+        await player_car.session(session)
+        await inject(packets.participants(player("Player"), ai("Rival"), session_uid=UID))
+        await _drive(player_car, session, 1, distances, {0: player_ms, 1: rival_first_ms})
+        await _drive(player_car, session, 2, distances, {0: PLAYER_LAP_MS, 1: AI_LAP_MS})
+
+    with allure.step("Session History still has only lap 1 for both cars"):
+        for index, total_ms in ((0, player_ms), (1, rival_first_ms)):
+            await inject(packets.session_history(
+                car_idx=index, laps=[lap_time(total_ms, True), lap_time(0, False)], session_uid=UID, best_lap=1))
+
+    with allure.step("Over the line, FASTEST_LAP event for the AI car: the session best is still the player's lap 1"):
+        await _drive(player_car, session, 3, [0.6], {0: PLAYER_LAP_MS, 1: AI_LAP_MS})
+        await inject(packets.event(
+            PacketEventData.EventPacketType.FASTEST_LAP,
+            PacketEventData.FastestLap.from_values(1, AI_LAP_MS / 1000, packets.packet_format), session_uid=UID))
+        before = _request(state, "sb")
+        assert before.ok, before.detail
+        assert (before.data["driver-index"], before.data["lap-number"], before.data["lap-time-ms"]) == \
+            (0, 1, player_ms)
+
+    with allure.step("The AI car's Session History has lap 2: the session best is that lap"):
+        await inject(packets.session_history(
+            car_idx=1, laps=[lap_time(rival_first_ms, True), lap_time(AI_LAP_MS, True), lap_time(0, False)],
+            session_uid=UID, best_lap=2))
+        after = _request(state, "sb")
+        assert after.ok, after.detail
+        assert (after.data["driver-index"], after.data["lap-number"], after.data["lap-time-ms"]) == (1, 2, AI_LAP_MS)
 
 
 @allure.story("Session best")
@@ -187,15 +262,17 @@ async def test_session_best_held_by_the_player(
 
     Expected: "sb" gives the player's lap with is-ref-driver set."""
     await _recorded_player_lap(player_car, session)
-    await player_car.manager.inject(player_car.packets.event(
-        PacketEventData.EventPacketType.FASTEST_LAP,
-        PacketEventData.FastestLap.from_values(0, PLAYER_LAP_MS / 1000, player_car.packets.packet_format),
-        session_uid=UID))
+    with allure.step("FASTEST_LAP event for the player"):
+        await player_car.manager.inject(player_car.packets.event(
+            PacketEventData.EventPacketType.FASTEST_LAP,
+            PacketEventData.FastestLap.from_values(0, PLAYER_LAP_MS / 1000, player_car.packets.packet_format),
+            session_uid=UID))
 
-    result = handleReferenceLapRequest(state, "sb")
+    result = _request(state, "sb")
 
-    assert result.ok, result.detail
-    assert (result.data["driver-index"], result.data["is-ref-driver"]) == (0, True)
+    with allure.step("Check the reply"):
+        assert result.ok, result.detail
+        assert (result.data["driver-index"], result.data["is-ref-driver"]) == (0, True)
 
 
 @allure.story("Session best")
@@ -212,16 +289,19 @@ async def test_time_trial_session_best(player_car: PlayerCar, state: SessionStat
     await player_car.session(session)
     for lap, (total_ms, _) in enumerate(laps, start=1):
         await _drive(player_car, session, lap, _distances(LAP_TRACK_LENGTHS[player_car.track]), {0: total_ms})
-    await player_car.drive(racing_status(session), 4, 0.6)
-    await player_car.manager.inject(player_car.packets.session_history(
-        car_idx=0, laps=[*[lap_time(total_ms, valid) for total_ms, valid in laps], lap_time(0, False)],
-        session_uid=UID, best_lap=best_lap_num))
 
-    result = handleReferenceLapRequest(state, "sb")
+    with allure.step("Over the line, then Session History"):
+        await player_car.drive(racing_status(session), 4, 0.6)
+        await player_car.manager.inject(player_car.packets.session_history(
+            car_idx=0, laps=[*[lap_time(total_ms, valid) for total_ms, valid in laps], lap_time(0, False)],
+            session_uid=UID, best_lap=best_lap_num))
 
-    assert result.ok, result.detail
-    assert (result.data["driver-index"], result.data["is-ref-driver"]) == (0, True)
-    assert (result.data["lap-number"], result.data["lap-time-ms"]) == (1, PLAYER_LAP_MS)
+    result = _request(state, "sb")
+
+    with allure.step("Check the reply"):
+        assert result.ok, result.detail
+        assert (result.data["driver-index"], result.data["is-ref-driver"]) == (0, True)
+        assert (result.data["lap-number"], result.data["lap-time-ms"]) == (1, PLAYER_LAP_MS)
 
 
 @allure.story("Errors")
@@ -234,11 +314,13 @@ async def test_time_trial_without_a_valid_lap(
     Expected: "sb" fails with NO_BEST_LAP."""
     await player_car.session(session)
     await _drive(player_car, session, 1, _distances(LAP_TRACK_LENGTHS[player_car.track]), {0: PLAYER_LAP_MS})
-    await player_car.drive(racing_status(session), 2, 0.6)
-    await player_car.manager.inject(player_car.packets.session_history(
-        car_idx=0, laps=[lap_time(PLAYER_LAP_MS, False), lap_time(0, False)], session_uid=UID, best_lap=199))
 
-    assert _error(handleReferenceLapRequest(state, "sb")) is RequestError.NO_BEST_LAP
+    with allure.step("Over the line, then Session History"):
+        await player_car.drive(racing_status(session), 2, 0.6)
+        await player_car.manager.inject(player_car.packets.session_history(
+            car_idx=0, laps=[lap_time(PLAYER_LAP_MS, False), lap_time(0, False)], session_uid=UID, best_lap=199))
+
+    _check_error(_request(state, "sb"), RequestError.NO_BEST_LAP)
 
 
 # ------------------------- ERRORS -------------------------------------------------------------------------------------
@@ -252,9 +334,10 @@ async def test_lap_analyzer_off_gives_recording_off(
 
     Expected: the request fails with RECORDING_OFF."""
     await _recorded_player_lap(player_car, session)
-    state.updateLapAnalyzerSettings(state.m_lap_analyzer_settings.model_copy(update={"enable": False}))
+    with allure.step("Turn the lap analyzer off"):
+        state.updateLapAnalyzerSettings(state.m_lap_analyzer_settings.model_copy(update={"enable": False}))
 
-    assert _error(handleReferenceLapRequest(state, "pb")) is RequestError.RECORDING_OFF
+    _check_error(_request(state, "pb"), RequestError.RECORDING_OFF)
 
 
 @allure.story("Errors")
@@ -270,13 +353,15 @@ async def test_no_best_lap(player_car: PlayerCar, state: SessionState, session: 
     Expected: the request fails with NO_BEST_LAP."""
     await player_car.session(session)
     await _drive(player_car, session, 1, _distances(LAP_TRACK_LENGTHS[player_car.track]), {0: PLAYER_LAP_MS})
-    await player_car.drive(racing_status(session), 2, 0.6)
-    if best_lap_num is not None:
-        await player_car.manager.inject(player_car.packets.session_history(
-            car_idx=0, laps=[lap_time(PLAYER_LAP_MS, True), lap_time(0, False)], session_uid=UID,
-            best_lap=best_lap_num))
 
-    assert _error(handleReferenceLapRequest(state, mode)) is RequestError.NO_BEST_LAP
+    with allure.step(f"Over the line, Session History best lap number: {best_lap_num}"):
+        await player_car.drive(racing_status(session), 2, 0.6)
+        if best_lap_num is not None:
+            await player_car.manager.inject(player_car.packets.session_history(
+                car_idx=0, laps=[lap_time(PLAYER_LAP_MS, True), lap_time(0, False)], session_uid=UID,
+                best_lap=best_lap_num))
+
+    _check_error(_request(state, mode), RequestError.NO_BEST_LAP)
 
 
 @allure.story("Errors")
@@ -289,12 +374,13 @@ async def test_best_lap_not_recorded(player_car: PlayerCar, state: SessionState,
     Expected: the request fails with LAP_NOT_RECORDED."""
     await player_car.session(session)
     await _drive(player_car, session, 1, _distances(LAP_TRACK_LENGTHS[player_car.track]), {0: PLAYER_LAP_MS})
-    await player_car.drive(racing_status(session), 2, 0.6)
-    await player_car.manager.inject(player_car.packets.session_history(
-        car_idx=0, laps=[lap_time(PLAYER_LAP_MS, True), lap_time(PLAYER_LAP_MS, True), lap_time(PLAYER_LAP_MS, True),
-                         lap_time(0, False)], session_uid=UID, best_lap=3))
 
-    assert _error(handleReferenceLapRequest(state, "pb")) is RequestError.LAP_NOT_RECORDED
+    with allure.step("Over the line, then Session History"):
+        await player_car.drive(racing_status(session), 2, 0.6)
+        await player_car.manager.inject(player_car.packets.session_history(
+            car_idx=0, laps=[*[lap_time(PLAYER_LAP_MS, True)] * 3, lap_time(0, False)], session_uid=UID, best_lap=3))
+
+    _check_error(_request(state, "pb"), RequestError.LAP_NOT_RECORDED)
 
 
 @allure.story("Errors")
@@ -310,10 +396,11 @@ async def test_best_lap_started_mid_lap(player_car: PlayerCar, state: SessionSta
     await _drive(player_car, session, 1, _distances(track_len, start=1500.0), {0: PLAYER_LAP_MS})
     await _finish_lap(player_car, session, {0: PLAYER_LAP_MS})
 
-    result = handleReferenceLapRequest(state, "pb")
+    result = _request(state, "pb")
 
-    assert result.error is RequestError.LAP_INCOMPLETE
-    assert "m only" in result.detail
+    with allure.step("Check the reply"):
+        assert result.error is RequestError.LAP_INCOMPLETE
+        assert "m only" in result.detail
 
 
 @allure.story("Errors")
@@ -323,7 +410,7 @@ async def test_invalid_mode(state: SessionState, mode_arg: Any, packet_format: i
     """A request whose mode is missing, empty, unknown or not a string.
 
     Expected: the request fails with INVALID_PARAM."""
-    assert _error(handleReferenceLapRequest(state, mode_arg)) is RequestError.INVALID_PARAM
+    _check_error(_request(state, mode_arg), RequestError.INVALID_PARAM)
 
 
 @allure.story("Standing start")
@@ -342,11 +429,89 @@ async def test_best_lap_from_a_standing_start(
     await _drive(player_car, session, 1, _distances(track_len, start=161.0), {0: PLAYER_LAP_MS})
     await _finish_lap(player_car, session, {0: PLAYER_LAP_MS})
 
-    result = handleReferenceLapRequest(state, "pb")
+    result = _request(state, "pb")
 
-    assert result.ok, result.detail
-    assert result.data["lap-number"] == 1
-    assert len(result.data["throttle"]) == _grid_len(track_len)
+    with allure.step("Check the reply"):
+        assert result.ok, result.detail
+        assert result.data["lap-number"] == 1
+        assert len(result.data["throttle"]) == _grid_len(track_len)
+
+
+# ------------------------- REFERENCE LAPS UPDATE ----------------------------------------------------------------------
+
+@allure.story("Reference laps update")
+@pytest.mark.parametrize("session", [FP, QUALI, RACE, TT])
+@title("reference-laps-update has the agreed keys and types")
+async def test_reference_laps_payload_schema(
+        player_car: PlayerCar, state: SessionState, session: SessionType24) -> None:
+    """Built sequence. The message is built before the session starts, and again after the player's only lap is
+    recorded and named as the best lap.
+
+    Expected: "pb" and "sb" are always there. They are null at first, then an object with exactly driver-index,
+    lap-number and lap-time-ms, all integers."""
+    with allure.step("Before any lap: both are null"):
+        assert _payload(state) == {"pb": None, "sb": None}
+
+    await _recorded_player_lap(player_car, session)
+
+    with allure.step("After the lap: both name it"):
+        laps = _payload(state)
+        assert laps.keys() == {"pb", "sb"}
+        for lap in laps.values():
+            assert lap == {"driver-index": 0, "lap-number": 1, "lap-time-ms": PLAYER_LAP_MS}
+            assert all(type(value) is int for value in lap.values())
+
+
+@allure.story("Reference laps update")
+@pytest.mark.parametrize("session", [FP, QUALI, RACE])
+@title("A new personal best replaces the old one, and the session best only if it beats that too")
+async def test_new_personal_best_in_payload(
+        player_car: PlayerCar, state: SessionState, session: SessionType24) -> None:
+    """Built sequence. The player's lap 1 is slower than the AI car's. The player's lap 2 beats their own lap 1 but not
+    the AI car, and lap 3 beats both.
+
+    Expected: "pb" moves to lap 2 and then lap 3. "sb" stays on the AI car's lap 1 until lap 3."""
+    player_ms = [PLAYER_LAP_MS, AI_LAP_MS + 500, AI_LAP_MS - 500]
+    distances = _distances(LAP_TRACK_LENGTHS[player_car.track])
+    rival_lap = {"driver-index": 1, "lap-number": 1, "lap-time-ms": AI_LAP_MS}
+    await player_car.session(session)
+    await player_car.manager.inject(player_car.packets.participants(player("Player"), ai("Rival"), session_uid=UID))
+
+    for lap, total_ms in enumerate(player_ms, start=1):
+        with allure.step(f"The player's lap {lap}, in {total_ms} ms"):
+            await _drive(player_car, session, lap, distances, {0: total_ms, 1: AI_LAP_MS})
+            await _drive(player_car, session, lap + 1, [0.6], {0: total_ms, 1: AI_LAP_MS})
+            for index, laps_ms in ((0, player_ms[:lap]), (1, [AI_LAP_MS] * lap)):
+                await player_car.manager.inject(player_car.packets.session_history(
+                    car_idx=index, laps=[*[lap_time(ms, True) for ms in laps_ms], lap_time(0, False)],
+                    session_uid=UID, best_lap=lap if index == 0 else 1))
+            personal_best = {"driver-index": 0, "lap-number": lap, "lap-time-ms": total_ms}
+            assert _payload(state) == {"pb": personal_best, "sb": personal_best if lap == 3 else rival_lap}
+
+
+@allure.story("Reference laps update")
+@pytest.mark.parametrize("session", [FP, QUALI, RACE])
+@title("A flashback into the best lap withdraws it until it is driven again")
+async def test_flashback_into_the_best_lap_in_payload(
+        player_car: PlayerCar, state: SessionState, session: SessionType24) -> None:
+    """Built sequence. The player's lap 1 is the best lap. A flashback on lap 2 lands three quarters of the way round
+    lap 1, while Session History still names lap 1 as the best. Lap 1 is then finished in a slower time.
+
+    Expected: null while lap 1 is being driven again, then lap 1 with its new time."""
+    distances = _distances(LAP_TRACK_LENGTHS[player_car.track])
+    landing = distances[len(distances) * 3 // 4]
+    slower_ms = PLAYER_LAP_MS + 700
+    await _recorded_player_lap(player_car, session)
+
+    with allure.step("Flashback into lap 1: no reference lap"):
+        await player_car.flashback(racing_status(session), 1, landing)
+        assert _payload(state) == {"pb": None, "sb": None}
+
+    with allure.step("Lap 1 finished again: it is back with its new time"):
+        await _drive(player_car, session, 1, [d for d in distances if d >= landing], {0: slower_ms})
+        await _finish_lap(player_car, session, {0: slower_ms})
+        lap = {"driver-index": 0, "lap-number": 1, "lap-time-ms": slower_ms}
+        assert _payload(state) == {"pb": lap, "sb": lap}
 
 
 # ------------------------- FLASHBACK ----------------------------------------------------------------------------------
@@ -371,9 +536,10 @@ async def test_flashback_inside_the_best_lap(
     await _drive(player_car, session, 1, [d for d in distances if d >= landing], {0: PLAYER_LAP_MS})
     await _finish_lap(player_car, session, {0: PLAYER_LAP_MS})
 
-    result = handleReferenceLapRequest(state, "pb")
+    result = _request(state, "pb")
 
-    assert result.ok, result.detail
-    assert len(result.data["time-ms"]) == _grid_len(track_len)
-    assert result.data["time-ms"] == sorted(result.data["time-ms"])
-    assert all(0 <= value <= 100 for value in result.data["throttle"])
+    with allure.step("Check the reply"):
+        assert result.ok, result.detail
+        assert len(result.data["time-ms"]) == _grid_len(track_len)
+        assert result.data["time-ms"] == sorted(result.data["time-ms"])
+        assert all(0 <= value <= 100 for value in result.data["throttle"])

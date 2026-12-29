@@ -13,7 +13,7 @@ These threads act as the entry point for all data and control events:
 
 - **IPC Server Thread** (`IpcServerSync`) — receives control commands and req/rep requests from the launcher (lock, opacity, layout, heartbeat, shutdown).
 - **HUD Dealer Thread** (`IpcDealerClient`) — receives the UDP action codes the backend forwards (`udp-action {code}`) via the ZeroMQ broker. `UdpActionDispatcher` maps each code to its overlay action (toggle visibility, next/prev MFD page, MFD interact, cycle the input overlay reference lap) from the HUD's own settings.
-- **IPC Subscriber Thread** (`IpcSubscriberSync`) — receives real-time data updates from the backend (race-table-update, stream-overlay-update).
+- **IPC Subscriber Thread** (`IpcSubscriberSync`) — receives real-time data updates from the backend (race-table-update, stream-overlay-update, reference-laps-update).
 
 ---
 
@@ -26,6 +26,8 @@ It also owns the input overlay's reference lap mode (off, personal best, session
 The mode is runtime-only and resets to off on a session change. Each press that selects a mode starts a short-lived
 thread that fetches the lap from the backend (`reference-lap-request` over the dealer), because the dealer thread
 that runs the action must not block. Every press bumps a sequence number, and a reply from an older press is dropped.
+`reference-laps-update` says which laps are the best ones now. When the selected one changes, the lap is fetched again,
+and the old one stays on screen until the new one arrives. `ReferenceTracker` holds this state, without Qt.
 The mode and the lap are sent to the input overlay as unicast events.
 
 ---

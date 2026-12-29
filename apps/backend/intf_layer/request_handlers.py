@@ -107,23 +107,16 @@ def _findBestLap(session_state: SessionState, mode: ReferenceMode) -> Union[_Bes
     if not session_state.m_lap_analyzer_settings.enable:
         return RequestResult.failure(RequestError.RECORDING_OFF, "Lap analyzer is off")
 
-    session_type = session_state.m_session_info.m_session_type
-    # Time trial can send 199 as the best lap number all session
-    is_tt_sb = mode == ReferenceMode.SB and session_type is not None and session_type.isTimeTrialTypeSession()
-    index = session_state.ref_index if mode == ReferenceMode.PB or is_tt_sb else session_state.m_fastest_index
-    if index is None or not session_state.isIndexValid(index):
+    best = session_state.findReferenceLap(mode)
+    if best is None:
         return RequestResult.failure(RequestError.NO_BEST_LAP, "No best lap yet")
 
-    driver = session_state.m_driver_data[index]
-    lap_number = driver.computeFastestValidLapNumber() if is_tt_sb else driver.getBestLapNumber()
-    if not lap_number:
-        return RequestResult.failure(RequestError.NO_BEST_LAP, "No best lap yet")
-
-    lap = next((lap for lap in driver.exportTelemetry().completed_laps if lap.metadata.lap_number == lap_number),
+    driver = session_state.m_driver_data[best.driver_index]
+    lap = next((lap for lap in driver.exportTelemetry().completed_laps if lap.metadata.lap_number == best.lap_number),
                None)
     if lap is None:
-        return RequestResult.failure(RequestError.LAP_NOT_RECORDED, f"Lap {lap_number} was not recorded")
-    return _BestLap(index=index, name=driver.m_driver_info.name, lap_number=lap_number, lap=lap)
+        return RequestResult.failure(RequestError.LAP_NOT_RECORDED, f"Lap {best.lap_number} was not recorded")
+    return _BestLap(index=best.driver_index, name=driver.m_driver_info.name, lap_number=best.lap_number, lap=lap)
 
 
 def _resampleLap(lap: CompletedLap, track_len: float) -> Dict[str, List[float]]:
