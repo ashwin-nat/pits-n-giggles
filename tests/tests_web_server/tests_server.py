@@ -21,9 +21,12 @@
 # SOFTWARE.
 # pylint: skip-file
 
+import asyncio
 import logging
 from unittest.mock import AsyncMock, MagicMock
 
+import allure
+import httpx
 import pytest
 
 from lib.logger import PngLogger
@@ -33,6 +36,8 @@ from lib.web_server.server import BaseWebServer
 # ----------------------------------------------------------------------------------------------------------------------
 
 logging.setLoggerClass(PngLogger)
+
+pytestmark = [allure.epic("Web server"), allure.feature("Base web server")]
 
 
 def _make_server(**kwargs) -> BaseWebServer:
@@ -47,6 +52,7 @@ def _make_server(**kwargs) -> BaseWebServer:
     return BaseWebServer(**defaults)
 
 
+@allure.story("Construction, callbacks and parameter validation")
 class TestBaseWebServer:
 
     def test_constructor_stores_port(self):
@@ -160,3 +166,62 @@ class TestBaseWebServer:
     def test_validate_int_get_request_param_invalid_values(self, value):
         server = _make_server()
         assert server.validate_int_get_request_param(value, "param") is not None
+
+
+# ---- Socket.IO origin check ----------------------------------------------------------------
+
+async def _handshake(page_url: str, origin: str | None) -> httpx.Response:
+    """Open a Socket.IO connection to the server at page_url, sending the given Origin header."""
+    transport = httpx.ASGITransport(app=_make_server().m_sio_app)
+    headers = {} if origin is None else {"Origin": origin}
+    async with httpx.AsyncClient(transport=transport, base_url=page_url) as client:
+        response = await client.get("/socket.io/", params={"EIO": "4", "transport": "polling"}, headers=headers)
+    # engineio's ping and monitor tasks would outlive the test
+    leftover = asyncio.all_tasks() - {asyncio.current_task()}
+    for task in leftover:
+        task.cancel()
+    await asyncio.gather(*leftover, return_exceptions=True)
+    return response
+
+
+@allure.story("Socket.IO origin check")
+@allure.title("A page served from {address} can connect")
+@pytest.mark.parametrize("address", [
+    "http://localhost:4768",
+    "http://127.0.0.1:4768",
+    "http://192.168.1.20:4768",
+    "https://localhost:4768",
+    "https://192.168.1.20:4768",
+    "http://localhost",
+])
+async def test_own_page_can_connect(address):
+    """Connects from a page the server itself served (dashboard, OBS overlay, phone on the LAN), over HTTP and
+    HTTPS. The handshake is expected to be accepted."""
+    response = await _handshake(address, origin=address)
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == address
+
+
+@allure.story("Socket.IO origin check")
+@allure.title("A page from {origin} cannot connect")
+@pytest.mark.parametrize("origin", [
+    "https://example.com",
+    "http://localhost:3000",
+    "http://localhost.example.com:4768",
+    "null",
+])
+async def test_foreign_page_cannot_connect(origin):
+    """Connects from another website, another port, a lookalike host and a local HTML file (origin "null"). The
+    handshake is expected to be rejected."""
+    response = await _handshake("http://localhost:4768", origin=origin)
+    assert response.status_code == 400
+    assert "access-control-allow-origin" not in response.headers
+
+
+@allure.story("Socket.IO origin check")
+@allure.title("A client that sends no origin can connect")
+async def test_client_without_origin_can_connect():
+    """Connects without an Origin header, as scripts and other non-browser clients do. The handshake is expected to
+    be accepted."""
+    response = await _handshake("http://localhost:4768", origin=None)
+    assert response.status_code == 200
