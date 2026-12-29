@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from apps.backend.state_mgmt_layer.data_per_driver import DataPerDriver
 from apps.backend.state_mgmt_layer.session_state import SessionState
-from lib.f1_types import CarStatusData, F1Utils, VisualTyreCompound, LapHistoryData
+from lib.f1_types import CarStatusData, F1Utils, PacketSessionHistoryData, TimeTrialDataSet, VisualTyreCompound
 
 from ...base import BaseAPI
 
@@ -267,7 +267,7 @@ class DriversListRsp(BaseAPI):
         if player_obj.m_lap_info.m_best_lap_ms:
             self.m_fastest_lap = player_obj.m_lap_info.m_best_lap_ms
             self.m_fastest_lap_tyre = VisualTyreCompound.SOFT # Always soft in TT
-        elif self.m_time_trial_packet:
+        elif self.m_time_trial_packet and self.m_time_trial_packet.m_playerSessionBestDataSet.m_isValid:
             self.m_fastest_lap = self.m_time_trial_packet.m_playerSessionBestDataSet.m_lapTimeInMS
             self.m_fastest_lap_tyre = VisualTyreCompound.SOFT
         else:
@@ -276,7 +276,7 @@ class DriversListRsp(BaseAPI):
         self.m_fastest_lap_driver = player_obj.m_driver_info.name
         self.m_curr_lap = player_obj.m_lap_info.m_current_lap
 
-        self._calcFastestSectorMs(session_history)
+        self._calcFastestSectorMs(player_obj.m_packet_copies.m_packet_session_history)
 
         driver_status = str(player_obj.m_lap_info.m_curr_status) if player_obj.m_lap_info.m_curr_status else None
         self.m_json_rsp = {
@@ -566,44 +566,36 @@ class DriversListRsp(BaseAPI):
             "sidepod-damage": driver_data.m_car_info.m_sidepod_damage,
         }
 
-    def _calcFastestSectorMs(self, session_history: Dict[str, Any]) -> None:
-        self.m_fastest_s1_ms = None
-        self.m_fastest_s2_ms = None
-        self.m_fastest_s3_ms = None
+    def _getAllTimePb(self) -> Optional[TimeTrialDataSet]:
+        """The player's all-time PB from the TIME_TRIAL packet. None if there isn't one."""
+        if not self.m_time_trial_packet:
+            return None
+        pb = self.m_time_trial_packet.m_personalBestDataSet
+        # Before there is a PB, the game can send one with a time of 0 marked valid
+        return pb if pb.m_isValid and pb.m_lapTimeInMS else None
 
-        if not session_history:
-            return
+    def _calcFastestSectorMs(self, session_history: Optional[PacketSessionHistoryData]) -> None:
+        """Set m_fastest_s1_ms to m_fastest_s3_ms: the faster of the all-time PB's sector and this session's fastest
+        valid one. None if there is neither."""
+        session_best = [None, None, None]
+        if session_history:
+            laps = session_history.m_lapHistoryData
+            s1_num, s2_num, s3_num = session_history.computeFastestValidSectorLapNums()
+            session_best = [
+                laps[s1_num - 1].s1TimeMS if s1_num else None,
+                laps[s2_num - 1].s2TimeMS if s2_num else None,
+                laps[s3_num - 1].s3TimeMS if s3_num else None,
+            ]
 
-        best_s1 = best_s2 = best_s3 = None
+        all_time_best = [None, None, None]
+        if pb := self._getAllTimePb():
+            all_time_best = [pb.m_sector1TimeInMS, pb.m_sector2TimeInMS, pb.m_sector3TimeInMS]
 
-        for lap in session_history["lap-history-data"]:
-            flags = lap["lap-valid-bit-flags"]
-
-            if flags & LapHistoryData.SECTOR_1_VALID_BIT_MASK:
-                val = lap["sector-1-time-in-ms"]
-                best_s1 = val if best_s1 is None else min(best_s1, val)
-
-            if flags & LapHistoryData.SECTOR_2_VALID_BIT_MASK:
-                val = lap["sector-2-time-in-ms"]
-                best_s2 = val if best_s2 is None else min(best_s2, val)
-
-            if flags & LapHistoryData.SECTOR_3_VALID_BIT_MASK:
-                val = lap["sector-3-time-in-ms"]
-                best_s3 = val if best_s3 is None else min(best_s3, val)
-
-        pb = self.m_time_trial_packet.m_personalBestDataSet if self.m_time_trial_packet else None
-
-        def resolve(best, pb_value):
-            if best is None:
-                return None
-            return min(best, pb_value) if pb else best
-
-        self.m_fastest_s1_ms = resolve(best_s1, pb.m_sector1TimeInMS if pb else None)
-        self.m_fastest_s2_ms = resolve(best_s2, pb.m_sector2TimeInMS if pb else None)
-        self.m_fastest_s3_ms = resolve(best_s3, pb.m_sector3TimeInMS if pb else None)
+        self.m_fastest_s1_ms, self.m_fastest_s2_ms, self.m_fastest_s3_ms = (
+            min(filter(None, times), default=None) for times in zip(session_best, all_time_best))
 
     def _getBestLapTT(self, driver_data: DataPerDriver) -> Dict[str, Any]:
-        """Create lap details subsection for last or best lap."""
+        """Create the best lap subsection, which is the all-time PB in time trial."""
         dflt_val = {
             "lap-time-ms": None,
             "sector-status": [
@@ -615,10 +607,10 @@ class DriversListRsp(BaseAPI):
             "s2-time-ms": None,
             "s3-time-ms": None,
         }
-        if not self.m_time_trial_packet:
+        pb_dataset = self._getAllTimePb()
+        if not pb_dataset:
             return dflt_val
 
-        pb_dataset = self.m_time_trial_packet.m_personalBestDataSet
         if self.m_fastest_s1_ms:
             best_s1_ms = min(pb_dataset.m_sector1TimeInMS, self.m_fastest_s1_ms)
             is_pb_s1 = pb_dataset.m_sector1TimeInMS <= self.m_fastest_s1_ms
@@ -678,31 +670,27 @@ class DriversListRsp(BaseAPI):
             return dflt_val
 
         last_lap_data = session_history.m_lapHistoryData[-2]
+        last_lap_num = len(session_history.m_lapHistoryData) - 1
+        best_s1_lap_num, best_s2_lap_num, best_s3_lap_num = session_history.computeFastestValidSectorLapNums()
         return {
             "lap-time-ms": last_lap_data.m_lapTimeInMS,
             "sector-status": [
-                driver_data._get_sector_status(last_lap_data.m_sector1TimeInMS,
+                driver_data._get_sector_status(last_lap_data.s1TimeMS,
                                                self.m_fastest_s1_ms,
-                                               is_personal_best_sector_lap=(
-                                                   last_lap_data.m_sector1TimeInMS <= self.m_fastest_s1_ms \
-                                                    if self.m_fastest_s1_ms is not None else True),
-                                                sector_valid_flag=last_lap_data.isSector1Valid()),
-                driver_data._get_sector_status(last_lap_data.m_sector2TimeInMS,
+                                               is_personal_best_sector_lap=last_lap_num == best_s1_lap_num,
+                                               sector_valid_flag=last_lap_data.isSector1Valid()),
+                driver_data._get_sector_status(last_lap_data.s2TimeMS,
                                                self.m_fastest_s2_ms,
-                                               is_personal_best_sector_lap=(
-                                                    last_lap_data.m_sector2TimeInMS <= self.m_fastest_s2_ms \
-                                                    if self.m_fastest_s2_ms is not None else True),
-                                                    sector_valid_flag=last_lap_data.isSector2Valid()),
-                driver_data._get_sector_status(last_lap_data.m_sector3TimeInMS,
+                                               is_personal_best_sector_lap=last_lap_num == best_s2_lap_num,
+                                               sector_valid_flag=last_lap_data.isSector2Valid()),
+                driver_data._get_sector_status(last_lap_data.s3TimeMS,
                                                self.m_fastest_s3_ms,
-                                               is_personal_best_sector_lap=(
-                                                   last_lap_data.m_sector3TimeInMS <= self.m_fastest_s3_ms \
-                                                    if self.m_fastest_s3_ms is not None else True),
+                                               is_personal_best_sector_lap=last_lap_num == best_s3_lap_num,
                                                sector_valid_flag=last_lap_data.isSector3Valid())
             ],
-            "s1-time-ms": last_lap_data.m_sector1TimeInMS,
-            "s2-time-ms": last_lap_data.m_sector2TimeInMS,
-            "s3-time-ms": last_lap_data.m_sector3TimeInMS,
+            "s1-time-ms": last_lap_data.s1TimeMS,
+            "s2-time-ms": last_lap_data.s2TimeMS,
+            "s3-time-ms": last_lap_data.s3TimeMS,
         }
 
     def _setCurrLapNonTt(self, driver_data: DataPerDriver) -> None:

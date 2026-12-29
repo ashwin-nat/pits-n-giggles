@@ -538,11 +538,13 @@ class DataPerDriver:
                 "tyre-set-info" : tyre_set_info,
                 "top-speed-kmph" : top_speed_kmph,
             })
+        best_lap_num, best_s1_lap_num, best_s2_lap_num, best_s3_lap_num = self.m_state_ref.getBestLapNums(
+            self.m_packet_copies.m_packet_session_history)
         return {
-            "best-lap-time-lap-num": self.m_packet_copies.m_packet_session_history.m_bestLapTimeLapNum,
-            "best-sector-1-lap-num": self.m_packet_copies.m_packet_session_history.m_bestSector1LapNum,
-            "best-sector-2-lap-num": self.m_packet_copies.m_packet_session_history.m_bestSector2LapNum,
-            "best-sector-3-lap-num": self.m_packet_copies.m_packet_session_history.m_bestSector3LapNum,
+            "best-lap-time-lap-num": best_lap_num,
+            "best-sector-1-lap-num": best_s1_lap_num,
+            "best-sector-2-lap-num": best_s2_lap_num,
+            "best-sector-3-lap-num": best_s3_lap_num,
             "lap-history-data": lap_history_data,
         }
 

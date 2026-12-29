@@ -560,18 +560,6 @@ class PacketSessionHistoryData(F1PacketBase):
             None,
         )
 
-    def getBestLapData(self) -> Optional[LapHistoryData]:
-        """Get the best lap data
-
-        Returns:
-            LapHistoryData: The best lap data. May be None if not found
-        """
-
-        # Index is lap number - 1, ensure it is within valid bounds
-        if self.m_bestLapTimeLapNum and 1 <= self.m_bestLapTimeLapNum <= len(self.m_lapHistoryData):
-            return self.m_lapHistoryData[self.m_bestLapTimeLapNum - 1]
-        return None
-
     def computeFastestValidLapNum(self) -> Optional[int]:
         """Work out the fastest valid lap from the lap times. Does not use m_bestLapTimeLapNum, which the game can
         send as 199 in Time Trial

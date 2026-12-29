@@ -34,9 +34,9 @@ from lib.f1_types import (ActualTyreCompound, CarDamageData, CarMotionData, CarS
                           PacketFinalClassificationData, PacketHeader,
                           PacketLapData, PacketMotionData, PacketParticipantsData,
                           PacketSessionData, PacketSessionHistoryData,
-                          PacketTyreSetsData, ParticipantData, Platform,
+                          PacketTimeTrialData, PacketTyreSetsData, ParticipantData, Platform,
                           ResultStatus, SafetyCarType, SessionType23, SessionType24,
-                          TelemetrySetting, TrackID, TractionControlAssistMode,
+                          TelemetrySetting, TimeTrialDataSet, TrackID, TractionControlAssistMode,
                           TyreSetData, VisualTyreCompound,
                           WeatherForecastSample, get_team_id_class)
 from lib.f1_types.common import get_num_cars
@@ -405,6 +405,25 @@ class Packets:
                 spec.x, spec.y, spec.z, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, 0.0, spec.yaw, 0.0, 0.0,
                 packet_format=self.packet_format))
         return PacketMotionData.from_values(self.header(F1PacketType.MOTION, session_uid, **header_kwargs), entries)
+
+    def time_trial(self, *, session_uid: int, personal_best: Optional[Tuple[int, int, int]] = None,
+                   personal_best_valid: bool = True,
+                   session_best_ms: int = 0, session_best_valid: bool = True,
+                   **header_kwargs: Optional[int]) -> PacketTimeTrialData:
+        """A TIME_TRIAL packet (2024 on). personal_best is the all-time PB's three sector times, all 0 without one.
+        The session best has only a lap time. No rival."""
+        def data_set(car_index: int, lap_ms: int, sectors: Tuple[int, int, int], valid: bool) -> TimeTrialDataSet:
+            return TimeTrialDataSet.from_values(
+                self.packet_format, car_index, get_team_id_class(self.packet_format).MERCEDES, lap_ms, *sectors,
+                traction_control=False, gearbox_assist=False, anti_lock_brakes=False, equal_car_performance=True,
+                custom_setup=False, is_valid=valid)
+
+        pb_sectors = personal_best or (0, 0, 0)
+        return PacketTimeTrialData.from_values(
+            self.header(F1PacketType.TIME_TRIAL, session_uid, **header_kwargs),
+            data_set(0, session_best_ms, (0, 0, 0), session_best_valid),
+            data_set(2, sum(pb_sectors), pb_sectors, personal_best_valid),
+            data_set(1, 0, (0, 0, 0), False))
 
     def car_telemetry_2(self, *, session_uid: int, overtake_active: bool = False, regulations_2026: bool = False,
                         **header_kwargs: Optional[int]) -> PacketCarTelemetry2Data:
