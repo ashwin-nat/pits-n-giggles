@@ -520,6 +520,9 @@ class F1TelemetryHandler:
                 if not final_json:
                     self.m_logger.warning("No driver data at final classification. Nothing saved.")
                     report_session_save_skipped_from_child("no-session-data")
+                elif not (self.m_session_state_ref.is_race_session or self.m_session_state_ref.has_completed_lap):
+                    self.m_logger.info("Session %d has no completed lap. Not saving.", packet.m_header.m_sessionUID)
+                    report_session_save_skipped_from_child("no-lap-data")
                 elif self.unified_save_enabled:
                     self.startUnifiedSave(SaveReason.AUTO, final_json=final_json)
                 else:
@@ -1089,11 +1092,10 @@ class F1TelemetryHandler:
         if not self._shouldAutosave():
             return
 
-        # A UID change fires on any packet, so an outgoing "session" can be a lead-in blip of
-        # a dozen packets that never got a SESSION_HISTORY. That saves a file whose per-driver
-        # history is null throughout - nothing a real save would preserve, and the real
-        # session's own save follows seconds later anyway.
-        if not self.m_session_state_ref.has_lap_data:
+        # A race needs only a session history, so a lap 1 DNF is saved but not a UID blip of a dozen packets.
+        # Any other session needs a completed lap.
+        state = self.m_session_state_ref
+        if not (state.has_lap_data if state.is_race_session else state.has_completed_lap):
             self.m_logger.debug("Session %d has no lap data. Not saving just in case.", outgoing_session_uid)
             report_session_save_skipped_from_child("no-lap-data")
             return
