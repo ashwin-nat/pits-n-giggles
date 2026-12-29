@@ -28,6 +28,7 @@ import time
 from unittest.mock import patch
 
 import allure
+import msgspec
 import pytest
 import zmq
 
@@ -697,8 +698,11 @@ class TestIpcRouterDealer(TestIPC):
         self.assertIn("kaboom", reply.get("reason", ""))
         self.assertEqual(reply2.get("after"), "crash")
 
+    @allure.story("Malformed payload")
+    @allure.title("Async dealer answers a malformed payload with an error")
     def test_async_dealer_invalid_json_payload_sends_error_reply(self):
-        """A malformed inbound payload yields an error reply, no crash."""
+        """Sends bytes that are not JSON to the async dealer. It is expected to reply with an error that calls the
+        payload invalid, and not crash."""
         import zmq as _zmq
 
         async def run():
@@ -733,10 +737,9 @@ class TestIpcRouterDealer(TestIPC):
             return frames
 
         frames = self._run_async(run())
-        import orjson as _orjson
-        reply = _orjson.loads(frames[-1])
-        self.assertEqual(reply.get("status"), "error")
-        self.assertIn("invalid", reply.get("reason", ""))
+        reply = msgspec.json.decode(frames[-1])
+        assert reply["status"] == "error"
+        assert "invalid" in reply["reason"]
 
     def test_async_dealer_send_and_receive_interleaved(self):
         """Async dealer simultaneously serves inbound and issues outbound sends."""

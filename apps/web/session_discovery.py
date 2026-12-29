@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 import aiofiles
-import orjson
+import msgspec
 from async_lru import alru_cache
 
 import lib.overtake_analyzer as OvertakeAnalyzer
@@ -87,8 +87,8 @@ def _load_cache(cache_path: Path, app_version: str, logger: PngLogger) -> Dict[s
         legacy_path.unlink(missing_ok=True)
     try:
         with open(cache_path, 'rb') as f:
-            cache: dict = orjson.loads(gzip.decompress(f.read()))
-    except (FileNotFoundError, orjson.JSONDecodeError, gzip.BadGzipFile):
+            cache: dict = msgspec.json.decode(gzip.decompress(f.read()))
+    except (FileNotFoundError, msgspec.DecodeError, gzip.BadGzipFile):
         return {}
     # Discard the whole cache on any version change (upgrade or downgrade) - the
     # on-disk mtime can't tell us the *parsing logic* changed, only that the file
@@ -100,7 +100,7 @@ def _load_cache(cache_path: Path, app_version: str, logger: PngLogger) -> Dict[s
 
 def _save_cache(cache_path: Path, cache: Dict[str, Any], app_version: str) -> None:
     with open(cache_path, 'wb') as f:
-        f.write(gzip.compress(orjson.dumps({**cache, _APP_VERSION_KEY: app_version})))
+        f.write(gzip.compress(msgspec.json.encode({**cache, _APP_VERSION_KEY: app_version})))
 
 
 def to_slug(relative_path: Path) -> str:
@@ -328,7 +328,7 @@ def _parse_session_metadata(path: Path, logger: PngLogger) -> Dict[str, Any]:
     """Load a session JSON and extract session-info plus player lap stats."""
     logger.debug("_parse_session_metadata: reading %s (%.1f MB)", path.name, path.stat().st_size / 1_048_576)
     with open(path, 'rb') as fh:
-        data = orjson.loads(fh.read())
+        data = msgspec.json.decode(fh.read())
 
     session_info = data.get('session-info', {})
     classification = data.get('classification-data', [])
@@ -597,7 +597,7 @@ async def build_session_list(
 async def _cached_load(full_path_str: str) -> Dict[str, Any]:
     """Read, parse, and recompute a session JSON file. Results are LRU-cached by path."""
     async with aiofiles.open(full_path_str, 'rb') as f:
-        data = orjson.loads(await f.read())
+        data = msgspec.json.decode(await f.read())
     check_recompute_json(data)
     return data
 
@@ -641,9 +641,9 @@ def _is_valid_json(data: Any) -> bool:
     if isinstance(data, dict):
         return True
     try:
-        orjson.loads(data)
+        msgspec.json.decode(data)
         return True
-    except orjson.JSONDecodeError:
+    except msgspec.DecodeError:
         return False
 
 
