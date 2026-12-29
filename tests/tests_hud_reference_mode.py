@@ -40,10 +40,9 @@ pytestmark = allure.feature("Input overlay reference lap")
     ("off", False, "pb"),
     ("pb", False, "sb"),
     ("sb", False, "off"),
-    ("off", True, "pb"),
-    ("pb", True, "off"),
+    ("off", True, "sb"),
     ("sb", True, "off"),
 ])
 def test_next_reference_mode(mode: str, is_tt: bool, expected: str):
-    """Pressing the cycle button goes off, PB, SB, off. In Time Trial there is no SB, so PB goes to off."""
+    """Pressing the cycle button goes off, PB, SB, off. In Time Trial there is no PB, so off goes to SB."""
     assert next_reference_mode(ReferenceMode(mode), is_tt) == ReferenceMode(expected)

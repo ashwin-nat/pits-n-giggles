@@ -107,12 +107,15 @@ def _findBestLap(session_state: SessionState, mode: ReferenceMode) -> Union[_Bes
     if not session_state.m_lap_analyzer_settings.enable:
         return RequestResult.failure(RequestError.RECORDING_OFF, "Lap analyzer is off")
 
-    index = session_state.ref_index if mode == ReferenceMode.PB else session_state.m_fastest_index
+    session_type = session_state.m_session_info.m_session_type
+    # Time trial can send 199 as the best lap number all session, which also leaves m_fastest_index unset
+    is_tt_sb = mode == ReferenceMode.SB and session_type is not None and session_type.isTimeTrialTypeSession()
+    index = session_state.ref_index if mode == ReferenceMode.PB or is_tt_sb else session_state.m_fastest_index
     if index is None or not session_state.isIndexValid(index):
         return RequestResult.failure(RequestError.NO_BEST_LAP, "No best lap yet")
 
     driver = session_state.m_driver_data[index]
-    lap_number = driver.getBestLapNumber()
+    lap_number = driver.computeFastestValidLapNumber() if is_tt_sb else driver.getBestLapNumber()
     if not lap_number:
         return RequestResult.failure(RequestError.NO_BEST_LAP, "No best lap yet")
 

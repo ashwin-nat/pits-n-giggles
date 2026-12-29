@@ -104,9 +104,9 @@ class LapTimesPage(MfdPageBase):
             for lap_info in reversed(recent_laps):
                 lap_num = lap_info["lap-number"]
 
-                s1_time_ms  = lap_info["sector-1-time-in-ms"]
-                s2_time_ms  = lap_info["sector-2-time-in-ms"]
-                s3_time_ms  = lap_info["sector-3-time-in-ms"]
+                s1_time_ms  = self._get_sector_time_ms(lap_info, 1)
+                s2_time_ms  = self._get_sector_time_ms(lap_info, 2)
+                s3_time_ms  = self._get_sector_time_ms(lap_info, 3)
                 lap_time_ms = lap_info["lap-time-in-ms"]
 
                 s1_str  = lap_info["sector-1-time-str"]
@@ -151,10 +151,15 @@ class LapTimesPage(MfdPageBase):
 
             self._sync_table(all_rows)
 
+    @staticmethod
+    def _get_sector_time_ms(lap_info: Dict[str, Any], sector: int) -> int:
+        """Full time of sector 1, 2 or 3. The game splits it into minutes and the milliseconds past them."""
+        return lap_info[f"sector-{sector}-time-minutes"] * 60_000 + lap_info[f"sector-{sector}-time-in-ms"]
+
     def _get_cell_text_colour(self, lap_num: int, time_ms: int, global_best_time_ms: int,
                             pb_lap_num: int, isValid: bool) -> str:
         """Get the text colour for a cell"""
-        if global_best_time_ms and (time_ms == global_best_time_ms):
+        if isValid and global_best_time_ms and (time_ms == global_best_time_ms):
             return "magenta"
         if pb_lap_num and (lap_num == pb_lap_num):
             return "lime"

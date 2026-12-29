@@ -1879,6 +1879,12 @@ class DataPerDriver:
         history = self.m_packet_copies.m_packet_session_history
         return history.m_bestLapTimeLapNum if history is not None else 0
 
+    def computeFastestValidLapNumber(self) -> Optional[int]:
+        """Lap number of the driver's fastest valid lap, worked out from the lap times, or None if there is none yet
+        (or Session History hasn't arrived)."""
+        history = self.m_packet_copies.m_packet_session_history
+        return history.computeFastestValidLapNum() if history is not None else None
+
     def _withCurrentLapDetails(self, metadata: LapMetadata) -> LapMetadata:
         """The lap in progress's metadata with its own values and its pit flags as they are now"""
         pit_in_lap, pit_out_lap = self._getPitLapFlags(metadata.lap_number)

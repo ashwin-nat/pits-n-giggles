@@ -64,10 +64,10 @@ def is_tt_session(session_type: str) -> bool:
     return session_type == "Time Trial"
 
 def next_reference_mode(mode: ReferenceMode, is_tt: bool) -> ReferenceMode:
-    """Next input overlay reference mode: OFF -> PB -> SB -> OFF, or OFF -> PB -> OFF in Time Trial."""
+    """Next input overlay reference mode: OFF -> PB -> SB -> OFF, or OFF -> SB -> OFF in Time Trial."""
     if mode == ReferenceMode.OFF:
-        return ReferenceMode.PB
-    if mode == ReferenceMode.PB and not is_tt:
+        return ReferenceMode.SB if is_tt else ReferenceMode.PB
+    if mode == ReferenceMode.PB:
         return ReferenceMode.SB
     return ReferenceMode.OFF
 

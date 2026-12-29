@@ -110,7 +110,7 @@ def _grid_len(track_len: int) -> int:
 # ------------------------- RESOLVING A LAP ----------------------------------------------------------------------------
 
 @allure.story("Personal best")
-@pytest.mark.parametrize("session", [FP, QUALI, RACE, TT])
+@pytest.mark.parametrize("session", [FP, QUALI, RACE])
 @title("The personal best resolves to the recorded lap")
 async def test_personal_best_resolves_to_the_recorded_lap(
         player_car: PlayerCar, state: SessionState, session: SessionType24) -> None:
@@ -196,6 +196,49 @@ async def test_session_best_held_by_the_player(
 
     assert result.ok, result.detail
     assert (result.data["driver-index"], result.data["is-ref-driver"]) == (0, True)
+
+
+@allure.story("Session best")
+@pytest.mark.parametrize("session", [TT])
+@pytest.mark.parametrize("best_lap_num", [1, 199], ids=["game names the best lap", "game sends 199"])
+@title("The time trial session best is the fastest valid lap, best lap number {best_lap_num}")
+async def test_time_trial_session_best(player_car: PlayerCar, state: SessionState, session: SessionType24,
+                                       best_lap_num: int) -> None:
+    """Built sequence. The player drives a valid lap 1, a faster but invalid lap 2 and a slower valid lap 3.
+    Session History names lap 1 as the best lap, or sends 199 as in f1_23_tt_silverstone and f1_25_tt_monza.
+
+    Expected: "sb" gives the player's lap 1 both times."""
+    laps = [(PLAYER_LAP_MS, True), (PLAYER_LAP_MS - 2000, False), (PLAYER_LAP_MS + 1000, True)]
+    await player_car.session(session)
+    for lap, (total_ms, _) in enumerate(laps, start=1):
+        await _drive(player_car, session, lap, _distances(LAP_TRACK_LENGTHS[player_car.track]), {0: total_ms})
+    await player_car.drive(racing_status(session), 4, 0.6)
+    await player_car.manager.inject(player_car.packets.session_history(
+        car_idx=0, laps=[*[lap_time(total_ms, valid) for total_ms, valid in laps], lap_time(0, False)],
+        session_uid=UID, best_lap=best_lap_num))
+
+    result = handleReferenceLapRequest(state, "sb")
+
+    assert result.ok, result.detail
+    assert (result.data["driver-index"], result.data["is-ref-driver"]) == (0, True)
+    assert (result.data["lap-number"], result.data["lap-time-ms"]) == (1, PLAYER_LAP_MS)
+
+
+@allure.story("Errors")
+@pytest.mark.parametrize("session", [TT])
+@title("Time trial with no valid lap gives NO_BEST_LAP")
+async def test_time_trial_without_a_valid_lap(
+        player_car: PlayerCar, state: SessionState, session: SessionType24) -> None:
+    """Built sequence. The player's only lap is invalid and Session History sends 199 as the best lap number.
+
+    Expected: "sb" fails with NO_BEST_LAP."""
+    await player_car.session(session)
+    await _drive(player_car, session, 1, _distances(LAP_TRACK_LENGTHS[player_car.track]), {0: PLAYER_LAP_MS})
+    await player_car.drive(racing_status(session), 2, 0.6)
+    await player_car.manager.inject(player_car.packets.session_history(
+        car_idx=0, laps=[lap_time(PLAYER_LAP_MS, False), lap_time(0, False)], session_uid=UID, best_lap=199))
+
+    assert _error(handleReferenceLapRequest(state, "sb")) is RequestError.NO_BEST_LAP
 
 
 # ------------------------- ERRORS -------------------------------------------------------------------------------------

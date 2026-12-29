@@ -121,7 +121,8 @@ class StreamOverlayData(BaseAPI):
 
         self.m_curr_lap: Optional[int] = self.m_ref_obj.m_lap_info.m_current_lap if self.m_ref_obj else None
         self.m_lap_time_history: LapTimeHistory = LapTimeHistory(
-            self.m_ref_obj, self.m_fastest_lap_ms, self.m_fastest_s1_ms, self.m_fastest_s2_ms, self.m_fastest_s3_ms)
+            self.m_ref_obj, self.m_fastest_lap_ms, self.m_fastest_s1_ms, self.m_fastest_s2_ms, self.m_fastest_s3_ms,
+            is_time_trial=self.m_session_type is not None and self.m_session_type.isTimeTrialTypeSession())
         self.m_speed_trap_record: Optional[float] = self.m_ref_obj.m_packet_copies.m_packet_lap_data.m_speedTrapFastestSpeed \
             if self.m_ref_obj and self.m_ref_obj.m_packet_copies.m_packet_lap_data else None
 

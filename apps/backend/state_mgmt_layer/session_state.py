@@ -928,9 +928,7 @@ class SessionState:
         session_type = self.m_session_info.m_session_type
         if not best_lap_obj and session_type and session_type.isTimeTrialTypeSession():
             # Time trial can send 199 as the best lap number all session, despite valid laps
-            valid_laps = [(lap.m_lapTimeInMS, lap_num) for lap_num, lap in enumerate(packet.m_lapHistoryData, start=1)
-                          if lap.m_lapTimeInMS and lap.isLapValid()]
-            delta_ref_lap_num = min(valid_laps)[1] if valid_laps else None
+            delta_ref_lap_num = packet.computeFastestValidLapNum()
         if delta_ref_lap_num:
             obj_to_be_updated.m_delta_mgr.set_best_lap(delta_ref_lap_num)
 

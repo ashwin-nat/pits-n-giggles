@@ -22,7 +22,7 @@ These threads act as the entry point for all data and control events:
 Abstracts the external threads away from Qt related stuff.
 Provides purpose-specific convenience methods using the WindowManager APIs.
 
-It also owns the input overlay's reference lap mode (off, personal best, session best; no session best in Time Trial).
+It also owns the input overlay's reference lap mode (off, personal best, session best; no personal best in Time Trial).
 The mode is runtime-only and resets to off on a session change. Each press that selects a mode starts a short-lived
 thread that fetches the lap from the backend (`reference-lap-request` over the dealer), because the dealer thread
 that runs the action must not block. Every press bumps a sequence number, and a reply from an older press is dropped.
