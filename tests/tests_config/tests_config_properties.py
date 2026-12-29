@@ -45,7 +45,7 @@ from lib.config import (AutoOpenDashboardMode, CaptureSettings, DisplaySettings,
                         MfdTyreWearRateType, NetworkSettings, OpacityOverride, OverlayId, OverlayPosition,
                         OverlaysFuelEstimationMode,
                         OverlaysSpeedUnit, PitTimeLossF1, PitTimeLossF2, PngSettings, PredictionSettings,
-                        PrivacySettings, SaveViewerSettings, StreamOverlaySettings, TimingTowerColOptions,
+                        PrivacySettings, ReferenceMode, SaveViewerSettings, StreamOverlaySettings, TimingTowerColOptions,
                         TimingTowerColSettings, TimingTowerTyreInfoMode, WeatherMFDUIType)
 from lib.config.schema.mcp_cfg import McpSettings
 
@@ -453,6 +453,7 @@ FIELDS: Dict[Type[BaseModel], Dict[str, FieldSpec]] = {
         "mfd_tyre_wear_rate_type": Choice(MfdTyreWearRateType, ("Max", "Average")),
         "mfd_weather_page_ui_type": Choice(WeatherMFDUIType, ("Cards", "Graph")),
         "input_overlay_buffer_duration_sec": FloatRange(1.0, 20.0),
+        "input_overlay_default_reference": Choice(ReferenceMode, ("off", "pb", "sb")),
         "track_radar_idle_opacity": PERCENT,
         "track_radar_range_m": IntRange(5, 35),
         "circuit_info_length": IntRange(200, 1500),

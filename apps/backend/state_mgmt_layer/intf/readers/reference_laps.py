@@ -25,7 +25,7 @@
 from typing import Any, Dict, Optional
 
 from apps.backend.state_mgmt_layer.session_state import SessionState
-from apps.common.constants import ReferenceMode
+from lib.config import ReferenceMode
 
 from ..base import BaseAPI
 

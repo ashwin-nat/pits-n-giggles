@@ -31,12 +31,12 @@ from typing import Optional
 import allure
 import pytest
 
-from apps.common.constants import ReferenceMode
 from apps.hud.common import format_delta, is_safety_car
 from apps.hud.ui.hf_types import InputTelemetryData
 from apps.hud.ui.overlays.input_telemetry.input_telemetry import _delta_display, _is_new_sample
 from apps.hud.ui.overlays.input_telemetry.reference import (ahead_index, build_reference, delta_ms,
                                                             failure_tag, ghost_at, mode_tag)
+from lib.config import ReferenceMode
 
 pytestmark = allure.feature("Input telemetry overlay")
 

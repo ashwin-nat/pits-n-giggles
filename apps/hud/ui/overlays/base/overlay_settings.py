@@ -23,6 +23,7 @@
 """Declarative overlay settings. An overlay lists them in popover_settings(); the popover renders them.
 
 Every value is read through a callable, so the popover can re-read them all after any change.
+A control tied to a config field gets its tooltip from the schema; `tooltip` is for the others, or to override it.
 """
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
@@ -41,6 +42,7 @@ class Toggle:
     value: Callable[[], bool]
     on_change: Optional[Callable[[bool], None]] = None
     field: Optional[str] = None
+    tooltip: Optional[str] = None
 
     @classmethod
     def for_config_field(cls, name: str, label: str, value: Callable[[], bool]) -> "Toggle":
@@ -63,6 +65,7 @@ class Slider:
     on_change: Optional[Callable[[int], None]]
     enabled: Callable[[], bool] = lambda: True
     field: Optional[str] = None
+    tooltip: Optional[str] = None
 
     @classmethod
     def for_config_field(cls, name: str, label: str, unit: str,
@@ -81,6 +84,7 @@ class Choice:
     value: Callable[[], Any]
     field: str
     text: Callable[[Any], str] = lambda option: str(getattr(option, "value", option))
+    tooltip: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -113,3 +117,13 @@ class Divider:
 
 
 OverlaySetting = Union[Toggle, Slider, Choice, Note, Text, Pager, Divider]
+
+# -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
+
+def get_tooltip(setting: Union[Toggle, Slider, Choice]) -> Optional[str]:
+    """The control's own tooltip, else its config field's ext_info and per-option tooltips, one per line."""
+    if setting.tooltip or not setting.field:
+        return setting.tooltip
+    ui = HudSettings.model_fields[setting.field].json_schema_extra["ui"] # pylint: disable=unsubscriptable-object
+    options = [f"{option}: {text}" for option, text in ui.get("tooltips", {}).items()]
+    return "\n".join([*ui.get("ext_info", []), *options]) or None

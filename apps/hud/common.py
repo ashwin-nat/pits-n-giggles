@@ -25,8 +25,7 @@
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from apps.common.constants import ReferenceMode
-from lib.config import TimingTowerTyreInfoMode
+from lib.config import ReferenceMode, TimingTowerTyreInfoMode
 from lib.f1_types import F1Utils
 
 

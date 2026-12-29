@@ -28,7 +28,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from apps.common.constants import ReferenceMode
+from lib.config import ReferenceMode
 
 from .common import next_reference_mode
 
@@ -41,7 +41,7 @@ _LAP_KEYS = ("driver-index", "lap-number", "lap-time-ms")
 
 @dataclass(frozen=True, slots=True)
 class ReferenceFetch:
-    """One fetch of the reference lap. lap is the one the backend named, or None for a button press."""
+    """One fetch of the reference lap. lap is the one the backend named, or None for a new mode or session."""
     mode: ReferenceMode
     seq: int
     lap: Optional[Dict[str, int]] = None
@@ -49,8 +49,8 @@ class ReferenceFetch:
 class ReferenceTracker:
     """The reference mode and the lap shown for it. Thread safe.
 
-    Start a fetch for what next_mode() (unless the mode is off) and check_laps() return, and give its reply to
-    finish(). The seq changes with the mode or session, so a reply to an older fetch can be told apart.
+    Start a fetch for what next_mode() and reset() (unless the mode is off) and check_laps() return, and give its
+    reply to finish(). The seq changes with the mode or session, so a reply to an older fetch can be told apart.
     """
 
     def __init__(self) -> None:
@@ -69,12 +69,12 @@ class ReferenceTracker:
             self._start_mode(next_reference_mode(self._mode, self._is_tt))
             return ReferenceFetch(self._mode, self._seq)
 
-    def reset(self, is_tt: bool) -> int:
-        """New session: go back to off. Returns the new seq."""
+    def reset(self, is_tt: bool, mode: ReferenceMode) -> ReferenceFetch:
+        """New session: start in mode. Time Trial has no PB mode, so PB starts in SB there."""
         with self._lock:
             self._is_tt = is_tt
-            self._start_mode(ReferenceMode.OFF)
-            return self._seq
+            self._start_mode(ReferenceMode.SB if is_tt and mode == ReferenceMode.PB else mode)
+            return ReferenceFetch(self._mode, self._seq)
 
     def check_laps(self, laps: Dict[str, Optional[Dict[str, int]]]) -> Optional[ReferenceFetch]:
         """Compare a reference-laps-update message with the lap shown. Returns the fetch to start, if any."""

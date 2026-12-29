@@ -535,6 +535,7 @@ class HudAppMgr(PngAppMgrBase):
                 "timing_tower_relative_best_last_lap",
                 "timing_tower_combined_tl_pens",
                 "input_overlay_buffer_duration_sec",
+                "input_overlay_default_reference",
                 "mfd_tyre_wear_threshold",
                 "mfd_tyre_wear_rate_type",
                 "mfd_weather_page_ui_type",

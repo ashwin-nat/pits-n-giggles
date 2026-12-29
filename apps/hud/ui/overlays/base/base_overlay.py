@@ -219,7 +219,8 @@ class BaseOverlay(QmlBridge, QObject):
         """Settings shown in this overlay's right-click popover: the opacity override, then custom ones."""
         settings: List[OverlaySetting] = [
             Toggle("Override global opacity",
-                   value=self._override_enabled, on_change=self._set_override_enabled),
+                   value=self._override_enabled, on_change=self._set_override_enabled,
+                   tooltip="Use this overlay's own opacity instead of the global one"),
             Slider(None, 0, 100, "%",
                    value=self._override_value, on_change=self._set_override_value,
                    enabled=self._override_enabled),

@@ -194,6 +194,11 @@ class WindowManager(QObject):
             self.logger.debug("Closing overlay popover on lock")
             self._overlay_popover.hide()
 
+    @property
+    def settings(self) -> PngSettings:
+        """The current settings, with the popover edits. Safe to read from any thread."""
+        return self._settings_store.settings
+
     def commit_settings(self, changes: Dict[str, Any]):
         """Apply HUD field values and tell every overlay. GUI thread only.
 

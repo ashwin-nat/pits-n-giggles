@@ -29,7 +29,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from apps.common.constants import ReferenceMode
+from lib.config import ReferenceMode
 from lib.f1_types import F1Utils
 
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------

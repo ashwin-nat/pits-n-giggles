@@ -24,14 +24,16 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import allure
 import pytest
 
-from apps.common.constants import ReferenceMode
 from apps.hud.common import next_reference_mode
 from apps.hud.reference_tracker import ReferenceFetch, ReferenceTracker
+from apps.hud.ui.infra import overlays_mgr
+from lib.config import OverlayId, PngSettings, ReferenceMode
+from lib.logger import get_null_logger
 
 pytestmark = allure.feature("Input overlay reference lap")
 
@@ -69,6 +71,44 @@ def _showing(lap: Dict[str, int]) -> ReferenceTracker:
         assert tracker.finish(fetch, _reply(lap))
     return tracker
 
+class RecordingWindowManager:
+    """Records the events sent to the input overlay. Set default to change the mode, as a popover edit does."""
+
+    def __init__(self, *_args: Any) -> None:
+        self.overlays: Dict[OverlayId, Any] = {OverlayId.INPUT_TELEMETRY: None}
+        self.events: List[Tuple[str, Dict[str, Any]]] = []
+        self.default = "off"
+
+    @property
+    def settings(self) -> PngSettings:
+        return PngSettings().with_overlay_changes({}, {"input_overlay_default_reference": self.default})
+
+    def unicast_event(self, overlay_id: OverlayId, event: str, data: Dict[str, Any], high_prio: bool = False) -> None:
+        assert overlay_id == OverlayId.INPUT_TELEMETRY and high_prio
+        self.events.append((event, data))
+
+    def emit_event(self, *_args: Any, **_kwargs: Any) -> None:
+        """Events to every overlay are not of interest here."""
+
+@pytest.fixture(name="mgr")
+def _mgr(monkeypatch: pytest.MonkeyPatch) -> overlays_mgr.OverlaysMgr:
+    """An OverlaysMgr with no Qt windows. mgr.fetched lists the modes it starts a fetch for."""
+    monkeypatch.setattr(overlays_mgr, "WindowManager", RecordingWindowManager)
+    monkeypatch.setattr(overlays_mgr, "OverlaysIcons", lambda settings: None)
+    monkeypatch.setattr(overlays_mgr, "load_fonts", lambda **kwargs: None)
+    monkeypatch.setattr(overlays_mgr.OverlaysMgr, "OVERLAY_CLASSES", [])
+    monkeypatch.setattr(overlays_mgr.OverlaysMgr, "STANDALONE_PAGE_CLASSES", [])
+    mgr = overlays_mgr.OverlaysMgr(get_null_logger(), PngSettings(), dealer=None, on_ready=lambda: None)
+    mgr.fetched = []
+    monkeypatch.setattr(mgr, "_start_reference_fetch", lambda fetch: mgr.fetched.append(fetch.mode.value))
+    return mgr
+
+def _start_session(mgr: overlays_mgr.OverlaysMgr, uid: int) -> List[Tuple[str, Dict[str, Any]]]:
+    """Start a session, and return the events the input overlay gets for it."""
+    mgr.window_manager.events.clear()
+    mgr._handle_session_change({"session-uid": uid, "event-type": "Race"})  # pylint: disable=protected-access
+    return list(mgr.window_manager.events)
+
 # -------------------------------------- TESTS -------------------------------------------------------------------------
 
 @allure.story("Mode cycle")
@@ -83,6 +123,113 @@ def _showing(lap: Dict[str, int]) -> ReferenceTracker:
 def test_next_reference_mode(mode: str, is_tt: bool, expected: str):
     """Pressing the cycle button goes off, PB, SB, off. In Time Trial there is no PB, so off goes to SB."""
     assert next_reference_mode(ReferenceMode(mode), is_tt) == ReferenceMode(expected)
+
+
+@allure.story("Default mode")
+@allure.title("default={default}, time trial={is_tt}: starts in {start}, then {after_press}")
+@pytest.mark.parametrize("default, is_tt, start, after_press", [
+    ("off", False, "off", "pb"),
+    ("pb", False, "pb", "sb"),
+    ("sb", False, "sb", "off"),
+    ("off", True, "off", "sb"),
+    ("pb", True, "sb", "off"),
+    ("sb", True, "sb", "off"),
+])
+def test_session_starts_in_the_default_mode(default: str, is_tt: bool, start: str, after_press: str):
+    """A session starts with each default mode, then the button is pressed once.
+
+    Expected: it starts in the default, or in SB for a PB default in Time Trial, and the button cycles on from it."""
+    tracker = ReferenceTracker()
+
+    with allure.step(f"New session: {start}"):
+        assert tracker.reset(is_tt, ReferenceMode(default)).mode == ReferenceMode(start)
+
+    with allure.step(f"Press: {after_press}"):
+        assert tracker.next_mode().mode == ReferenceMode(after_press)
+
+
+@allure.story("Default mode")
+@allure.title("A new session goes back to the default mode")
+def test_new_session_returns_to_the_default():
+    """The default is PB and the button has moved the mode on to SB. A new session starts.
+
+    Expected: the mode is PB again, with a new seq."""
+    tracker = ReferenceTracker()
+    tracker.reset(is_tt=False, mode=ReferenceMode.PB)
+    pressed = tracker.next_mode()
+    assert pressed.mode == ReferenceMode.SB
+
+    with allure.step("New session: PB again"):
+        fetch = tracker.reset(is_tt=False, mode=ReferenceMode.PB)
+        assert fetch.mode == ReferenceMode.PB
+        assert fetch.seq > pressed.seq
+
+
+@allure.story("Default mode")
+@allure.title("A default mode loads its lap once one is set")
+def test_default_mode_loads_the_first_lap():
+    """A session starts in PB with no lap set yet, so the reply is an error. The player then sets a lap.
+
+    Expected: the overlay gets the error, and the lap is fetched without a button press."""
+    tracker = ReferenceTracker()
+    fetch = tracker.reset(is_tt=False, mode=ReferenceMode.PB)
+
+    with allure.step("No best lap yet: the overlay shows that"):
+        assert tracker.finish(fetch, {"ok": False, "error_code": "NO_BEST_LAP"})
+
+    with allure.step("The player sets a lap: it is fetched"):
+        assert tracker.check_laps(_laps(None, pb=PLAYER)).lap == PLAYER
+
+
+@allure.story("Default mode")
+@allure.title("A new session with default={default} sets up the overlay and fetches the lap")
+@pytest.mark.parametrize("default", ["off", "pb", "sb"])
+def test_session_start_events(mgr: overlays_mgr.OverlaysMgr, default: str):
+    """A session starts with each default mode.
+
+    Expected: the overlay is reset first, then told the mode with the same seq, and the lap is fetched. With off it is
+    only reset, so it shows no "Reference off" tag."""
+    mgr.window_manager.default = default
+
+    events = _start_session(mgr, uid=1)
+
+    expected = [("session_reset", {"seq": 1})]
+    if default != "off":
+        expected.append(("set_reference_mode", {"mode": default, "seq": 1}))
+    assert events == expected
+    assert mgr.fetched == ([] if default == "off" else [default])
+
+
+@allure.story("Default mode")
+@allure.title("A default changed in the popover applies from the next session")
+def test_changed_default_applies_next_session(mgr: overlays_mgr.OverlaysMgr):
+    """The default is changed from off to SB during a session.
+
+    Expected: the current session is left alone, and the next one starts in SB."""
+    _start_session(mgr, uid=1)
+
+    with allure.step("Change the default: no events in the same session"):
+        mgr.window_manager.default = "sb"
+        assert not _start_session(mgr, uid=1)
+
+    with allure.step("Next session: SB"):
+        assert _start_session(mgr, uid=2)[-1] == ("set_reference_mode", {"mode": "sb", "seq": 2})
+        assert mgr.fetched == ["sb"]
+
+
+@allure.story("Default mode")
+@allure.title("With the input overlay disabled, the default fetches nothing")
+def test_disabled_overlay_fetches_nothing(mgr: overlays_mgr.OverlaysMgr):
+    """The default is SB but the input overlay is disabled. A session starts and a best lap is set.
+
+    Expected: no lap is fetched, at the start or for the best lap."""
+    mgr.window_manager.default = "sb"
+    mgr.window_manager.overlays.clear()
+
+    _start_session(mgr, uid=1)
+    mgr.reference_laps_update(_laps(NORRIS))
+
+    assert not mgr.fetched
 
 
 @allure.story("Auto-update")
@@ -226,7 +373,7 @@ def test_reply_after_a_change_is_dropped(change: str):
         if change == "press":
             assert tracker.next_mode().mode == ReferenceMode.OFF
         else:
-            assert tracker.reset(is_tt=False) > old_fetch.seq
+            assert tracker.reset(is_tt=False, mode=ReferenceMode.OFF).seq > old_fetch.seq
         new_fetch = _press_to_sb(tracker)
 
     with allure.step("The old reply arrives: dropped, and the new fetch is still running"):

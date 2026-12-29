@@ -25,9 +25,8 @@
 import threading
 from typing import Any, Callable, Dict, List, Optional, Type
 
-from apps.common.constants import ReferenceMode
 from lib.assets_loader import load_fonts
-from lib.config import OverlayId, OverlayPosition, PngSettings
+from lib.config import OverlayId, OverlayPosition, PngSettings, ReferenceMode
 from lib.ipc import IpcDealerClient
 from lib.logger import PngLogger
 from lib.rate_limiter import RateLimiter
@@ -303,15 +302,7 @@ class OverlaysMgr:
         Runs on the dealer thread, so the fetch gets its own thread: request() must not block it. A result
         from an older press is dropped by its seq, so overlapping fetches are harmless.
         """
-        fetch = self._ref_tracker.next_mode()
-        self.logger.silent("Input overlay reference mode -> %s (seq %d)", fetch.mode, fetch.seq)
-        self.window_manager.unicast_event(
-            OverlayId.INPUT_TELEMETRY,
-            "set_reference_mode",
-            {"mode": fetch.mode, "seq": fetch.seq},
-            high_prio=True)
-        if fetch.mode != ReferenceMode.OFF:
-            self._start_reference_fetch(fetch)
+        self._start_reference_mode(self._ref_tracker.next_mode())
 
     def set_overlays_layout(self, layout: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         """Apply overlays layout to specified overlays
@@ -380,6 +371,17 @@ class OverlaysMgr:
         """Thread-safe query for specific window info."""
         self.logger.debug("Requesting window stats for %s", overlay_id)
         return self.window_manager.request(overlay_id, "get_window_stats", timeout_ms=timeout_ms)
+
+    def _start_reference_mode(self, fetch: ReferenceFetch):
+        """Show the new mode in the input overlay, and fetch its lap unless it is off."""
+        self.logger.silent("Input overlay reference mode -> %s (seq %d)", fetch.mode, fetch.seq)
+        self.window_manager.unicast_event(
+            OverlayId.INPUT_TELEMETRY,
+            "set_reference_mode",
+            {"mode": fetch.mode, "seq": fetch.seq},
+            high_prio=True)
+        if fetch.mode != ReferenceMode.OFF:
+            self._start_reference_fetch(fetch)
 
     def _start_reference_fetch(self, fetch: ReferenceFetch):
         threading.Thread(
@@ -450,11 +452,17 @@ class OverlaysMgr:
         self._session_uid = uid
 
     def _reset_reference(self, is_tt: bool):
-        """New session: record whether it is Time Trial, put the reference mode back to off and reset the input
-        overlay. The seq bump makes any fetch still in flight stale."""
-        seq = self._ref_tracker.reset(is_tt)
-        self.window_manager.unicast_event(OverlayId.INPUT_TELEMETRY, "session_reset", {"seq": seq},
+        """New session: record whether it is Time Trial, reset the input overlay and start its default reference
+        mode. The seq bump makes any fetch still in flight stale."""
+        # With the overlay disabled, any other mode would keep fetching laps that nothing shows
+        mode = self.window_manager.settings.HUD.input_overlay_default_reference \
+            if OverlayId.INPUT_TELEMETRY in self.window_manager.overlays else ReferenceMode.OFF
+        fetch = self._ref_tracker.reset(is_tt, mode)
+        self.window_manager.unicast_event(OverlayId.INPUT_TELEMETRY, "session_reset", {"seq": fetch.seq},
                                           high_prio=True)
+        # The reset leaves the overlay in off, without the "Reference off" tag a press shows
+        if fetch.mode != ReferenceMode.OFF:
+            self._start_reference_mode(fetch)
 
     def _handle_in_menu_status(self, data: Dict[str, Any]):
         """Hide overlays when backend reports in-menu state; restore when session resumes."""

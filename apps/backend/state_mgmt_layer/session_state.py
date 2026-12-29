@@ -35,8 +35,7 @@ from apps.backend.state_mgmt_layer.data_per_driver.telemetry_recorder.telemetry_
 from apps.backend.state_mgmt_layer.external_api import handleExternalApiUpdate
 from apps.backend.state_mgmt_layer.session_info import SessionInfo
 from apps.backend.state_mgmt_layer.tyre_delta import TyreDeltaMessage
-from apps.common.constants import ReferenceMode
-from lib.config import CaptureSettings, LapAnalyzerSettings
+from lib.config import CaptureSettings, LapAnalyzerSettings, ReferenceMode
 from lib.f1_types import (MAX_DRIVERS, CarStatusData, F1Utils,
                           FinalClassificationData, LapData,
                           PacketCarDamageData, PacketCarSetupData,

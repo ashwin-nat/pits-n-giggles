@@ -30,7 +30,7 @@ import numpy as np
 
 from apps.backend.state_mgmt_layer import SessionState
 from apps.backend.state_mgmt_layer.intf import DriverInfoRsp
-from apps.common.constants import ReferenceMode
+from lib.config import ReferenceMode
 from lib.pngt import CompletedLap, judge_lap_coverage, measure_lap_coverage
 
 # -------------------------------------- TYPES -------------------------------------------------------------------------

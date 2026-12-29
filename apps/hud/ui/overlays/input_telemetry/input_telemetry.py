@@ -26,17 +26,24 @@ import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, final
 
-from apps.common.constants import ReferenceMode
 from apps.hud.common import (DELTA_DEFAULT_COLOR, DELTA_DEFAULT_TEXT,
                              format_delta, get_ref_row, is_safety_car)
 from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
-from lib.config import OverlayId, PngSettings
+from lib.config import OverlayId, PngSettings, ReferenceMode
 
 from ...hf_types import InputTelemetryData
 from ..base.base_overlay import BaseOverlay
-from ..base.overlay_settings import OverlaySetting, Slider
+from ..base.overlay_settings import Choice, OverlaySetting, Slider
 from .reference import (ReferenceLap, ahead_index, build_reference,
                         delta_ms, failure_tag, ghost_at, mode_tag)
+
+# -------------------------------------- CONSTANTS ---------------------------------------------------------------------
+
+_MODE_LABELS = {
+    ReferenceMode.OFF: "Off",
+    ReferenceMode.PB: "Personal best",
+    ReferenceMode.SB: "Session best",
+}
 
 # -------------------------------------- HELPERS -----------------------------------------------------------------------
 
@@ -90,7 +97,10 @@ class InputTelemetryOverlay(BaseOverlay):
         # No preview: every length change clears the trace
         return [
             Slider.for_config_field("input_overlay_buffer_duration_sec", "Trace length", "s",
-                                        value=lambda: round(self.window_duration_sec))
+                                        value=lambda: round(self.window_duration_sec)),
+            # OverlaysMgr reads it at the start of each session, so a pick leaves the current mode alone
+            Choice("Default reference", tuple(ReferenceMode), value=lambda: self.default_reference,
+                   field="input_overlay_default_reference", text=_MODE_LABELS.__getitem__),
         ]
 
     @final
@@ -100,6 +110,7 @@ class InputTelemetryOverlay(BaseOverlay):
 
     def _read_window_settings(self, settings: PngSettings):
         self.window_duration_sec = settings.HUD.input_overlay_buffer_duration_sec
+        self.default_reference = settings.HUD.input_overlay_default_reference
         self.num_window_samples: int = max(1, round(self.window_duration_sec * self._fps))
 
     @final
