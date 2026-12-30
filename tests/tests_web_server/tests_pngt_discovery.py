@@ -37,7 +37,7 @@ import time
 from pathlib import Path
 
 import allure
-import orjson
+import msgspec
 import pytest
 
 from apps.web.pngt_discovery import (CACHE_FILE, _dict_to_lap, _lap_to_dict, build_pngt_session_list,
@@ -281,7 +281,7 @@ async def test_deleted_file_pruned_from_cache(tmp_path):
 
     cache_path = tmp_path / CACHE_FILE
     with open(cache_path, 'rb') as f:
-        cache = orjson.loads(gzip.decompress(f.read()))
+        cache = msgspec.json.decode(gzip.decompress(f.read()))
     assert "b.pngt" not in cache
 
 

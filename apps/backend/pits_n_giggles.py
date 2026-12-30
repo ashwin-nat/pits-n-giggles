@@ -27,13 +27,14 @@ from typing import Any, Dict, override
 
 from apps.backend.app_ctx import AppCtx
 from apps.backend.intf_layer import (highFreqLocalUpdateTask,
-                                     lowFreqLocalUpdateTask)
+                                     lowFreqLocalUpdateTask,
+                                     referenceLapsUpdateTask)
 from apps.backend.intf_layer.ipc import (handleCaptureConfigChange,
                                          handleForwardingConfigChange,
                                          handleLapAnalyzerConfigChange,
                                          handleManualSave,
                                          handleUdpActionCodesChange)
-from apps.backend.intf_layer.request_handlers import handleDriverInfoRequest
+from apps.backend.intf_layer.request_handlers import handleDriverInfoRequest, handleReferenceLapRequest
 from apps.backend.state_mgmt_layer import (SessionState,
                                            initStateManagementLayer)
 from apps.backend.state_mgmt_layer.intf import RaceInfoData
@@ -103,6 +104,14 @@ class BackendSubsystem(AsyncSubsystem[BackendArgs]):
                 return {"ok": True, "data": result.data}
             return {"ok": False, "error": result.detail, "error_code": result.error.name, "data": None}
 
+        @self.dealer.route("reference-lap-request")
+        async def _reference_lap_request(data: dict, sender: str) -> dict:
+            self.logger.debug("Received reference lap request via router: %s from %s", data, sender)
+            result = handleReferenceLapRequest(self.session_state, data.get("mode"))
+            if result.ok:
+                return {"ok": True, "data": result.data}
+            return {"ok": False, "error": result.detail, "error_code": result.error.name, "data": None}
+
         @self.dealer.route("race-info-request")
         async def _race_info_request(_data: dict, sender: str) -> dict:
             self.logger.debug("Received race info request via router from %s", sender)
@@ -134,7 +143,7 @@ class BackendSubsystem(AsyncSubsystem[BackendArgs]):
             return await handleLapAnalyzerConfigChange(args, self.logger, self.session_state)
 
     def _register_publish_tasks(self) -> None:
-        """The two periodic publishes. Aperiodic frontend/HUD notifications are fired directly
+        """The periodic publishes, one task per topic. Aperiodic frontend/HUD notifications are fired directly
         by the telemetry handler via fire_and_forget - see initTelemetryLayer."""
 
         self.add_periodic(
@@ -143,6 +152,13 @@ class BackendSubsystem(AsyncSubsystem[BackendArgs]):
             self.session_state,
             self.publisher,
             name="Low Frequency Local Update Task")
+
+        self.add_periodic(
+            self.settings.Display.local_telemetry_interval_ms,
+            referenceLapsUpdateTask,
+            self.session_state,
+            self.publisher,
+            name="Reference Laps Update Task")
 
         self.add_periodic(
             self.settings.Display.hud_refresh_interval,

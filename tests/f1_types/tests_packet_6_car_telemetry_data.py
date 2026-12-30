@@ -21,9 +21,15 @@
 # SOFTWARE.
 
 import random
+
+import allure
+import pytest
+
 from lib.f1_types import CarTelemetryData, PacketCarTelemetryData, F1PacketType, PacketHeader
 from lib.f1_types.common import MAX_CARS_2026
 from .tests_parser_base import F1TypesTest
+
+pytestmark = [allure.epic("f1_types"), allure.feature("Car telemetry")]
 
 class TestPacketCarTelemetryData(F1TypesTest):
     """
@@ -2062,3 +2068,22 @@ class TestPacketCarTelemetryData(F1TypesTest):
             surface_type_3=random.getrandbits(8),
             packet_format=packet_format
         )
+
+
+@allure.story("Surface type")
+@allure.title("Declared and undeclared surface types parse to members ({packet_format})")
+@pytest.mark.parametrize("packet_format", [2025, 2026])
+def test_surface_types_parse_to_members(packet_format: int) -> None:
+    """One car's telemetry whose wheels are on tarmac (0), ridged (11), an undeclared surface (12) and the game's own
+    unknown (255).
+
+    Expected: the declared values are their own members, and the undeclared one is UNKNOWN keeping its wire value."""
+    surface = CarTelemetryData.SurfaceType
+    size = CarTelemetryData.PACKET_LEN_2026 if packet_format >= 2026 else CarTelemetryData.PACKET_LEN
+    wire = bytes([0, 11, 12, 255])
+
+    parsed = CarTelemetryData(bytes(size - len(wire)) + wire, packet_format).m_surfaceType
+
+    assert parsed == [surface.TARMAC, surface.RIDGED, surface.UNKNOWN, surface.UNKNOWN]
+    assert [member.raw_value for member in parsed] == list(wire)
+    assert [member.is_unknown() for member in parsed] == [False, False, True, False]

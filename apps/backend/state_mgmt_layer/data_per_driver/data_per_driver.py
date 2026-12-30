@@ -27,12 +27,10 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Tuple
 
-from lib.collisions_analyzer import (CollisionAnalyzer, CollisionAnalyzerMode,
-                                     CollisionRecord)
 from lib.delta import LapDeltaManager
-from lib.f1_types import (CarDamageData, CarStatusData, CarTelemetry2Data,
+from lib.f1_types import (CarDamageData, CarStatusData,
                           F1Utils, LapData, PacketLapPositionsData,
-                          TrackID)
+                          TrackID, VisualTyreCompound)
 from lib.last_corner_stats import LastCornerTracker, TelemetrySample
 from lib.pngt import CompletedLap, DriverExportData, DriverTelemetryRecorder, LapMetadata
 from lib.race_ctrl import (CarDamageRaceControlMessage,
@@ -105,10 +103,10 @@ class DataPerDriver:
         m_tyre_info (TyreInfo): Information about the driver's tire usage and condition.
         m_pit_info (PitInfo): Information about the driver's pit stops.
         m_car_info (CarInfo): Data related to the driver's car performance.
-        m_collision_records (List[CollisionRecord]): List of collision records involving the driver.
         m_warning_penalty_history (WarningPenaltyHistory): History of warnings and penalties received by the driver.
         m_packet_copies (PacketCopies): Copies of various data packets related to the driver's performance.
-        m_per_lap_snapshots (Dict[int, PerLapSnapshotEntry]): Snapshots of the driver's performance per lap
+        m_per_lap_snapshots (Dict[int, PerLapSnapshotEntry]): Snapshots of the driver's performance per lap,
+                    the lap in progress included. Read a completed lap's with getLapSnapshot()
         m_lap_start_snapshots (Dict[int, LapStartSnapshot]): The car's state when each lap started at the line
         m_position_history (Dict[int, int]): Game-sent position at the start of each lap index (0 = grid)
         m_pending_tyre_change (Optional[PendingTyreChange]): Tyre set change awaiting further packets, if any.
@@ -118,6 +116,7 @@ class DataPerDriver:
         m_delta_mgr (LapDeltaManager): Lap delta manager
         m_last_corner_tracker (LastCornerTracker): Tracks stats regarding last corner
         m_tel_rec (DriverTelemetryRecorder): Telemetry recorder for the driver
+        m_cut_off_lap (Optional[LapMetadata]): The lap a race's simulated finish cut off, as it was driven.
         m_power_filter_enabled (bool): Whether the harvest power estimators are fed (only for the reference car)
     """
 
@@ -129,7 +128,6 @@ class DataPerDriver:
         "m_tyre_info",
         "m_pit_info",
         "m_car_info",
-        "m_collision_records",
         "m_warning_penalty_history",
         "m_packet_copies",
         "m_per_lap_snapshots",
@@ -142,6 +140,7 @@ class DataPerDriver:
         "m_last_corner_tracker",
         "m_state_ref",
         "m_tel_rec",
+        "m_cut_off_lap",
         "m_power_filter_enabled",
     )
 
@@ -206,7 +205,6 @@ class DataPerDriver:
         self.m_pit_info: PitInfo = PitInfo()
         self.m_car_info: CarInfo = CarInfo(total_laps, harvest_power_window_size)
 
-        self.m_collision_records: List[CollisionRecord] = []
         self.m_warning_penalty_history: WarningPenaltyHistory = WarningPenaltyHistory()
 
         # packet copies
@@ -239,6 +237,7 @@ class DataPerDriver:
             driver_index=index,
             sensors=F1_SENSORS.values(),
         )
+        self.m_cut_off_lap: Optional[LapMetadata] = None
 
         self.m_power_filter_enabled: bool = False
 
@@ -350,9 +349,6 @@ class DataPerDriver:
 
         # Insert the lap time history against tyre used
         final_json["lap-time-history"] = self._getLapTimeHistoryJSON() # can be None, handled in frontend
-
-        # Collisions data
-        final_json["collisions"] = self.getCollisionStatsJSON()
 
         # Race control
         if include_race_ctrl_msgs:
@@ -487,8 +483,8 @@ class DataPerDriver:
                 'rear-left-wear': self.m_per_lap_snapshots[0].m_car_damage_packet.m_tyresWear[F1Utils.INDEX_REAR_LEFT],
             })
         for lap_number in range_of_laps:
-            if lap_number in self.m_per_lap_snapshots:
-                if car_damage_data := self.m_per_lap_snapshots[lap_number].m_car_damage_packet:
+            if snapshot := self.getLapSnapshot(lap_number):
+                if car_damage_data := snapshot.m_car_damage_packet:
                     tyre_wear_history.append({
                         'lap-number': lap_number,
                         'front-right-wear': car_damage_data.m_tyresWear[F1Utils.INDEX_FRONT_RIGHT],
@@ -519,8 +515,8 @@ class DataPerDriver:
         for index, entry in enumerate(self.m_packet_copies.m_packet_session_history.m_lapHistoryData):
             # Get tyre set history at start of lap (i.e.) end of previous lap
             lap_number = index + 1
-            top_speed_kmph = self.m_per_lap_snapshots[lap_number].m_top_speed_kmph \
-                if lap_number in self.m_per_lap_snapshots else None
+            snapshot = self.getLapSnapshot(lap_number)
+            top_speed_kmph = snapshot.m_top_speed_kmph if snapshot else None
             # Find the tyre set at the specified lap
             tyre_set_info = next((obj for obj in per_lap_tyre_info if obj.get("lap-number") == lap_number), None)
             lap_history_data.append({
@@ -542,11 +538,13 @@ class DataPerDriver:
                 "tyre-set-info" : tyre_set_info,
                 "top-speed-kmph" : top_speed_kmph,
             })
+        best_lap_num, best_s1_lap_num, best_s2_lap_num, best_s3_lap_num = self.m_state_ref.getBestLapNums(
+            self.m_packet_copies.m_packet_session_history)
         return {
-            "best-lap-time-lap-num": self.m_packet_copies.m_packet_session_history.m_bestLapTimeLapNum,
-            "best-sector-1-lap-num": self.m_packet_copies.m_packet_session_history.m_bestSector1LapNum,
-            "best-sector-2-lap-num": self.m_packet_copies.m_packet_session_history.m_bestSector2LapNum,
-            "best-sector-3-lap-num": self.m_packet_copies.m_packet_session_history.m_bestSector3LapNum,
+            "best-lap-time-lap-num": best_lap_num,
+            "best-sector-1-lap-num": best_s1_lap_num,
+            "best-sector-2-lap-num": best_s2_lap_num,
+            "best-sector-3-lap-num": best_s3_lap_num,
             "lap-history-data": lap_history_data,
         }
 
@@ -560,7 +558,7 @@ class DataPerDriver:
         ret = []
         for tyre_set_meta_data in self.m_tyre_info.m_tyre_set_history_manager.getEntries():
             for tyre_wear in tyre_set_meta_data.m_tyre_wear_history:
-                lap_snapshot = self.m_per_lap_snapshots.get(tyre_wear.lap_number)
+                lap_snapshot = self.getLapSnapshot(tyre_wear.lap_number)
                 tyre_set_data = None
 
                 if not lap_snapshot:
@@ -600,15 +598,14 @@ class DataPerDriver:
             old_lap_number (int): The old lap number.
         """
 
-        outdated_laps = [key for key in self.m_per_lap_snapshots if key >= old_lap_number]
+        outdated_laps = [lap_num for lap_num, _ in self._getNextLapSnapshot() if lap_num >= old_lap_number]
 
-        # The redone lap gets its own value back: the current one belongs to a later lap
-        redone = self.m_per_lap_snapshots.get(old_lap_number)
-        self.m_car_info.m_curr_lap_overtake_active = redone.m_overtake_active if redone else None
-
-        # Remove outdated laps from snapshot history
-        for lap_num in outdated_laps:
-            del self.m_per_lap_snapshots[lap_num]
+        # Remove outdated laps from snapshot history. The redone lap is in progress again, and keeps its own values
+        redone = self.getLapSnapshot(old_lap_number)
+        self.m_per_lap_snapshots = {lap_num: snapshot for lap_num, snapshot in self.m_per_lap_snapshots.items()
+                                    if lap_num <= old_lap_number}
+        if redone:
+            redone.m_completed = False
 
         # Remove outdated laps from managed objects. Race control messages aren't per lap:
         #   SessionState has their manager remove those by session time
@@ -628,6 +625,13 @@ class DataPerDriver:
         if lap_number < self.m_lap_info.m_current_lap:
             # Rewound back across the line: the laps from here on are being redone
             self._handleFlashBack(lap_number)
+        snapshot = self.m_per_lap_snapshots.get(lap_number)
+        if self.m_lap_info.m_curr_status == LapData.DriverStatus.IN_GARAGE:
+            # As in onGarageEntry(): the out lap can be on another set
+            self.dropUnfinishedLapSnapshot()
+        elif snapshot and self.m_lap_info.m_curr_sector is LapData.Sector.SECTOR1:
+            # Sector 1 is being redone, so a stop just after the line can be too
+            snapshot.m_locked = False
         # A stop undone on the same lap: its stint goes, or the old set coming back reads as another change
         if dropped := self.m_tyre_info.handleFlashbackLanding(lap_number, lap_time_ms):
             self.m_logger.debug("Driver %s - flashback landed at lap %d %d ms. Dropped the stints detected after it "
@@ -652,8 +656,9 @@ class DataPerDriver:
         self.m_car_info.resetPowerEstimators()
 
         # Lap 0 is only a baseline, so it can be taken again. A later run's lap N-1 is a real lap's end
-        if lap_number == 1 and 0 in self.m_per_lap_snapshots and 1 not in self.m_per_lap_snapshots:
-            self.m_per_lap_snapshots[0] = self._buildPerLapSnapshot(0)
+        if lap_number == 1 and self.getLapSnapshot(0) and not self.getLapSnapshot(1):
+            del self.m_per_lap_snapshots[0]
+            self._completeLapSnapshot(0)
         # After a garage visit the lap starts here, not where lap N-1 ended
         self._recordLapStart(lap_number)
 
@@ -689,12 +694,28 @@ class DataPerDriver:
     def onGarageEntry(self) -> None:
         """The car is back in the garage, so the lap it was on won't be finished"""
         self.m_tel_rec.discard_in_progress_lap()
+        # The out lap can have the same lap number, on another set
+        self.dropUnfinishedLapSnapshot()
 
-    def onSessionSkip(self, new_lap_number: int) -> None:
-        """The sim skipped the session to its end and moved the car to new_lap_number without it crossing the line.
-        The lap it was on won't be finished, and nothing is booked for it."""
-        self.m_tel_rec.discard_in_progress_lap(next_lap_number=new_lap_number)
-        self.m_car_info.resetOvertake()
+    def onLapSkip(self, new_lap_number: int) -> None:
+        """The sim moved the car to new_lap_number without it crossing the line, as when a session is simulated to its
+        end. The lap it was on won't be finished, and nothing is finalised for it. In a race it stays the recorder's
+        lap in progress, in practice and quali it is discarded."""
+        self.m_lap_info.m_skipped_to_lap = new_lap_number
+        # Completing it would overwrite the stint's last wear entry, which belongs to an earlier, driven lap
+        self.m_pending_tyre_change = None
+        if self._isRace():
+            # Its tyres and overtake mode are still the driven ones: the simulated ones come in later packets
+            if cut_off_lap := self.m_tel_rec.export().in_progress_lap:
+                self.m_cut_off_lap = self._withCurrentLapDetails(cut_off_lap.metadata)
+        else:
+            self.m_tel_rec.discard_in_progress_lap(next_lap_number=new_lap_number)
+        self.dropUnfinishedLapSnapshot()
+
+    def _isRace(self) -> bool:
+        """Whether this is a race session, False while the session type is unknown"""
+        session_type = self.m_state_ref.m_session_info.m_session_type
+        return bool(session_type and session_type.isRaceTypeSession())
 
     def onLapChange(self, old_lap_number: int) -> None:
         """
@@ -739,7 +760,7 @@ class DataPerDriver:
         # Must run before m_tel_rec.on_lap_change() below -- finalClassificationEventUpdater()
         # re-calls onLapChange() for the last lap at session end, which would otherwise
         # double-record that lap in the telemetry recorder too.
-        if old_lap_number in self.m_per_lap_snapshots:
+        if self.getLapSnapshot(old_lap_number):
             self.m_logger.debug("Driver %s - lap %d already in per_lap_snapshots", str(self), old_lap_number)
             return
 
@@ -751,23 +772,18 @@ class DataPerDriver:
                 # lap_time_ms/valid are not known yet here, will be filled at export time from Session History pkt
                 lap_time_ms=None,
                 valid=False,
-                tyre_compound=self._getCurrentTyreCompoundStr(),
-                tyre_laps=self._getCurrentTyreAgeLaps(),
                 pit_in_lap=pit_in_lap,
                 pit_out_lap=pit_out_lap,
-                ers_harvest_limit_j=self._getMgukHarvLimitPerLapJ(),
-                overtake_active=self.m_car_info.m_curr_lap_overtake_active,
+                **self._getLapMetadataFields(old_lap_number),
             ))
 
         # Store the snapshot data for the old lap
-        self.m_per_lap_snapshots[old_lap_number] = self._buildPerLapSnapshot(old_lap_number)
+        self._completeLapSnapshot(old_lap_number)
         self._recordLapStart(old_lap_number + 1)
 
         self._startStintIfSetChangedUnseen(old_lap_number)
 
         # Add the tyre wear data into the tyre stint history
-        # Game bug: after the player retires, the race's last frame can zero some cars' wear (the last lap's
-        #   sample then reads ~0). Seen in f1_26_sp_barca_partial_season8_ret, frame 12484. Not worked around.
         tyre_set_key = self._getCurrentTyreSetKey()
         if old_lap_number and self.m_tyre_info.m_tyre_set_history_manager.length:
             wear = TyreWearPerLap.from_car_damage(
@@ -840,7 +856,7 @@ class DataPerDriver:
     def _getPitLapFlags(self, lap_number: int) -> Tuple[bool, bool]:
         """(pit_in_lap, pit_out_lap) for lap_number, as it stands now: an in-lap ends in the pits, an out-lap
         begins in them. Without a snapshot of the previous lap, it isn't an out-lap."""
-        previous = self.m_per_lap_snapshots.get(lap_number - 1)
+        previous = self.getLapSnapshot(lap_number - 1)
         return bool(self.m_lap_info.m_is_pitting), bool(previous and previous.m_in_pits)
 
     def _getMgukHarvLimitPerLapJ(self) -> Optional[float]:
@@ -855,23 +871,76 @@ class DataPerDriver:
         # Pre 2026 cars had a fixed limit
         return CarStatusData.MAX_MGUK_HARV_PER_LAP
 
-    def _buildPerLapSnapshot(self, lap_number: int) -> PerLapSnapshotEntry:
-        """The per lap snapshot of the car's state right now, at the end of lap_number"""
-        return PerLapSnapshotEntry(
-            car_damage=self.m_packet_copies.m_packet_car_damage,
-            car_status=self.m_packet_copies.m_packet_car_status,
-            max_sc_status=self.m_driver_info.m_curr_lap_max_sc_status,
-            tyre_sets=self.m_packet_copies.m_packet_tyre_sets,
-            track_position=self.m_driver_info.position,
-            top_speed_kmph=self.m_lap_info.m_top_speed_kmph_this_lap,
-            ers_deployed_j=self.m_car_info.m_curr_lap_ers_deployed_j,
-            ers_harv_mguh_j=self.m_car_info.m_curr_lap_ers_harv_mguh_j,
-            ers_harv_mguk_j=self.m_car_info.m_curr_lap_ers_harv_mguk_j,
-            ers_harv_limit_mguk_j=self._getMgukHarvLimitPerLapJ(),
-            in_pits=bool(self.m_lap_info.m_is_pitting),
-            lap_start=self.m_lap_start_snapshots.get(lap_number),
-            overtake_active=self.m_car_info.m_curr_lap_overtake_active,
-        )
+    def getLapSnapshot(self, lap_number: int) -> Optional[PerLapSnapshotEntry]:
+        """A completed lap's snapshot. None if there isn't one, or if the lap is still in progress."""
+        snapshot = self.m_per_lap_snapshots.get(lap_number)
+        if snapshot and snapshot.m_completed:
+            return snapshot
+        return None
+
+    def getLapTyreCompound(self, lap_number: int) -> Optional[VisualTyreCompound]:
+        """The visual compound lap_number was driven on, the lap in progress included. None if it isn't known."""
+        # Not getLapSnapshot(): the last lap is only completed by the final classification, up to 30 s after the line
+        snapshot = self.m_per_lap_snapshots.get(lap_number)
+        return snapshot.m_tyre_compound if snapshot else None
+
+    def dropUnfinishedLapSnapshot(self) -> None:
+        """Forget the lap in progress's snapshot. The next updateLapMetadata() starts a new one."""
+        self.m_per_lap_snapshots = dict(self._getNextLapSnapshot())
+
+    def _completeLapSnapshot(self, lap_number: int) -> None:
+        """Complete lap_number's snapshot, with the car's state right now as the end of the lap"""
+        snapshot = self.m_per_lap_snapshots.setdefault(lap_number, PerLapSnapshotEntry())
+        if snapshot.m_ers_harv_limit_mguk_j is None:
+            snapshot.m_ers_harv_limit_mguk_j = self._getMgukHarvLimitPerLapJ()
+        snapshot.m_car_damage_packet = self.m_packet_copies.m_packet_car_damage
+        snapshot.m_car_status_packet = self.m_packet_copies.m_packet_car_status
+        snapshot.m_max_sc_status = self.m_driver_info.m_curr_lap_max_sc_status
+        snapshot.m_tyre_sets_packet = self.m_packet_copies.m_packet_tyre_sets
+        snapshot.m_track_position = self.m_driver_info.position
+        snapshot.m_top_speed_kmph = self.m_lap_info.m_top_speed_kmph_this_lap
+        snapshot.m_ers_deployed_j = self.m_car_info.m_curr_lap_ers_deployed_j
+        snapshot.m_ers_harv_mguh_j = self.m_car_info.m_curr_lap_ers_harv_mguh_j
+        snapshot.m_ers_harv_mguk_j = self.m_car_info.m_curr_lap_ers_harv_mguk_j
+        snapshot.m_in_pits = bool(self.m_lap_info.m_is_pitting)
+        snapshot.m_lap_start = self.m_lap_start_snapshots.get(lap_number)
+        snapshot.m_completed = True
+
+    def updateLapMetadata(self) -> None:
+        """Fill in the current lap's metadata: the values that hold for the whole lap. Call after every packet that
+        carries one. To add a value, add it to PerLapSnapshotEntry, here, and in _getLapMetadataFields()."""
+        lap_number = self.m_lap_info.m_current_lap
+        if lap_number is None:
+            return
+        if self.m_lap_info.m_curr_status == LapData.DriverStatus.IN_GARAGE:
+            # It can report sector 2 in here, then leave on the same lap number, already locked
+            return
+        # The last value in sector 1 wins: it can still be the previous lap's just after the line. Locked from sector 2
+        # on, since the next lap's can come before the line, or past the flag, where the sector goes back to 1
+        lap = self.m_per_lap_snapshots.setdefault(lap_number, PerLapSnapshotEntry())
+        sector = self.m_lap_info.m_curr_sector
+        if sector is LapData.Sector.SECTOR2:
+            lap.m_locked = True
+        elif sector is LapData.Sector.SECTOR1 and not (lap.m_locked or lap.m_completed):
+            lap.m_tyre_compound = self.m_tyre_info.tyre_vis_compound
+            lap.m_tyre_actual_compound = self.m_tyre_info.tyre_act_compound
+            lap.m_tyre_age = self.m_tyre_info.tyre_age
+            lap.m_tyre_set_id = self._getCurrentTyreSetID()
+            lap.m_ers_harv_limit_mguk_j = self._getMgukHarvLimitPerLapJ()
+            lap.m_overtake_active = self.m_car_info.m_overtake_active if self.m_car_info.m_2026_regs else None
+
+    def _getLapMetadataFields(self, lap_number: int) -> Dict[str, Any]:
+        """lap_number's metadata, as LapMetadata fields. One not seen in sector 1 is the car's current one, except
+        overtake mode, which is None."""
+        lap = self.m_per_lap_snapshots.get(lap_number) or PerLapSnapshotEntry()
+        tyres_seen = lap.m_tyre_compound is not None
+        limit = lap.m_ers_harv_limit_mguk_j
+        return {
+            "tyre_compound": str(lap.m_tyre_compound) if tyres_seen else self._getCurrentTyreCompoundStr(),
+            "tyre_laps": lap.m_tyre_age if tyres_seen else self._getCurrentTyreAgeLaps(),
+            "ers_harvest_limit_j": limit if limit is not None else self._getMgukHarvLimitPerLapJ(),
+            "overtake_active": lap.m_overtake_active,
+        }
 
     def _recordLapStart(self, lap_number: int) -> None:
         """Record the car's state now as lap_number's start, once a car status packet has been seen"""
@@ -883,6 +952,7 @@ class DataPerDriver:
         self.m_lap_info.m_top_speed_kmph_this_lap = None
         self.m_driver_info.m_curr_lap_max_sc_status = None
         self.m_car_info.onLapChange()
+        self.dropUnfinishedLapSnapshot()
 
     def shouldCaptureZerothLapSnapshot(self, pkt_fmt: int) -> bool:
         """
@@ -930,7 +1000,7 @@ class DataPerDriver:
             bool - True if zeroth lap snapshot data is available
         """
 
-        return bool(self.m_per_lap_snapshots.get(0))
+        return bool(self.getLapSnapshot(0))
 
     def updateTyreSetData(self, fitted_index: int, track: TrackID) -> None:
         """Update the current tyre set in the history list, if required.
@@ -952,7 +1022,7 @@ class DataPerDriver:
         fitted_tyre_set_key = self._getCurrentTyreSetKey()
         if self.m_lap_info.m_current_lap is not None:
             if not self.m_tyre_info.m_tyre_set_history_manager.length:
-                if zeroth_lap_snapshot := self.m_per_lap_snapshots.get(0):
+                if zeroth_lap_snapshot := self.getLapSnapshot(0):
                     if car_dmg_pkt := zeroth_lap_snapshot.m_car_damage_packet:
                         # Start of race, enter the tyre wear data along with starting value
                         initial_tyre_wear = TyreWearPerLap.from_car_damage(
@@ -1237,12 +1307,14 @@ class DataPerDriver:
         return self.m_packet_copies.m_packet_tyre_sets.m_fittedIdx if self.m_packet_copies.m_packet_tyre_sets else None
 
     def _getNextLapSnapshot(self) -> Iterator[Tuple[int, PerLapSnapshotEntry]]:
-        """Yields (lap number, snapshot) for each lap in chronological order."""
-        for lap_number in sorted(self.m_per_lap_snapshots.keys()):
-            yield lap_number, self.m_per_lap_snapshots[lap_number]
+        """Yields (lap number, snapshot) for each completed lap in chronological order."""
+        for lap_number in sorted(self.m_per_lap_snapshots):
+            if snapshot := self.getLapSnapshot(lap_number):
+                yield lap_number, snapshot
 
     def getTyreSetInfoAtLap(self, lap_num: Optional[int] = None) -> Optional[TyreSetInfo]:
-        """Get the tyre set info at the specified lap number
+        """Get the tyre set the specified lap was driven on. If that isn't known, the current set for the current lap,
+        or the one fitted at the end of a completed lap.
 
         Args:
             lap_num (Optional[int]): The lap number. If None, uses current lap number
@@ -1257,6 +1329,15 @@ class DataPerDriver:
         if lap_num is None:
             lap_num = self.m_lap_info.m_current_lap
 
+        lap = self.m_per_lap_snapshots.get(lap_num)
+        if lap and lap.m_tyre_compound is not None:
+            return TyreSetInfo(
+                actual_tyre_compound=lap.m_tyre_actual_compound,
+                visual_tyre_compound=lap.m_tyre_compound,
+                tyre_set_id=lap.m_tyre_set_id,
+                tyre_age_laps=lap.m_tyre_age
+            )
+
         if lap_num == self.m_lap_info.m_current_lap and self.m_packet_copies.m_packet_car_status:
             return TyreSetInfo(
                 actual_tyre_compound=self.m_packet_copies.m_packet_car_status.m_actualTyreCompound,
@@ -1264,8 +1345,8 @@ class DataPerDriver:
                 tyre_set_id=self._getCurrentTyreSetID(),
                 tyre_age_laps=self.m_packet_copies.m_packet_car_status.m_tyresAgeLaps
             )
-        if (lap_num < self.m_lap_info.m_current_lap) and (lap_num in self.m_per_lap_snapshots):
-            snapshot_at_lap       = self.m_per_lap_snapshots[lap_num]
+        snapshot_at_lap = self.getLapSnapshot(lap_num)
+        if (lap_num < self.m_lap_info.m_current_lap) and snapshot_at_lap:
             snapshot_car_status   = snapshot_at_lap.m_car_status_packet
             snapshot_tyre_sets    = snapshot_at_lap.m_tyre_sets_packet
             if not snapshot_car_status or not snapshot_tyre_sets:
@@ -1278,18 +1359,6 @@ class DataPerDriver:
             )
 
         return None
-
-    def getCollisionStatsJSON(self) -> Dict[str, Any]:
-        """Get the collision stats JSON.
-
-        Returns:
-            Dict[str, Any]: Collision stats JSON
-        """
-
-        collision_analyzer = CollisionAnalyzer(
-            input_mode=CollisionAnalyzerMode.INPUT_MODE_LIST_COLLISION_RECORDS,
-            input_data=self.m_collision_records)
-        return collision_analyzer.toJSON()
 
     def getFuelStatsJSON(self) -> Dict[str, Any]:
         """Get the fuel stats JSON.
@@ -1707,22 +1776,6 @@ class DataPerDriver:
                 speed_kmph=pkt.m_speed
             ))
 
-    def updateLapOvertakeState(self, car_telemetry: CarTelemetry2Data) -> None:
-        """Note whether the current lap has overtake mode
-
-        Args:
-            car_telemetry (CarTelemetry2Data): This car's telemetry 2 data
-        """
-        if not car_telemetry.m_2026Regulations:
-            return
-        # Last sector 1 value wins: it can flip just after the line (Spa), and turns into the next lap's before it.
-        # Locked from sector 2 on: past the flag the sector goes back to 1 on the same lap number
-        sector = self.m_lap_info.m_curr_sector
-        if sector is LapData.Sector.SECTOR2:
-            self.m_car_info.m_curr_lap_overtake_locked = True
-        elif sector is LapData.Sector.SECTOR1 and not self.m_car_info.m_curr_lap_overtake_locked:
-            self.m_car_info.m_curr_lap_overtake_active = car_telemetry.m_overtakeActive
-
     def addTelemetrySnapshot(self, frame_id: int):
         """Record the snapshot at this point
 
@@ -1731,6 +1784,10 @@ class DataPerDriver:
         """
         if self.m_lap_info.m_curr_status == LapData.DriverStatus.IN_GARAGE:
             # No driving here, and the lap distance is the garage spot (positive on frame 0, negative after)
+            return
+        if self._isRace() and (self.m_lap_info.m_current_lap == self.m_lap_info.m_skipped_to_lap):
+            # Simulated, not driven. The recorder's timer check misses it if the cut-off lap has no samples yet, or
+            # only one at the line
             return
         session_type = self.m_state_ref.m_session_info.m_session_type
         if session_type and session_type.isTimeTrialTypeSession() and not self.m_lap_info.m_curr_lap_ms:
@@ -1818,11 +1875,22 @@ class DataPerDriver:
             return (sector1, sector1 + sector2)
         return None
 
+    def _withCurrentLapDetails(self, metadata: LapMetadata) -> LapMetadata:
+        """The lap in progress's metadata with its own values and its pit flags as they are now"""
+        pit_in_lap, pit_out_lap = self._getPitLapFlags(metadata.lap_number)
+        return replace(
+            metadata,
+            # Unfinished: one still in the pit lane it began in hasn't ended there
+            pit_in_lap=pit_in_lap and not pit_out_lap,
+            pit_out_lap=pit_out_lap,
+            **self._getLapMetadataFields(metadata.lap_number),
+        )
+
     def exportTelemetry(self) -> DriverExportData:
         """Exports recorded telemetry, reconciling lap_time_ms/valid against Session
         History (onLapChange() can't know either -- only Session History reports them)
-        and filling the in-progress lap's tyre/pit facts from current state (the
-        recorder itself has no access to those -- only telemetry samples). A completed
+        and filling the in-progress lap's tyre/pit facts from current state, or from
+        m_cut_off_lap (the recorder has only telemetry samples). A completed
         lap with no matching Session History entry yet is left unreconciled."""
         export = self.m_tel_rec.export()
 
@@ -1850,18 +1918,8 @@ class DataPerDriver:
 
         in_progress_lap = export.in_progress_lap
         if in_progress_lap is not None:
-            pit_in_lap, pit_out_lap = self._getPitLapFlags(in_progress_lap.metadata.lap_number)
             in_progress_lap = CompletedLap(
-                metadata=replace(
-                    in_progress_lap.metadata,
-                    tyre_compound=self._getCurrentTyreCompoundStr(),
-                    tyre_laps=self._getCurrentTyreAgeLaps(),
-                    # Unfinished: one still in the pit lane it began in hasn't ended there
-                    pit_in_lap=pit_in_lap and not pit_out_lap,
-                    pit_out_lap=pit_out_lap,
-                    ers_harvest_limit_j=self._getMgukHarvLimitPerLapJ(),
-                    overtake_active=self.m_car_info.m_curr_lap_overtake_active,
-                ),
+                metadata=self.m_cut_off_lap or self._withCurrentLapDetails(in_progress_lap.metadata),
                 telemetry=in_progress_lap.telemetry,
             )
 

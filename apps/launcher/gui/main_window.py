@@ -174,7 +174,7 @@ class PngLauncherWindow(QMainWindow):
         super().__init__()
         self.app.setStyleSheet("""
             QToolTip {
-                font-family: 'Exo2';
+                font-family: 'Tahoma';
                 font-size: 11pt;
                 color: #ffffff;
                 background-color: #202020;

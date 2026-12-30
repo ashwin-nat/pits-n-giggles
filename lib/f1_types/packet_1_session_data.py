@@ -1236,10 +1236,8 @@ class PacketSessionData(F1PacketBase):
             ) = self.COMPILED_PACKET_STRUCT_SECTION_5.unpack(
                 data[offset:offset + self.PACKET_LEN_SECTION_5]
             )
-            self.m_weekendStructure = [
-                SessionType24.safeCast(s) for s in
-                (ws0, ws1, ws2, ws3, ws4, ws5, ws6, ws7, ws8, ws9, ws10, ws11)[:self.m_numSessionsInWeekend]
-            ]
+            self.m_weekendStructure = SessionType24.safeCastMultiple(
+                (ws0, ws1, ws2, ws3, ws4, ws5, ws6, ws7, ws8, ws9, ws10, ws11)[:self.m_numSessionsInWeekend])
             return offset + self.PACKET_LEN_SECTION_5
 
         self.m_equalCarPerformance = 0

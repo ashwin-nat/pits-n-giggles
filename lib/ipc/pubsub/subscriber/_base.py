@@ -26,7 +26,7 @@ import logging
 import time
 from typing import Any, Awaitable, Callable, Dict, Generic, Optional, Tuple, TypeVar
 
-import orjson
+import msgspec
 import zmq
 
 from lib.event_counter import EventCounter
@@ -35,7 +35,7 @@ from lib.ipc.pubsub.content_types import IpcContentType
 # -------------------------------------- MODULE GLOBALS ----------------------------------------------------------------
 
 _DECODERS: Dict[IpcContentType, Callable[[bytes], Any]] = {
-    IpcContentType.JSON:   orjson.loads,
+    IpcContentType.JSON:   msgspec.json.decode,
     IpcContentType.BINARY: lambda b: b,  # binary payloads need no decoding
 }
 
@@ -61,7 +61,7 @@ class _IpcSubscriberStats:
         self.stats.track_event(topic, "__MISSED__", count=count)
 
     def _parse_envelope(self, meta_bytes: bytes, payload_bytes: bytes) -> Tuple[IpcContentType, bytes, int, Optional[int]]:
-        meta = orjson.loads(meta_bytes)
+        meta = msgspec.json.decode(meta_bytes)
         send_ts_ns = meta.get("send_ts_ns")
 
         if not isinstance(send_ts_ns, int):

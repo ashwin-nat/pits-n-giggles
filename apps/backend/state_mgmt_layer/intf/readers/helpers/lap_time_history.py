@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional
 
 from apps.backend.state_mgmt_layer.data_per_driver import (DataPerDriver,
                                                            TyreSetInfo)
-from lib.f1_types import F1Utils, LapHistoryData
+from lib.f1_types import F1Utils, LapHistoryData, PacketSessionHistoryData
 
 from ...base import BaseAPI
 
@@ -52,12 +52,15 @@ class LapTimeHistory(BaseAPI):
                  global_fastest_lap_ms: Optional[int] = None,
                  global_fastest_s1_ms: Optional[int] = None,
                  global_fastest_s2_ms: Optional[int] = None,
-                 global_fastest_s3_ms: Optional[int] = None,) -> None:
+                 global_fastest_s3_ms: Optional[int] = None,
+                 is_time_trial: bool = False,) -> None:
         """
         Initializes LapTimeHistory with an optional DataPerDriver object.
 
         Args:
             driver_data (Optional[TelData.DataPerDriver], optional): An instance of DataPerDriver. Defaults to None.
+            is_time_trial (bool, optional): Take the bests from the driver's own valid times this session, in place of
+                the lap numbers the game names and the global_fastest_* args. Defaults to False.
         """
 
         if driver_data is None:
@@ -80,17 +83,36 @@ class LapTimeHistory(BaseAPI):
         self.m_personal_fastest_s1_lap_number: int   = driver_data.m_packet_copies.m_packet_session_history.m_bestSector1LapNum
         self.m_personal_fastest_s2_lap_number: int   = driver_data.m_packet_copies.m_packet_session_history.m_bestSector2LapNum
         self.m_personal_fastest_s3_lap_number: int   = driver_data.m_packet_copies.m_packet_session_history.m_bestSector3LapNum
+        if is_time_trial:
+            self._setTimeTrialBests(driver_data.m_packet_copies.m_packet_session_history)
         self.m_lap_time_history_data: List[LapHistoryData] = []
 
         for index, lap_info in enumerate(driver_data.m_packet_copies.m_packet_session_history.m_lapHistoryData):
             lap_number = index + 1
-            top_speed_kmph = driver_data.m_per_lap_snapshots[lap_number].m_top_speed_kmph \
-                if lap_number in driver_data.m_per_lap_snapshots else None
+            snapshot = driver_data.getLapSnapshot(lap_number)
+            top_speed_kmph = snapshot.m_top_speed_kmph if snapshot else None
             self.m_lap_time_history_data.append(LapTimeInfo(
                 lap_history_data=lap_info,
                 tyre_set_info=driver_data.getTyreSetInfoAtLap(lap_num=lap_number),
                 top_speed_kmph=top_speed_kmph,
                 lap_number=lap_number))
+
+    def _setTimeTrialBests(self, history: PacketSessionHistoryData) -> None:
+        """Set the personal and global bests from the valid times in history."""
+
+        # The game sends 199 as the best lap number until the all-time PB is beaten, for the lap and each sector
+        lap_num = history.computeFastestValidLapNum()
+        s1_num, s2_num, s3_num = history.computeFastestValidSectorLapNums()
+        laps = history.m_lapHistoryData
+
+        self.m_personal_fastest_lap_number = lap_num
+        self.m_personal_fastest_s1_lap_number = s1_num
+        self.m_personal_fastest_s2_lap_number = s2_num
+        self.m_personal_fastest_s3_lap_number = s3_num
+        self.m_global_fastest_lap_ms = laps[lap_num - 1].m_lapTimeInMS if lap_num else None
+        self.m_global_fastest_s1_ms = laps[s1_num - 1].s1TimeMS if s1_num else None
+        self.m_global_fastest_s2_ms = laps[s2_num - 1].s2TimeMS if s2_num else None
+        self.m_global_fastest_s3_ms = laps[s3_num - 1].s3TimeMS if s3_num else None
 
     def toJSON(self) -> Dict[str, Any]:
         """

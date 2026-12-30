@@ -24,7 +24,7 @@
 
 import copy
 import os
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any, ClassVar, Dict, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -59,6 +59,12 @@ class TimingTowerTyreInfoMode(str, Enum):
     TYRE_AGE = "Tyre Age"
     TYRE_WEAR = "Tyre Wear"
     HYBRID = "Hybrid"
+
+class ReferenceMode(StrEnum):
+    """Input overlay reference lap. The HUD cycles all three; the backend only serves PB and SB."""
+    OFF = "off"
+    PB = "pb"
+    SB = "sb"
 
 _TYRE_INFO_MODE_TOOLTIPS = {
     "Tyre Age":  "Always show tyre age in laps",
@@ -318,6 +324,9 @@ class HudSettings(ConfigDiffMixin, BaseModel):
                                                     preview_image="assets/overlay-previews/input-telemetry.png")
     input_overlay_toggle_udp_action_code: Optional[int] = udp_action_field(
         description="Toggle input telemetry overlay UDP action code", group="Input Telemetry")
+    input_overlay_ref_cycle_udp_action_code: Optional[int] = udp_action_field(
+        description="Cycle input overlay reference lap (none, personal best, session best). Needs the lap analyzer",
+        group="Input Telemetry")
     input_overlay_buffer_duration_sec: float = Field(
         default=5.0,
         ge=1.0,
@@ -331,10 +340,27 @@ class HudSettings(ConfigDiffMixin, BaseModel):
                 "max": 20,
                 "group": "Input Telemetry",
                 "ext_info": [
-                    "Controls how much recent throttle, brake, and steering input history is shown in the overlay. "
-                    "Higher values show a longer time window, while lower values make input changes appear more responsive.\n"
-                    "Test out different values in heavy braking zones. Set a value where you can see the braking shape once you've exited the corner.\n"
-                    "Recommendation: Bahrain T1"
+                    "How much recent throttle, brake and steering history is shown. A longer trace shows more of the past, "
+                    "a shorter one makes input changes easier to see.\n"
+                    "Tip: pick a length that still shows the whole braking shape once you've exited a heavy braking zone, "
+                    "such as Bahrain T1."
+                ]
+            }
+        }
+    )
+
+    input_overlay_default_reference: ReferenceMode = Field(
+        default=ReferenceMode.OFF,
+        description="Input overlay reference lap at the start of a session",
+        json_schema_extra={
+            "ui": {
+                "type": "radio_buttons",
+                "options": [e.value for e in ReferenceMode],
+                "visible": False,
+                "group": "Input Telemetry",
+                "ext_info": [
+                    "The reference lap each session starts with. Changes apply from the next session. "
+                    "Needs the lap analyzer."
                 ]
             }
         }

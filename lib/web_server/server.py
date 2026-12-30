@@ -31,6 +31,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import (Any, Awaitable, Callable, Coroutine, Dict, List, Optional,
                     Union)
+from urllib.parse import urlsplit
 
 import msgpack
 import socketio
@@ -57,6 +58,21 @@ from .socket import get_socket_for_uvicorn
 # x-javascript: what some Windows registries map .js to.
 _COMPRESSIBLE_MIMETYPES = frozenset({"application/javascript", "application/x-javascript", "application/json",
                                      "image/svg+xml"})
+
+# -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
+
+def _is_same_host_origin(origin: str, environ: Dict[str, Any]) -> bool:
+    """Check whether a Socket.IO connection comes from a page served by this server.
+
+    Args:
+        origin (str): The request's Origin header.
+        environ (Dict[str, Any]): The WSGI-style request environment.
+
+    Returns:
+        bool: True if the origin's host and port match the address the client connected to.
+    """
+    # Scheme is ignored: engineio reports http even over TLS, so its built-in same-origin check rejects HTTPS pages.
+    return urlsplit(origin).netloc == environ.get('HTTP_HOST')
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -117,7 +133,7 @@ class BaseWebServer:
         if enable_socketio:
             self.m_sio = socketio.AsyncServer(
                 async_mode='asgi',
-                cors_allowed_origins="*",
+                cors_allowed_origins=_is_same_host_origin,
                 logger=False,
                 engineio_logger=False
             )

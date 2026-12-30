@@ -39,10 +39,6 @@ function processTyreDeltaMessage(data) {
     textToSpeech(messageText);
 }
 
-function processCustomMarkerMessage(data) {
-    console.log("processCustomMarkerMessage", data);
-}
-
 function processFinalClassificationNotification(data) {
     console.log("processFinalClassificationNotification", data);
     const playerPosition = data['player-position'];

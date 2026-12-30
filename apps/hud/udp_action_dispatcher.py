@@ -60,6 +60,7 @@ class UdpActionDispatcher:
             "mfd_toggle_udp_action_code": partial(toggle, OverlayId.MFD),
             "track_radar_overlay_toggle_udp_action_code": partial(toggle, OverlayId.TRACK_RADAR),
             "input_overlay_toggle_udp_action_code": partial(toggle, OverlayId.INPUT_TELEMETRY),
+            "input_overlay_ref_cycle_udp_action_code": overlays_mgr.cycle_input_reference,
             "hud_overlay_toggle_udp_action_code": partial(toggle, OverlayId.HUD),
             "circuit_info_toggle_udp_action_code": partial(toggle, OverlayId.CIRCUIT_INFO),
             "pu_toggle_udp_action_code": partial(toggle, OverlayId.PU),

@@ -34,9 +34,9 @@ from lib.f1_types import (ActualTyreCompound, CarDamageData, CarMotionData, CarS
                           PacketFinalClassificationData, PacketHeader,
                           PacketLapData, PacketMotionData, PacketParticipantsData,
                           PacketSessionData, PacketSessionHistoryData,
-                          PacketTyreSetsData, ParticipantData, Platform,
+                          PacketTimeTrialData, PacketTyreSetsData, ParticipantData, Platform,
                           ResultStatus, SafetyCarType, SessionType23, SessionType24,
-                          TelemetrySetting, TrackID, TractionControlAssistMode,
+                          TelemetrySetting, TimeTrialDataSet, TrackID, TractionControlAssistMode,
                           TyreSetData, VisualTyreCompound,
                           WeatherForecastSample, get_team_id_class)
 from lib.f1_types.common import get_num_cars
@@ -57,6 +57,7 @@ TYRE_SET_ALLOCATION = (
     [(ActualTyreCompound.WET, VisualTyreCompound.WET)] * 3
 )
 FIRST_SOFT_IDX, FIRST_MEDIUM_IDX, FIRST_HARD_IDX = 0, 8, 11
+ACTUAL_COMPOUNDS = {visual: actual for actual, visual in TYRE_SET_ALLOCATION}
 
 # ------------------------- SPECS --------------------------------------------------------------------------------------
 
@@ -164,16 +165,19 @@ class StatusSpec:
     tyres_age_laps: int
     ers_store_energy: float
     ers_harvested_mguh: float
+    ers_harvest_limit: float
+    compound: VisualTyreCompound
 
 
 def fuel_and_ers(index: int, *, fuel_in_tank: float = 0.0, ers_harvested_mguk: float = 0.0,
                  ers_deployed: float = 0.0, tyres_age_laps: int = 0, ers_store_energy: float = 0.0,
-                 ers_harvested_mguh: float = 0.0) -> StatusSpec:
-    """A car's fuel in kg, its MGU-K and MGU-H harvest and ERS deployment this lap and its ERS store in joules,
-    and its tyres' age in laps. Unset values are 0."""
+                 ers_harvested_mguh: float = 0.0, ers_harvest_limit: float = 0.0,
+                 compound: VisualTyreCompound = VisualTyreCompound.MEDIUM) -> StatusSpec:
+    """A car's fuel in kg, its MGU-K and MGU-H harvest and ERS deployment this lap, its ERS store and its MGU-K
+    harvest limit per lap in joules, and its tyres' visual compound and age in laps. Unset values are 0."""
     return StatusSpec(index=index, fuel_in_tank=fuel_in_tank, ers_harvested_mguk=ers_harvested_mguk,
                       ers_deployed=ers_deployed, tyres_age_laps=tyres_age_laps, ers_store_energy=ers_store_energy,
-                      ers_harvested_mguh=ers_harvested_mguh)
+                      ers_harvested_mguh=ers_harvested_mguh, ers_harvest_limit=ers_harvest_limit, compound=compound)
 
 
 @dataclass(frozen=True)
@@ -181,11 +185,14 @@ class SpeedSpec:
     """One CAR_TELEMETRY entry. Build with speed()."""
     index: int
     kmph: int
+    throttle: float
+    brake: float
+    steer: float
 
 
-def speed(index: int, kmph: int) -> SpeedSpec:
-    """A car travelling at kmph."""
-    return SpeedSpec(index=index, kmph=kmph)
+def speed(index: int, kmph: int, *, throttle: float = 0.0, brake: float = 0.0, steer: float = 0.0) -> SpeedSpec:
+    """A car travelling at kmph. throttle and brake run 0 to 1, steer -1 to 1; unset ones are 0."""
+    return SpeedSpec(index=index, kmph=kmph, throttle=throttle, brake=brake, steer=steer)
 
 
 @dataclass(frozen=True)
@@ -365,8 +372,8 @@ class Packets:
             self.header(F1PacketType.TYRE_SETS, session_uid, **header_kwargs), car_idx, sets, fitted_idx)
 
     def car_status(self, *cars: StatusSpec, session_uid: int, **header_kwargs: Optional[int]) -> PacketCarStatusData:
-        """A CAR_STATUS packet. Every car is on C3 / MEDIUM. Fuel, ERS and tyre age come from cars, and are zero
-        for any car index not in cars, as is everything else."""
+        """A CAR_STATUS packet. Fuel, ERS, visual compound and tyre age come from cars, and the actual compound is
+        the visual one's in TYRE_SET_ALLOCATION. A car index not in cars is on MEDIUM, with everything else zero."""
         by_index: Dict[int, StatusSpec] = {spec.index: spec for spec in cars}
         entries = [self._car_status(by_index.get(index, fuel_and_ers(index)))
                    for index in range(get_num_cars(self.packet_format))]
@@ -375,12 +382,14 @@ class Packets:
 
     def car_telemetry(self, *cars: SpeedSpec, session_uid: int,
                       **header_kwargs: Optional[int]) -> PacketCarTelemetryData:
-        """A CAR_TELEMETRY packet. Speed comes from cars. Every other field, and every car index not in cars, is
-        zero. MFD panels are closed (255)."""
+        """A CAR_TELEMETRY packet. Speed and the throttle, brake and steering inputs come from cars. Every other
+        field, and every car index not in cars, is zero. MFD panels are closed (255)."""
         by_index: Dict[int, SpeedSpec] = {spec.index: spec for spec in cars}
-        entries = [CarTelemetryData.from_values(by_index[index].kmph if index in by_index else 0, *([0] * 30),
-                                                packet_format=self.packet_format)
-                   for index in range(get_num_cars(self.packet_format))]
+        entries = []
+        for index in range(get_num_cars(self.packet_format)):
+            spec = by_index.get(index, SpeedSpec(index=index, kmph=0, throttle=0.0, brake=0.0, steer=0.0))
+            entries.append(CarTelemetryData.from_values(spec.kmph, spec.throttle, spec.steer, spec.brake, *([0] * 27),
+                                                        packet_format=self.packet_format))
         return PacketCarTelemetryData.from_values(
             self.header(F1PacketType.CAR_TELEMETRY, session_uid, **header_kwargs),
             entries, mfd_panel_index=255, mfd_panel_index_secondary_player=255, suggested_gear=0)
@@ -396,6 +405,25 @@ class Packets:
                 spec.x, spec.y, spec.z, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, 0.0, spec.yaw, 0.0, 0.0,
                 packet_format=self.packet_format))
         return PacketMotionData.from_values(self.header(F1PacketType.MOTION, session_uid, **header_kwargs), entries)
+
+    def time_trial(self, *, session_uid: int, personal_best: Optional[Tuple[int, int, int]] = None,
+                   personal_best_valid: bool = True,
+                   session_best_ms: int = 0, session_best_valid: bool = True,
+                   **header_kwargs: Optional[int]) -> PacketTimeTrialData:
+        """A TIME_TRIAL packet (2024 on). personal_best is the all-time PB's three sector times, all 0 without one.
+        The session best has only a lap time. No rival."""
+        def data_set(car_index: int, lap_ms: int, sectors: Tuple[int, int, int], valid: bool) -> TimeTrialDataSet:
+            return TimeTrialDataSet.from_values(
+                self.packet_format, car_index, get_team_id_class(self.packet_format).MERCEDES, lap_ms, *sectors,
+                traction_control=False, gearbox_assist=False, anti_lock_brakes=False, equal_car_performance=True,
+                custom_setup=False, is_valid=valid)
+
+        pb_sectors = personal_best or (0, 0, 0)
+        return PacketTimeTrialData.from_values(
+            self.header(F1PacketType.TIME_TRIAL, session_uid, **header_kwargs),
+            data_set(0, session_best_ms, (0, 0, 0), session_best_valid),
+            data_set(2, sum(pb_sectors), pb_sectors, personal_best_valid),
+            data_set(1, 0, (0, 0, 0), False))
 
     def car_telemetry_2(self, *, session_uid: int, overtake_active: bool = False, regulations_2026: bool = False,
                         **header_kwargs: Optional[int]) -> PacketCarTelemetry2Data:
@@ -429,12 +457,13 @@ class Packets:
             traction_control=TractionControlAssistMode.OFF, anti_lock_brakes=False,
             fuel_mix=CarStatusData.FuelMix.LEAN, front_brake_bias=0, pit_limiter_status=False,
             fuel_in_tank=spec.fuel_in_tank, fuel_capacity=0.0, fuel_remaining_laps=0.0, max_rpm=0, idle_rpm=0,
-            max_gears=0, drs_allowed=0, drs_activation_distance=0, actual_tyre_compound=ActualTyreCompound.C3,
-            visual_tyre_compound=VisualTyreCompound.MEDIUM, tyres_age_laps=spec.tyres_age_laps,
+            max_gears=0, drs_allowed=0, drs_activation_distance=0, actual_tyre_compound=ACTUAL_COMPOUNDS[spec.compound],
+            visual_tyre_compound=spec.compound, tyres_age_laps=spec.tyres_age_laps,
             m_vehicle_fia_flags=CarStatusData.VehicleFIAFlags.NONE, engine_power_ice=0.0, engine_power_mguk=0.0,
             ers_store_energy=spec.ers_store_energy, ers_deploy_mode=CarStatusData.ERSDeployMode.NONE,
             ers_harvested_this_lap_mguk=spec.ers_harvested_mguk, ers_harvested_this_lap_mguh=spec.ers_harvested_mguh,
-            ers_deployed_this_lap=spec.ers_deployed, network_paused=0, packet_format=self.packet_format)
+            ers_deployed_this_lap=spec.ers_deployed, network_paused=0, packet_format=self.packet_format,
+            ers_harvested_limit_per_lap=spec.ers_harvest_limit)
 
     def _session_type(self, name: str) -> Union[SessionType23, SessionType24]:
         return (SessionType23 if self.packet_format == 2023 else SessionType24)[name]

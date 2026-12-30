@@ -1465,6 +1465,20 @@ def test_judge_lap_coverage_matches_the_viewer_cases():
 
 
 @allure.story("Lap coverage")
+@allure.title("An untimed lap recorded to {end_m} m is judged {expected}")
+@pytest.mark.parametrize(("end_m", "expected"), [
+    (975.3, "first 980 m only"),
+    (4379.0, "no lap time"),
+])
+def test_untimed_lap_reason_says_what_was_recorded(end_m, expected):
+    """Judges a 4381 m lap with no lap time, recorded from the line to end_m.
+
+    Expected: a lap that stopped short says how much was recorded; a fully recorded one says it has no time."""
+    verdict = judge_lap_coverage(None, LapCoverage(1.0, end_m, 9.0), 4381)
+    assert (verdict.complete, verdict.reason) == (False, expected)
+
+
+@allure.story("Lap coverage")
 @allure.title("Coverage is persisted, and files without it read as None")
 def test_write_persists_coverage_and_old_files_read_as_none(tmp_path):
     """Writes the sample session, then strips the coverage keys from a copy's laps.json.

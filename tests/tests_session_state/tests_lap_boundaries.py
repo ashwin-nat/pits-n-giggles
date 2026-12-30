@@ -37,14 +37,15 @@ import allure
 import pytest
 
 from apps.backend.state_mgmt_layer import SessionState
-from lib.f1_types import SessionType24, TrackID
+from lib.f1_types import (PacketSessionData, ResultStatus, SessionType24, TrackID,
+                          VisualTyreCompound)
 from lib.f1_types.packet_2_lap_data import LapData
 
 from .harness import (ALL_SESSIONS, FLYING, FP, GARAGE, IN_LAP, LAP_TRACK_LENGTHS,
                       ON_TRACK, OUT_LAP, QUALI, RACE, TT, PlayerCar,
                       leaving_garage_status, racing_status, title)
-from .packet_helpers import (ALL_FORMATS, FIRST_SOFT_IDX, classified,
-                             lap_time)
+from .packet_helpers import (ALL_FORMATS, FIRST_MEDIUM_IDX, FIRST_SOFT_IDX, car,
+                             classified, lap_time)
 
 # ------------------------- CONSTANTS ----------------------------------------------------------------------------------
 
@@ -221,7 +222,7 @@ async def test_garage_return_just_after_the_line_drops_the_lap(player_car: Playe
 @allure.story("Session fast-forward")
 @pytest.mark.parametrize("session", [FP, QUALI])
 @title("Laps skipped by a session fast-forward are not saved")
-async def test_session_fast_forward_books_no_skipped_laps(player_car: PlayerCar, session: SessionType24) -> None:
+async def test_session_fast_forward_finalises_no_skipped_laps(player_car: PlayerCar, session: SessionType24) -> None:
     """Practice or quali. Seen in f1_26_mp_fp_baku_short (car 3, overall frame 64842) and
     f1_26_sp_career_fp_singapore (car 0, overall frame 51396).
 
@@ -247,7 +248,7 @@ async def test_session_fast_forward_books_no_skipped_laps(player_car: PlayerCar,
             classified(position=1, num_laps=6), session_uid=player_car.session_uid))
 
     driven = {0, 1, 2}
-    assert set(player_car.driver.m_per_lap_snapshots) <= driven
+    assert player_car.snapshot_laps() <= driven
     assert set(player_car.completed_laps()) <= driven
     for _, samples in player_car.stints():
         assert {lap for lap, _ in samples} <= driven
@@ -257,8 +258,8 @@ async def test_session_fast_forward_books_no_skipped_laps(player_car: PlayerCar,
 @allure.story("Session fast-forward")
 @pytest.mark.parametrize("session", [FP, QUALI])
 @title("A car on track at a session fast-forward gets no saved lap it never drove")
-async def test_session_fast_forward_on_track_books_no_skipped_laps(player_car: PlayerCar,
-                                                                   session: SessionType24) -> None:
+async def test_session_fast_forward_on_track_finalises_no_skipped_laps(player_car: PlayerCar,
+                                                                       session: SessionType24) -> None:
     """Practice or quali. Seen in f1_26_mp_fp_baku_short (car 18, overall frame 64842).
 
     The car drives laps 1 to 3 and is 3253 m into lap 4 when the session is skipped to its end. The car jumps to lap 10
@@ -276,11 +277,13 @@ async def test_session_fast_forward_on_track_books_no_skipped_laps(player_car: P
             classified(position=1, num_laps=9), session_uid=player_car.session_uid))
 
     driven = {0, 1, 2, 3, 4}
-    assert set(player_car.driver.m_per_lap_snapshots) <= driven
+    assert player_car.snapshot_laps() <= driven
     assert set(player_car.completed_laps()) <= driven
 
 
 @allure.story("Session fast-forward")
+# No RACE: this starts from the garage and classifies one lap behind the landing. A race car starts on the grid and can
+# be classified on the lap it lands on: see test_race_simulated_to_its_end_finalises_only_driven_laps
 @pytest.mark.parametrize("session", [FP, QUALI])
 @pytest.mark.parametrize("status, landing_lap", [(FLYING, 10), (IN_LAP, 5)], ids=["flying lap, 6 laps", "in lap, 1 lap"])
 @title("A lap cut off by a session fast-forward is not saved as completed")
@@ -306,7 +309,7 @@ async def test_session_fast_forward_cut_off_lap_is_not_completed(player_car: Pla
             classified(position=1, num_laps=landing_lap - 1), session_uid=player_car.session_uid))
 
     assert set(player_car.completed_laps()) == {1, 2, 3}
-    assert set(player_car.driver.m_per_lap_snapshots) <= {0, 1, 2, 3}
+    assert player_car.snapshot_laps() <= {0, 1, 2, 3}
     in_progress = player_car.in_progress_lap()
     assert in_progress is None or in_progress[0] == landing_lap
 
@@ -315,8 +318,8 @@ async def test_session_fast_forward_cut_off_lap_is_not_completed(player_car: Pla
 @pytest.mark.parametrize("session", [FP, QUALI])
 @pytest.mark.parametrize("landing_lap", [3, 7], ids=["1 lap", "5 laps"])
 @title("A session fast-forward saves nothing for a car in the garage")
-async def test_session_fast_forward_books_nothing_in_the_garage(player_car: PlayerCar, session: SessionType24,
-                                                                landing_lap: int) -> None:
+async def test_session_fast_forward_finalises_nothing_in_the_garage(player_car: PlayerCar, session: SessionType24,
+                                                                    landing_lap: int) -> None:
     """Practice or quali. The car drives lap 1 (5.401 % tyre wear at the end), comes in on lap 2 and parks in the
     garage (8.039 %). Then the session is skipped to its end: the car moves to a later lap without leaving the garage,
     and the final classification follows. Two cases: 5 laps on (f1_26_mp_fp_baku_short car 3, overall frame 64842),
@@ -338,8 +341,230 @@ async def test_session_fast_forward_books_nothing_in_the_garage(player_car: Play
         await player_car.manager.inject(player_car.packets.final_classification(
             classified(position=1, num_laps=landing_lap - 1), session_uid=player_car.session_uid))
 
-    assert set(player_car.driver.m_per_lap_snapshots) == {0, 1}
+    assert player_car.snapshot_laps() == {0, 1}
     assert player_car.stints() == [(FIRST_SOFT_IDX, [(0, 1.971), (1, 5.401)])]
+
+
+@allure.story("Session fast-forward")
+@pytest.mark.parametrize("session", [RACE])
+@pytest.mark.parametrize("num_laps", [5, 4], ids=["on the lead lap", "a lap down"])
+@title("A race simulated to its end saves only the laps driven, classified with {num_laps} laps")
+async def test_race_simulated_to_its_end_finalises_only_driven_laps(player_car: PlayerCar, session: SessionType24,
+                                                                    num_laps: int) -> None:
+    """Race. As in f1_26_sp_barca_partial_season8_ret (overall frame 12484), shortened to 5 laps: the player retires on
+    lap 3, and the game simulates the rest of the race for every other car. The car here stands for one of those.
+
+    It drives laps 1 and 2 (2.414 % and 4.944 % tyre wear at the end) and is 975.3 m into lap 3. Then one frame carries
+    the simulated finish: tyre wear 0 %, the last lap at 975.9 m, FINISHED, the lap timer at 16 ms. The final
+    classification follows. Two cases: classified on the lap it landed on (car 0, 33 laps), and a lap down, one less
+    (car 1, 32 laps).
+
+    Expected: only laps 1 and 2 were driven to the line, so only they are saved: no lap snapshot, tyre stint entry or
+    completed lap for the cut-off lap 3 or the simulated last lap. Lap 3 keeps its samples under its own number, as an
+    unfinished lap, without the simulated one."""
+
+    with allure.step("Laps 1 and 2 driven to the line, then 975.3 m into lap 3"):
+        await player_car.session(session)
+        await player_car.baseline(ON_TRACK, -20.4, fuel=49.5, wear=0.0, fitted_idx=FIRST_SOFT_IDX)
+        await player_car.drive(ON_TRACK, 1, 0.6, 1500.0, 3300.0)
+        await player_car.car_damage(2.414)
+        await player_car.drive(ON_TRACK, 2, 0.6, 1500.0, 3300.0)
+        await player_car.car_damage(4.944)
+        await player_car.drive(ON_TRACK, 3, 0.6, 500.0, 975.3)
+        await player_car.car_damage(5.146)
+
+    with allure.step(f"Simulated to the end: 0 % wear, lap 5 at 975.9 m, then {num_laps} laps classified"):
+        await player_car.car_damage(0.0)
+        await player_car.manager.inject(player_car.packets.lap(
+            car(0, lap=5, lap_distance=975.9, status=OUT_LAP, lap_time_ms=16,
+                result_status=ResultStatus.FINISHED.value), session_uid=player_car.session_uid))
+        await player_car.car_status(fuel=41.255)
+        await player_car.manager.inject(player_car.packets.final_classification(
+            classified(position=1, num_laps=num_laps), session_uid=player_car.session_uid))
+
+    # Lap 3 was cut off and lap 5 only simulated, so the history stops at lap 2, the last one driven to the line.
+    # Lap 0 is the grid baseline, which the recorder doesn't store as a lap
+    assert player_car.stints() == [(FIRST_SOFT_IDX, [(0, 0.0), (1, 2.414), (2, 4.944)])]
+    assert player_car.snapshot_laps() == {0, 1, 2}
+    assert set(player_car.completed_laps()) == {1, 2}
+    assert player_car.in_progress_lap() == (3, [0.6, 500.0, 975.3])
+
+
+@allure.story("Session fast-forward")
+@pytest.mark.parametrize("session", [RACE])
+@title("The lap cut off by a race simulated to its end keeps the tyres and overtake mode it was driven with")
+async def test_race_simulated_to_its_end_keeps_the_cut_off_laps_details(
+        player_car: PlayerCar, session: SessionType24, packet_format: int) -> None:
+    """Race. As car 0 in f1_26_sp_barca_partial_season8_ret (overall frame 12484), shortened to 5 laps. The car is
+    975.3 m into lap 3 on Softs, 2 laps old, when the race is simulated to its end. That frame's LAP_DATA moves it to
+    lap 5, then its CAR_STATUS puts it on Hards, 22 laps old. The final classification follows. In format 2026,
+    overtake mode is on for lap 3 and off after the jump (constructed).
+
+    Expected: the unfinished lap 3 is saved with Softs, 2 laps old, as neither an in lap nor an out lap, and in format
+    2026 with overtake mode on. Older formats have no overtake mode value."""
+    has_overtake = packet_format >= 2026
+    formula = PacketSessionData.FormulaType.F1_26 if has_overtake else PacketSessionData.FormulaType.F1_MODERN
+
+    with allure.step("Laps 1 and 2 driven to the line, then 975.3 m into lap 3 on Softs"):
+        await player_car.session(session, formula)
+        await player_car.drive(ON_TRACK, 1, 0.6, 1500.0, 3300.0)
+        await player_car.drive(ON_TRACK, 2, 0.6, 1500.0, 3300.0)
+        await player_car.drive(ON_TRACK, 3, 0.6)
+        await player_car.car_status(fuel=46.1, compound=VisualTyreCompound.SOFT, tyre_age=2)
+        if has_overtake:
+            await player_car.overtake(True)
+        await player_car.drive(ON_TRACK, 3, 500.0, 975.3)
+
+    with allure.step("Simulated to the end: lap 5 at 975.9 m on Hards, then 5 laps classified"):
+        await player_car.manager.inject(player_car.packets.lap(
+            car(0, lap=5, lap_distance=975.9, status=OUT_LAP, lap_time_ms=16,
+                result_status=ResultStatus.FINISHED.value), session_uid=player_car.session_uid))
+        await player_car.car_status(fuel=41.255, compound=VisualTyreCompound.HARD, tyre_age=22)
+        if has_overtake:
+            await player_car.overtake(False)
+        await player_car.manager.inject(player_car.packets.final_classification(
+            classified(position=1, num_laps=5), session_uid=player_car.session_uid))
+
+    lap = player_car.driver.exportTelemetry().in_progress_lap.metadata
+    assert (lap.lap_number, lap.tyre_compound, lap.tyre_laps, lap.overtake_active) == \
+        (3, str(VisualTyreCompound.SOFT), 2, True if has_overtake else None)
+    assert (lap.pit_in_lap, lap.pit_out_lap) == (False, False)
+
+
+@allure.story("Session fast-forward")
+@pytest.mark.parametrize("session", [RACE])
+@pytest.mark.parametrize("samples", ["one at the line", "none"])
+@title("A race simulated to its end records no simulated sample, lap 3 samples so far: {samples}")
+async def test_race_simulated_to_its_end_records_no_simulated_sample(
+        player_car: PlayerCar, session: SessionType24, state: SessionState, samples: str) -> None:
+    """Race. The car drives laps 1 and 2 and crosses the line onto lap 3, with the lap timer at 0. The next LAP_DATA is
+    the simulated finish: lap 5 at 1.3 m, the lap timer at 16 ms, so the timer doesn't go back. Two cases: lap 3 has
+    that one sample, or none, as the lap analyzer was switched off and on after it. (Constructed: the car closest to the
+    line in f1_26_sp_barca_partial_season8_ret, car 10, was 300 ms into its lap.)
+
+    Expected: the simulated sample isn't recorded. Lap 3 keeps its one sample, or there is no unfinished lap."""
+
+    with allure.step("Laps 1 and 2 driven to the line, then one sample on lap 3 at 0.3 m, the lap timer at 0"):
+        await player_car.session(session)
+        await player_car.drive(ON_TRACK, 1, 0.6, 1500.0, 3300.0)
+        await player_car.drive(ON_TRACK, 2, 0.6, 1500.0, 3300.0)
+        await player_car.drive(ON_TRACK, 3, 0.3, lap_time_ms=0)
+
+    if samples == "none":
+        with allure.step("Lap analyzer switched off and on"):
+            settings = state.m_lap_analyzer_settings
+            state.updateLapAnalyzerSettings(settings.model_copy(update={"enable": False}))
+            state.updateLapAnalyzerSettings(settings)
+
+    with allure.step("Simulated to the end: lap 5 at 1.3 m, the lap timer at 16 ms"):
+        await player_car.manager.inject(player_car.packets.lap(
+            car(0, lap=5, lap_distance=1.3, status=OUT_LAP, lap_time_ms=16,
+                result_status=ResultStatus.FINISHED.value), session_uid=player_car.session_uid))
+
+    assert player_car.in_progress_lap() == (None if samples == "none" else (3, [0.3]))
+
+
+@allure.story("Session fast-forward")
+@pytest.mark.parametrize("session", [RACE])
+@title("A race simulated to its end just after a tyre change keeps the wear of the laps driven")
+async def test_race_simulated_to_its_end_after_a_tyre_change_keeps_driven_wear(player_car: PlayerCar,
+                                                                               session: SessionType24) -> None:
+    """Race. The car drives laps 1 and 2 (2.414 % and 4.944 % tyre wear at the end) and stops on lap 3. TYRE_SETS
+    reports the new set, and before the car reaches the line the race is simulated to its end, moving it to lap 5.
+    (Constructed: neither recording of a simulated race has a car between its stop and the line at that moment.)
+
+    Expected: the first set's stint keeps its wear for laps 1 and 2, and no stint has wear for a lap after them. On
+    Monaco the garage is before the line, so the tyre change is still waiting for the lap change at the jump."""
+    await player_car.session(session)
+    await player_car.baseline(ON_TRACK, -20.4, fuel=49.5, wear=0.0, fitted_idx=FIRST_SOFT_IDX)
+    await player_car.drive(ON_TRACK, 1, 0.6, 1500.0, 3300.0)
+    await player_car.car_damage(2.414)
+    await player_car.drive(ON_TRACK, 2, 0.6, 1500.0, 3300.0)
+    await player_car.car_damage(4.944)
+    await player_car.drive(ON_TRACK, 3, 0.6, 500.0, 975.3)
+    await player_car.car_damage(5.146)
+    await player_car.tyre_sets(FIRST_MEDIUM_IDX)
+    with allure.step("Simulated to the end: 0 % wear, lap 5 at 975.9 m, then 5 laps classified"):
+        await player_car.car_damage(0.0)
+        await player_car.manager.inject(player_car.packets.lap(
+            car(0, lap=5, lap_distance=975.9, status=OUT_LAP, lap_time_ms=16,
+                result_status=ResultStatus.FINISHED.value), session_uid=player_car.session_uid))
+        await player_car.manager.inject(player_car.packets.final_classification(
+            classified(position=1, num_laps=5), session_uid=player_car.session_uid))
+
+    stints = player_car.stints()
+    assert stints[0] == (FIRST_SOFT_IDX, [(0, 0.0), (1, 2.414), (2, 4.944)])
+    assert max(lap for _, samples in stints for lap, _ in samples) == 2
+
+
+@allure.story("Session fast-forward")
+@pytest.mark.parametrize("session", [RACE])
+@pytest.mark.parametrize("num_laps", [5, 4], ids=["on the lead lap", "a lap down"])
+@title("A race simulated to its end with no lap jump keeps the cut-off lap unfinished, classified with {num_laps} laps")
+async def test_race_simulated_to_its_end_without_a_lap_jump_keeps_the_cut_off_lap(
+        player_car: PlayerCar, session: SessionType24, num_laps: int) -> None:
+    """Race. As in f1_25_sp_full_gp_dnf_monaco (overall frame 858), shortened to 5 laps and moved to lap 3: the player
+    retires, and the game simulates the rest of the race for every other car. The car here stands for one of those.
+    Unlike f1_26_sp_barca_partial_season8_ret, no LAP_DATA moves it to a later lap first.
+
+    It drives laps 1 and 2 (2.414 % and 4.944 % tyre wear at the end) and is 975.3 m into lap 3, still ACTIVE, when the
+    final classification arrives. Two cases: classified with 5 laps (car 0, 78 laps), and with 4 (car 1, 77 laps).
+
+    Expected: laps 1 and 2 are saved, with nothing for the classified lap: no lap snapshot, tyre stint entry or
+    completed lap. Lap 3 keeps its samples under its own number, as an unfinished lap."""
+
+    with allure.step("Laps 1 and 2 driven to the line, then 975.3 m into lap 3"):
+        await player_car.session(session)
+        await player_car.baseline(ON_TRACK, -20.4, fuel=49.5, wear=0.0, fitted_idx=FIRST_SOFT_IDX)
+        await player_car.drive(ON_TRACK, 1, 0.6, 1500.0, 3300.0)
+        await player_car.car_damage(2.414)
+        await player_car.drive(ON_TRACK, 2, 0.6, 1500.0, 3300.0)
+        await player_car.car_damage(4.944)
+        await player_car.drive(ON_TRACK, 3, 0.6, 500.0, 975.3)
+        await player_car.car_damage(5.146)
+
+    with allure.step(f"{num_laps} laps classified, 975.3 m into lap 3"):
+        await player_car.manager.inject(player_car.packets.final_classification(
+            classified(position=1, num_laps=num_laps), session_uid=player_car.session_uid))
+
+    assert player_car.stints() == [(FIRST_SOFT_IDX, [(0, 0.0), (1, 2.414), (2, 4.944)])]
+    assert player_car.snapshot_laps() == {0, 1, 2}
+    assert set(player_car.completed_laps()) == {1, 2}
+    assert player_car.in_progress_lap() == (3, [0.6, 500.0, 975.3])
+
+
+@allure.story("Session fast-forward")
+@pytest.mark.parametrize("session", [RACE])
+@title("A race simulated to its end with no lap jump just after a tyre change keeps the wear of the laps driven")
+async def test_race_simulated_to_its_end_without_a_lap_jump_after_a_tyre_change(player_car: PlayerCar,
+                                                                                session: SessionType24) -> None:
+    """Race. The car drives laps 1 and 2 (2.414 % and 4.944 % tyre wear at the end) and stops on lap 3. TYRE_SETS
+    reports the new set and CAR_DAMAGE its 0.05 % wear. Before the car reaches the line, the final classification
+    arrives with 5 laps. (Constructed: the only recording of this, f1_25_sp_full_gp_dnf_monaco, ends on lap 1.)
+
+    Expected: the first set's stint keeps its wear for laps 1 and 2, no stint has wear for a lap after them, and lap 3
+    is kept as an unfinished lap. On Silverstone the new set's stint has started. On Monaco the garage is before the
+    line, so the change is still waiting for the lap change, and the new set has no stint."""
+
+    with allure.step("Laps 1 and 2 driven to the line, then a tyre change 975.3 m into lap 3"):
+        await player_car.session(session)
+        await player_car.baseline(ON_TRACK, -20.4, fuel=49.5, wear=0.0, fitted_idx=FIRST_SOFT_IDX)
+        await player_car.drive(ON_TRACK, 1, 0.6, 1500.0, 3300.0)
+        await player_car.car_damage(2.414)
+        await player_car.drive(ON_TRACK, 2, 0.6, 1500.0, 3300.0)
+        await player_car.car_damage(4.944)
+        await player_car.drive(ON_TRACK, 3, 0.6, 500.0, 975.3)
+        await player_car.car_damage(5.146)
+        await player_car.tyre_sets(FIRST_MEDIUM_IDX)
+        await player_car.car_damage(0.05)
+
+    with allure.step("5 laps classified, 975.3 m into lap 3"):
+        await player_car.manager.inject(player_car.packets.final_classification(
+            classified(position=1, num_laps=5), session_uid=player_car.session_uid))
+
+    new_stint = [] if player_car.track == TrackID.Monaco else [(FIRST_MEDIUM_IDX, [(2, 0.05)])]
+    assert player_car.stints() == [(FIRST_SOFT_IDX, [(0, 0.0), (1, 2.414), (2, 4.944)]), *new_stint]
+    assert player_car.in_progress_lap() == (3, [0.6, 500.0, 975.3])
 
 # ------------------------- RACES --------------------------------------------------------------------------------------
 
@@ -375,6 +600,29 @@ async def test_race_cool_down_lap_wrap_is_left_alone(player_car: PlayerCar, sess
 
     await player_car.drive(GARAGE, 5, 228.7)
     assert player_car.in_progress_lap() == (5, [3000.0, 5809.9]), "the garage doesn't discard a race lap"
+
+
+@allure.story("Races")
+@pytest.mark.parametrize("session", [RACE])
+@title("A car already FINISHED as it crosses the line gets its last lap saved")
+async def test_race_finished_car_crossing_the_line_finalises_the_lap(player_car: PlayerCar,
+                                                                     session: SessionType24) -> None:
+    """Race, the last lap. As in f1_26_mp_austria_race (car 8, overall frame 162177): the car crosses the line and its
+    lap number goes up to one past the race's last lap, in the same packet that makes it FINISHED. The final
+    classification follows.
+
+    Expected: the car drove lap 5 to the line, so it's saved. FINISHED alone doesn't make it a skip."""
+    await player_car.session(session)
+    await player_car.drive(ON_TRACK, 5, 0.6, 1500.0, 3300.0)
+    with allure.step("Over the line: lap 6 at 0 m, FINISHED, then 5 laps classified"):
+        await player_car.manager.inject(player_car.packets.lap(
+            car(0, lap=6, lap_distance=0.0, result_status=ResultStatus.FINISHED.value),
+            session_uid=player_car.session_uid))
+        await player_car.manager.inject(player_car.packets.final_classification(
+            classified(position=1, num_laps=5), session_uid=player_car.session_uid))
+
+    assert 5 in player_car.snapshot_laps()
+    assert player_car.completed_laps() == {5: [0.6, 1500.0, 3300.0]}
 
 # ------------------------- SPINS --------------------------------------------------------------------------------------
 

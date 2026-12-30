@@ -85,7 +85,7 @@ class HudSubsystem(SyncSubsystem[SubsystemArgs]):
 
         super().__init__()
         self.overlays_mgr = OverlaysMgr(
-            self.logger, self.settings, on_ready=self.notify_ready, debug=self.args.debug)
+            self.logger, self.settings, self.dealer, on_ready=self.notify_ready, debug=self.args.debug)
 
         register_subscriber_routes(self.subscriber, self.overlays_mgr)
         self.udp_action_dispatcher = UdpActionDispatcher(self.logger, self.settings.HUD, self.overlays_mgr)

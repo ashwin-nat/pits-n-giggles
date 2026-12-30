@@ -215,14 +215,14 @@ class TimeTrialDataPopulator {
         }
 
         const lapData = sessionHistory['lap-history-data'];
-        const bestLapIndex = sessionHistory['best-lap-time-lap-num'] - 1;
 
         tbody.textContent = '';
 
-        const bestLapTimeLapNum = sessionHistory["best-lap-time-lap-num"];
-        const bestS1TimeLapNum  = sessionHistory["best-sector-1-lap-num"];
-        const bestS2TimeLapNum  = sessionHistory["best-sector-2-lap-num"];
-        const bestS3TimeLapNum  = sessionHistory["best-sector-3-lap-num"];
+        // Worked out from the times, because the game can send 199 as the best lap numbers
+        const bestLapTimeLapNum = this.computeFastestValidLapNum(lapData, "lap", this.lapValidMask);
+        const bestS1TimeLapNum  = this.computeFastestValidLapNum(lapData, "sector-1", this.s1ValidMask);
+        const bestS2TimeLapNum  = this.computeFastestValidLapNum(lapData, "sector-2", this.s2ValidMask);
+        const bestS3TimeLapNum  = this.computeFastestValidLapNum(lapData, "sector-3", this.s3ValidMask);
 
         lapData.forEach((lap, index) => {
             const row = document.createElement('tr');
@@ -487,6 +487,28 @@ class TimeTrialDataPopulator {
                 }
             }
         });
+    }
+
+    /**
+     * Finds the lap with the fastest valid lap or sector time. The earlier lap wins a tie.
+     *
+     * @param {Array<Object>} laps - List of lap time objects.
+     * @param {string} part - "lap", "sector-1", "sector-2" or "sector-3".
+     * @param {number} mask - Bitmask to check validity (e.g. s1ValidMask).
+     * @returns {number|null} Lap number, or null if none valid.
+     */
+    computeFastestValidLapNum(laps, part, mask) {
+        let bestLapNum = null;
+        let bestTime = Infinity;
+        laps.forEach((lap, index) => {
+            // Only sectors have a separate minutes field
+            const time = (lap[`${part}-time-minutes`] ?? 0) * 60000 + lap[`${part}-time-in-ms`];
+            if ((lap["lap-valid-bit-flags"] & mask) && time && time < bestTime) {
+                bestTime = time;
+                bestLapNum = index + 1;
+            }
+        });
+        return bestLapNum;
     }
 
     /**

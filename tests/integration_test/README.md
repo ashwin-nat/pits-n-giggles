@@ -91,7 +91,15 @@ test_data/.diff_cache/<commit-hash>.report.txt
 ```
 
 It's plain text: which commit, whether your code's own checks passed, how many differences
-were found, and the full list of what changed. It doesn't get overwritten by an unrelated
+were found, and the full list of what changed. It ends with a **backend GC** section: the
+backend's tracked-object count after each recording, base next to current, and its gen-2
+pauses over the run. That section is report only and never fails the run. A jump in the
+count for one recording means something now keeps more objects alive while it plays.
+Pauses depend on the replay pace, so compare them loosely. A base commit from before the
+launcher's `forward` command (or a capture cached before it) shows `n/a`. The numbers are
+fetched through that command, which the launcher serves only in integration-test mode
+(`--ipc-port`): `{"cmd": "forward", "args": {"subsystem": "CORE", "cmd": "__get_stats__"}}`
+passes the request to that subsystem's management server and returns its reply. It doesn't get overwritten by an unrelated
 test run - only by a `--base` run against that same commit again. This file isn't
 committed either; it's local scratch, same as everything else this tool writes.
 

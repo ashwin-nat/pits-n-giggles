@@ -22,15 +22,19 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
+import threading
 from typing import Any, Callable, Dict, List, Optional, Type
 
 from lib.assets_loader import load_fonts
-from lib.config import OverlayId, OverlayPosition, PngSettings
+from lib.config import OverlayId, OverlayPosition, PngSettings, ReferenceMode
+from lib.ipc import IpcDealerClient
 from lib.logger import PngLogger
 from lib.rate_limiter import RateLimiter
+from lib.subsystem import PngSubsysId
 from lib.wdt import WatchDogTimerSync
 
 from ...common import get_ref_row, get_ref_row_index, is_tt_session
+from ...reference_tracker import ReferenceFetch, ReferenceTracker
 from ..hf_types import (HudOverlayData, InputTelemetryData,
                         LiveSessionMotionInfo, CircuitPosData)
 from ..overlays import (BaseOverlay, CircuitInfoOverlay, HudOverlay,
@@ -39,9 +43,9 @@ from ..overlays import (BaseOverlay, CircuitInfoOverlay, HudOverlay,
 from ..overlays.base.overlay_ctx import OverlayCtx
 from ..overlays.base.overlays_icons import OverlaysIcons
 from ..overlays.mfd.pages import (FuelInfoPage, LapTimesPage,
-                                  LastCornerStatsPage, MfdPageBase, PaceCompPage,
-                                  PitRejoinPredictionPage, RivalsStatusPage,
-                                  StandalonePageHost,
+                                  LastCornerStatsPage, MfdPageBase,
+                                  PaceCompPage, PitRejoinPredictionPage,
+                                  RivalsStatusPage, StandalonePageHost,
                                   TrafficMonitorPage, TyreInfoPage,
                                   TyreSetsPage, TyresStatusPage,
                                   WeatherForecastPage)
@@ -64,6 +68,7 @@ class OverlaysMgr:
     def __init__(self,
                  logger: PngLogger,
                  settings: PngSettings,
+                 dealer: IpcDealerClient,
                  on_ready: Callable[[], None],
                  debug: bool = False):
         """Construct a new OverlaysMgr object. Ctor will init config files and windows
@@ -71,6 +76,7 @@ class OverlaysMgr:
         Args:
             logger (PngLogger): Logger object
             settings (PngSettings): App Settings
+            dealer (IpcDealerClient): Router/dealer client, used to fetch the input overlay reference lap
             on_ready (Callable[[], None]): Called by WindowManager once the overlay windows
                 are actually shown. The HUD is only genuinely up at that point, not when its
                 the subsystem is constructed, so it owns the timing of the init-complete token.
@@ -84,6 +90,10 @@ class OverlaysMgr:
         self._auto_hide_in_menu: bool = settings.HUD.auto_hide_in_menu
         self._telemetry_active: Optional[bool] = None
         self._session_uid: Optional[int] = None
+        self._dealer = dealer
+        self._ref_tracker = ReferenceTracker()
+        # Held from a mode change until its events are sent, so the overlay gets them in seq order
+        self._ref_mode_lock = threading.Lock()
         self.wdt = WatchDogTimerSync(
             status_callback=self._wdt_status_callback,
             timeout=settings.Display.wdt_timeout,
@@ -175,6 +185,16 @@ class OverlaysMgr:
         self._track_positions_update(data)
         if self.rate_limiter.allows("stream-overlay-update"):
             self.window_manager.emit_event('stream_overlay_update', data)
+
+    def reference_laps_update(self, data: Dict[str, Any]):
+        """Handle the reference laps update: fetch the reference lap again if it is no longer the best one, or is for
+        a car no longer followed"""
+        with self._ref_mode_lock:
+            if fetch := self._ref_tracker.follow_car(data["ref-driver-index"]):
+                self._start_reference_mode(fetch)
+        if fetch := self._ref_tracker.check_laps(data):
+            self.logger.silent("Input overlay reference lap (%s) is now %s (seq %d)", fetch.mode, fetch.lap, fetch.seq)
+            self._start_reference_fetch(fetch)
 
     # -------------------------------------- CONTROL EVENTS ------------------------------------------------------------
 
@@ -283,6 +303,15 @@ class OverlaysMgr:
         self.logger.silent("MFD interaction requested")
         self.window_manager.emit_event('mfd_interact', {})
 
+    def cycle_input_reference(self):
+        """Advance the input overlay reference mode (off, PB, SB) and fetch the lap for the new one.
+
+        Runs on the dealer thread, so the fetch gets its own thread: request() must not block it. A result
+        from an older press is dropped by its seq, so overlapping fetches are harmless.
+        """
+        with self._ref_mode_lock:
+            self._start_reference_mode(self._ref_tracker.next_mode())
+
     def set_overlays_layout(self, layout: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         """Apply overlays layout to specified overlays
 
@@ -351,6 +380,42 @@ class OverlaysMgr:
         self.logger.debug("Requesting window stats for %s", overlay_id)
         return self.window_manager.request(overlay_id, "get_window_stats", timeout_ms=timeout_ms)
 
+    def _start_reference_mode(self, fetch: ReferenceFetch):
+        """Show the new mode in the input overlay, and fetch its lap unless it is off. Call with _ref_mode_lock held."""
+        self.logger.silent("Input overlay reference mode -> %s (seq %d)", fetch.mode, fetch.seq)
+        self.window_manager.unicast_event(
+            OverlayId.INPUT_TELEMETRY,
+            "set_reference_mode",
+            {"mode": fetch.mode, "seq": fetch.seq},
+            high_prio=True)
+        if fetch.mode != ReferenceMode.OFF:
+            self._start_reference_fetch(fetch)
+
+    def _start_reference_fetch(self, fetch: ReferenceFetch):
+        threading.Thread(
+            target=self._fetch_reference, args=(fetch,), daemon=True, name=f"HUD RefLap {fetch.seq}").start()
+
+    def _fetch_reference(self, fetch: ReferenceFetch):
+        """Fetch the reference lap from the backend and hand it to the input overlay. Runs on its own thread."""
+        try:
+            rsp = self._dealer.request(str(PngSubsysId.BACKEND), "reference-lap-request", {"mode": str(fetch.mode)})
+        except Exception:  # pylint: disable=broad-exception-caught
+            self.logger.exception("Reference lap request failed (mode=%s)", fetch.mode)
+            rsp = {}
+        if not self._ref_tracker.finish(fetch, rsp):
+            self.logger.silent("Not showing the reference lap reply (seq %d, ok=%s, error=%s)",
+                               fetch.seq, rsp.get("ok"), rsp.get("error_code"))
+            return
+        if rsp.get("ok") is True:
+            lap = rsp["data"]
+            self.logger.silent("Input overlay reference lap sent to the overlay: %s, %s lap %s, %s ms (seq %d)",
+                               fetch.mode, lap["driver-name"], lap["lap-number"], lap["lap-time-ms"], fetch.seq)
+        self.window_manager.unicast_event(
+            OverlayId.INPUT_TELEMETRY,
+            "reference_lap",
+            {"seq": fetch.seq, "rsp": rsp},
+            high_prio=True)
+
     def _input_telemetry_update(self, data: Dict[str, Any]):
         """Send input telemetry data to input telemetry overlay."""
         self.window_manager.send_high_freq_data(InputTelemetryData, data)
@@ -389,6 +454,7 @@ class OverlaysMgr:
         uid = data.get("session-uid")
         if not uid or uid == self._session_uid:
             return
+        self._reset_reference(is_tt_session(data["event-type"]))
         if self._session_uid is not None:
             self.logger.silent("Session UID changed %s -> %s. Clearing user hidden flags", self._session_uid, uid)
             self.window_manager.emit_event(
@@ -396,6 +462,20 @@ class OverlaysMgr:
                 {"reason": "session UID change"},
                 high_prio=True)
         self._session_uid = uid
+
+    def _reset_reference(self, is_tt: bool):
+        """New session: record whether it is Time Trial, reset the input overlay and start its default reference
+        mode. The seq bump makes any fetch still in flight stale."""
+        # With the overlay disabled, any other mode would keep fetching laps that nothing shows
+        mode = self.window_manager.settings.HUD.input_overlay_default_reference \
+            if OverlayId.INPUT_TELEMETRY in self.window_manager.overlays else ReferenceMode.OFF
+        with self._ref_mode_lock:
+            fetch = self._ref_tracker.reset(is_tt, mode)
+            self.window_manager.unicast_event(OverlayId.INPUT_TELEMETRY, "session_reset", {"seq": fetch.seq},
+                                              high_prio=True)
+            # The reset leaves the overlay in off, without the "Reference off" tag a press shows
+            if fetch.mode != ReferenceMode.OFF:
+                self._start_reference_mode(fetch)
 
     def _handle_in_menu_status(self, data: Dict[str, Any]):
         """Hide overlays when backend reports in-menu state; restore when session resumes."""

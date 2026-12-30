@@ -40,9 +40,6 @@ if (window.SESSION_SLUG) {
         const data = window.msgpack.decode(new Uint8Array(binaryData));
         console.log("frontend-update", data);
         switch (data['message-type']) {
-            case 'custom-marker':
-                processCustomMarkerMessage(data['message']);
-                break;
             case 'tyre-delta-v2':
                 processTyreDeltaMessageV2(data['message'], iconCache);
                 break;

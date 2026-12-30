@@ -73,8 +73,6 @@ def judge_lap_coverage(
     """Whether a lap was captured start to finish. A standing start, its grid past the line,
     may begin up to STANDING_START_MAX_M past it. The exporter's `is_good` flag is deliberately not
     consulted: most beta laps it flagged started mid-lap."""
-    if not lap_time_ms or lap_time_ms <= 0:
-        return LapVerdict(False, "no lap time")
     start, end, gap = coverage.start_distance_m, coverage.end_distance_m, coverage.max_gap_m
     if start is None or end is None or gap is None:
         return LapVerdict(False, "not recorded past the line")
@@ -89,6 +87,9 @@ def judge_lap_coverage(
         return LapVerdict(False, f"{_rounded_metres(end - start)} m mid-lap only")
     if gap > tolerance_m:
         return LapVerdict(False, f"{_rounded_metres(gap)} m gap in the trace")
+    # Checked last, so a lap that stopped short says which part was recorded
+    if not lap_time_ms or lap_time_ms <= 0:
+        return LapVerdict(False, "no lap time")
     return LapVerdict(True)
 
 

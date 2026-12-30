@@ -24,16 +24,22 @@
 
 # ------------------------- IMPORTS ------------------------------------------------------------------------------------
 
+from typing import Optional, Tuple
+
 import allure
 import pytest
 
 from apps.backend.state_mgmt_layer import SessionState
-from apps.backend.state_mgmt_layer.intf import StreamOverlayData
+from apps.backend.state_mgmt_layer.intf import (DriverInfoRsp,
+                                                PeriodicUpdateData,
+                                                StreamOverlayData)
 from apps.hud.ui.hf_types import DriverMotionInfo, LiveSessionMotionInfo
-from lib.f1_types import LapData, ResultStatus, TrackID
+from lib.f1_types import LapData, ResultStatus, SessionType24, TrackID
 
-from .harness import LAP_TRACK_LENGTHS, RACE, InjectingTelemetryManager
-from .packet_helpers import ALL_FORMATS, Packets, ai, car, player, world_position
+from .harness import (FP, LAP_TRACK_LENGTHS, QUALI, RACE, TT,
+                      InjectingTelemetryManager)
+from .packet_helpers import (ALL_FORMATS, Packets, ai, car, lap_time, player,
+                             world_position)
 
 # ------------------------- CONSTANTS ----------------------------------------------------------------------------------
 
@@ -48,6 +54,13 @@ pytestmark = [allure.feature("Overlay payload"),
 def radar_data(state: SessionState) -> LiveSessionMotionInfo:
     """The overlay message built from state, as the track radar gets it."""
     return LiveSessionMotionInfo.from_json(StreamOverlayData(state).toJSON())
+
+def lap_time_bests(state: SessionState) -> Tuple[Tuple[Optional[int], Optional[int]], ...]:
+    """(personal best lap number, session's fastest time in ms) for the lap and sectors 1 to 3, from the overlay
+    message."""
+    history = StreamOverlayData(state).toJSON()["lap-time-history"]
+    return tuple((history[f"fastest-{part}-number"], history[f"global-fastest-{key}-ms"])
+                 for part, key in (("lap", "lap"), ("s1-lap", "s1"), ("s2-lap", "s2"), ("s3-lap", "s3")))
 
 # ------------------------- TESTS --------------------------------------------------------------------------------------
 
@@ -140,3 +153,93 @@ async def test_car_track_positions_unknown_track_length(
 
     assert len(rows) == 4
     assert [row["lap-distance"] for row in rows] == [None] * 4
+
+
+@allure.story("Lap times")
+@pytest.mark.parametrize("best_lap_num", [1, 199], ids=["game names the best lap", "game sends 199"])
+@allure.title("Time trial bests come from this session's valid times, best lap number {best_lap_num} ({packet_format})")
+async def test_time_trial_lap_time_bests(manager: InjectingTelemetryManager, packets: Packets, state: SessionState,
+                                         best_lap_num: int) -> None:
+    """Time trial. Lap 1 is valid, lap 2 is faster everywhere but invalid, lap 3 is valid and slower than lap 1 except
+    in sector 2, and lap 4 has only a fast sector 1 so far. Session History names lap 1 as the best lap and sectors, or
+    sends 199 as in f1_23_tt_silverstone and f1_25_tt_monza.
+
+    Expected: no bests before Session History. After it, the best lap is lap 1, and the best sectors are on laps 4, 3
+    and 1, with their times as the session's fastest."""
+    await manager.inject(packets.session(
+        session_uid=SESSION_UID, session_type=TT.name, track=TrackID.Silverstone, total_laps=1,
+        track_length=LAP_TRACK_LENGTHS[TrackID.Silverstone]))
+    await manager.inject(packets.participants(player("Player"), session_uid=SESSION_UID))
+    await manager.inject(packets.lap(car(0, 4, 2500.0), session_uid=SESSION_UID))
+    assert lap_time_bests(state) == ((None, None), (None, None), (None, None), (None, None))
+
+    await manager.inject(packets.session_history(
+        car_idx=0, session_uid=SESSION_UID, best_lap=best_lap_num, best_s1_lap=best_lap_num, best_s2_lap=best_lap_num,
+        laps=[lap_time(89_000, True, 28_000, 35_000, 26_000), lap_time(86_000, False, 27_000, 34_000, 25_000),
+              lap_time(90_000, True, 29_000, 34_500, 26_500), lap_time(0, True, 27_500)]))
+
+    assert lap_time_bests(state) == ((1, 89_000), (4, 27_500), (3, 34_500), (1, 26_000))
+
+
+@allure.story("Lap times")
+@pytest.mark.parametrize("session", [FP, QUALI, RACE])
+@allure.title("Outside time trial, bests are the game's lap numbers and the grid's fastest times "
+              "({session}, {packet_format})")
+async def test_lap_time_bests_outside_time_trial(manager: InjectingTelemetryManager, packets: Packets,
+                                                 state: SessionState, session: SessionType24) -> None:
+    """The player and a faster rival have each driven two valid laps. Session History names lap 1 as the player's best
+    lap and best sectors 1 and 2, though lap 2 is faster, so the game's numbers can be told from computed ones. It names
+    no best sector 3 for either car.
+
+    Expected: the player's best lap numbers are the ones the game named, and the fastest times are the rival's."""
+    await manager.inject(packets.session(
+        session_uid=SESSION_UID, session_type=session.name, track=TrackID.Silverstone, total_laps=5,
+        track_length=LAP_TRACK_LENGTHS[TrackID.Silverstone]))
+    await manager.inject(packets.participants(player("Player"), ai("Rival"), session_uid=SESSION_UID))
+    await manager.inject(packets.lap(car(0, 3, 500.0, position=2), car(1, 3, 520.0, position=1),
+                                     session_uid=SESSION_UID))
+    await manager.inject(packets.session_history(
+        car_idx=0, session_uid=SESSION_UID, best_lap=1, best_s1_lap=1, best_s2_lap=1,
+        laps=[lap_time(90_000, True, 29_000, 35_000, 26_000), lap_time(89_000, True, 28_500, 34_800, 25_700)]))
+    await manager.inject(packets.session_history(
+        car_idx=1, session_uid=SESSION_UID, best_lap=2, best_s1_lap=2, best_s2_lap=2,
+        laps=[lap_time(89_500, True, 29_000, 34_500, 26_000), lap_time(87_000, True, 28_000, 34_000, 25_000)]))
+
+    assert lap_time_bests(state) == ((1, 87_000), (1, 28_000), (1, 34_000), (0, None))
+
+
+@allure.story("Time trial")
+@pytest.mark.parametrize("best_lap_num", [2, 199], ids=["game names the best lap", "game sends 199"])
+@allure.title("Time trial fastest lap and driver info use valid laps, best lap number {best_lap_num} ({packet_format})")
+async def test_time_trial_fastest_lap_and_driver_info(manager: InjectingTelemetryManager, packets: Packets,
+                                                      state: SessionState, best_lap_num: int) -> None:
+    """Time trial. First only an invalid lap is done, and the game's own session best is that lap, marked invalid, as in
+    f1_25_tt_monza. Then a valid lap 2 is done. F1 23 has no TIME_TRIAL packet.
+
+    Expected: the fastest lap is 0 while there is no valid lap, then lap 2's time. The driver info, which the MCP lap
+    times tool reads, has 0 and then 2 as the best lap and sector numbers."""
+    def driver_info_bests() -> Tuple[int, ...]:
+        history = DriverInfoRsp(state, 0).toJSON()["lap-time-history"]
+        return tuple(history[f"best-{part}-lap-num"] for part in ("lap-time", "sector-1", "sector-2", "sector-3"))
+
+    invalid_lap = lap_time(86_000, False, 27_000, 34_000, 25_000)
+    await manager.inject(packets.session(
+        session_uid=SESSION_UID, session_type=TT.name, track=TrackID.Silverstone, total_laps=1,
+        track_length=LAP_TRACK_LENGTHS[TrackID.Silverstone]))
+    await manager.inject(packets.participants(player("Player"), session_uid=SESSION_UID))
+    await manager.inject(packets.lap(car(0, 2, 100.0), session_uid=SESSION_UID))
+    await manager.inject(packets.session_history(
+        car_idx=0, session_uid=SESSION_UID, best_lap=199, best_s1_lap=199, best_s2_lap=199,
+        laps=[invalid_lap, lap_time(0, True)]))
+    if packets.packet_format >= 2024:
+        await manager.inject(packets.time_trial(
+            session_uid=SESSION_UID, session_best_ms=86_000, session_best_valid=False))
+    assert PeriodicUpdateData(state).toJSON()["fastest-lap-overall"] == 0
+    assert driver_info_bests() == (0, 0, 0, 0)
+
+    await manager.inject(packets.session_history(
+        car_idx=0, session_uid=SESSION_UID, best_lap=best_lap_num, best_s1_lap=best_lap_num, best_s2_lap=best_lap_num,
+        laps=[invalid_lap, lap_time(89_000, True, 28_000, 35_000, 26_000), lap_time(0, True)]))
+
+    assert PeriodicUpdateData(state).toJSON()["fastest-lap-overall"] == 89_000
+    assert driver_info_bests() == (2, 2, 2, 2)

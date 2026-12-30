@@ -91,7 +91,7 @@ class TimingTowerOverlay(BaseOverlay):
                    field="timing_tower_tyre_info_mode"),
             Toggle.for_config_field("timing_tower_relative_best_last_lap", "Relative best/last lap",
                                     value=lambda: self.relative_best_last_lap),
-            Toggle.for_config_field("timing_tower_combined_tl_pens", "Combined TL and penalties",
+            Toggle.for_config_field("timing_tower_combined_tl_pens", "Combine TL and penalties",
                                     value=lambda: self.combined_tl_pens),
             Divider(),
             Text("Columns can be reordered in the launcher's Settings window."),

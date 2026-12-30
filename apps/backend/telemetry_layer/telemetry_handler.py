@@ -177,7 +177,6 @@ class F1TelemetryHandler:
 
         # Keyed by config field name, as udp-action-codes-change sends it. Every other code goes to the HUD
         self.m_udp_action_by_field: Dict[str, UdpAction] = {
-            "udp_custom_action_code": UdpAction("Custom Marker", self._processCustomMarkerCreate),
             "udp_tyre_delta_action_code": UdpAction("Tyre Delta", self._processTyreDeltaSound),
         }
         self.m_udp_action_code_by_field: Dict[str, Optional[int]] = {
@@ -443,8 +442,6 @@ class F1TelemetryHandler:
                 PacketEventData.EventPacketType.FASTEST_LAP: processFastestLapUpdate,
                 PacketEventData.EventPacketType.SESSION_STARTED: handleSessionStartEvent,
                 PacketEventData.EventPacketType.RETIREMENT: processRetirementEvent,
-                PacketEventData.EventPacketType.OVERTAKE: processOvertakeEvent,
-                PacketEventData.EventPacketType.COLLISION: processCollisionsEvent,
                 PacketEventData.EventPacketType.FLASHBACK: handleFlashBackEvent,
                 PacketEventData.EventPacketType.START_LIGHTS: handleStartLightsEvent,
                 PacketEventData.EventPacketType.LIGHTS_OUT: handleStartLightsEvent,
@@ -523,6 +520,9 @@ class F1TelemetryHandler:
                 if not final_json:
                     self.m_logger.warning("No driver data at final classification. Nothing saved.")
                     report_session_save_skipped_from_child("no-session-data")
+                elif not (self.m_session_state_ref.is_race_session or self.m_session_state_ref.has_completed_lap):
+                    self.m_logger.info("Session %d has no completed lap. Not saving.", packet.m_header.m_sessionUID)
+                    report_session_save_skipped_from_child("no-lap-data")
                 elif self.unified_save_enabled:
                     self.startUnifiedSave(SaveReason.AUTO, final_json=final_json)
                 else:
@@ -730,25 +730,6 @@ class F1TelemetryHandler:
             """
 
             self.m_session_state_ref.processRetirement(packet.mEventDetails)
-
-        async def processCollisionsEvent(packet: PacketEventData) -> None:
-            """Update the data structures with collisions event udpate.
-
-            Args:
-                packet (PacketEventData): The event packet
-            """
-
-            record: PacketEventData.Collision = packet.mEventDetails
-            self.m_session_state_ref.processCollisionEvent(record)
-
-        async def processOvertakeEvent(packet: PacketEventData) -> None:
-            """Add the overtake event to the tracker
-
-            Args:
-                packet (PacketEventData): Incoming event packet
-            """
-            record: PacketEventData.Overtake = packet.mEventDetails
-            self.m_session_state_ref.processOvertakeEvent(record)
 
         async def handleChequeredFlagEvent(packet: PacketEventData) -> None:
             """Handle the chequered flag event
@@ -1049,13 +1030,6 @@ class F1TelemetryHandler:
                                          {"message-type": message_type, "message": message}),
             name=f"Frontend notify: {message_type}")
 
-    async def _processCustomMarkerCreate(self) -> None:
-        """Update the data structures with custom marker information
-        """
-
-        if custom_marker_obj := self.m_session_state_ref.getInsertCustomMarkerEntryObj():
-            self._notifyFrontend("custom-marker", custom_marker_obj.toJSON())
-
     async def _processTyreDeltaSound(self) -> None:
         """Send the tyre delta notification to the frontend."""
         if messages := self.m_session_state_ref.getTyreDeltaNotificationMessages():
@@ -1118,11 +1092,10 @@ class F1TelemetryHandler:
         if not self._shouldAutosave():
             return
 
-        # A UID change fires on any packet, so an outgoing "session" can be a lead-in blip of
-        # a dozen packets that never got a SESSION_HISTORY. That saves a file whose per-driver
-        # history is null throughout - nothing a real save would preserve, and the real
-        # session's own save follows seconds later anyway.
-        if not self.m_session_state_ref.has_lap_data:
+        # A race needs only a session history, so a lap 1 DNF is saved but not a UID blip of a dozen packets.
+        # Any other session needs a completed lap.
+        state = self.m_session_state_ref
+        if not (state.has_lap_data if state.is_race_session else state.has_completed_lap):
             self.m_logger.debug("Session %d has no lap data. Not saving just in case.", outgoing_session_uid)
             report_session_save_skipped_from_child("no-lap-data")
             return

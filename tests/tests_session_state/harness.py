@@ -33,7 +33,7 @@ from pathlib import Path
 from types import (BuiltinFunctionType, CodeType, FunctionType, MethodType,
                    ModuleType)
 from typing import (Any, Awaitable, Callable, Coroutine, Dict, List, Optional,
-                    Sequence, Tuple)
+                    Sequence, Set, Tuple)
 
 import allure
 import pytest
@@ -48,7 +48,8 @@ from lib.f1_types import (F1PacketBase,
                           PacketLapData,
                           PacketSessionData,
                           SessionType24,
-                          TrackID)
+                          TrackID,
+                          VisualTyreCompound)
 from lib.f1_types.packet_2_lap_data import LapData
 from lib.subsystem import AsyncSubsystem
 from lib.telemetry_manager import F1TelemetryManagerBase
@@ -439,18 +440,24 @@ class PlayerCar:
             await self._session_packet()     # the max safety car status, for a driver with a position and a name
             await self.drive(status, 1, distance, in_pits=in_pits)      # lap-0 snapshot
             await self.tyre_sets(fitted_idx)            # the stint starts from it
-        assert 0 in self.driver.m_per_lap_snapshots
+        assert 0 in self.snapshot_laps()
         assert self.stints() == [(fitted_idx, [(0, wear)])]
 
     async def car_status(self, *, fuel: float, mguk_mj: float = 0.0, ers_store_mj: float = 0.0,
-                         mguh_mj: float = 0.0, deployed_mj: float = 0.0) -> None:
-        """CAR_STATUS: fuel in kg, the ERS store, and the MGU-K and MGU-H harvest and deployment this lap in MJ."""
+                         mguh_mj: float = 0.0, deployed_mj: float = 0.0,
+                         compound: VisualTyreCompound = VisualTyreCompound.MEDIUM, tyre_age: int = 0,
+                         harvest_limit_mj: float = 0.0) -> None:
+        """CAR_STATUS: fuel in kg, the ERS store, the MGU-K and MGU-H harvest and deployment this lap in MJ, the tyres'
+        compound and age in laps, and the MGU-K harvest limit per lap in MJ."""
         with allure.step(f"Car status: fuel {fuel} kg, MGU-K {mguk_mj} MJ, MGU-H {mguh_mj} MJ, "
-                         f"deployed {deployed_mj} MJ, ERS store {ers_store_mj} MJ"):
+                         f"deployed {deployed_mj} MJ, ERS store {ers_store_mj} MJ, {compound} tyres {tyre_age} laps old, "
+                         f"harvest limit {harvest_limit_mj} MJ"):
             await self.manager.inject(self.packets.car_status(
                 fuel_and_ers(0, fuel_in_tank=fuel, ers_harvested_mguk=mguk_mj * 1e6,
                              ers_store_energy=ers_store_mj * 1e6, ers_harvested_mguh=mguh_mj * 1e6,
-                             ers_deployed=deployed_mj * 1e6), session_uid=self.session_uid))
+                             ers_deployed=deployed_mj * 1e6, compound=compound, tyres_age_laps=tyre_age,
+                             ers_harvest_limit=harvest_limit_mj * 1e6),
+                session_uid=self.session_uid))
 
     async def car_damage(self, wear: float, rear_wing: int = 0) -> None:
         """CAR_DAMAGE with all four tyres at wear percent, and the rear wing's damage at rear_wing percent."""
@@ -503,17 +510,27 @@ class PlayerCar:
             session_uid=self.session_uid, session_type=self.session_type, track=self.track, total_laps=5,
             track_length=LAP_TRACK_LENGTHS[self.track], formula=self.formula))
 
+    def sector_at(self, distance: float) -> LapData.Sector:
+        """The sector distance is in, with the track cut into thirds. A negative distance counts back from the line, as on
+        the grid and on most out laps."""
+        length = LAP_TRACK_LENGTHS[self.track]
+        distance, third = distance % length, length / 3
+        if distance < third:
+            return LapData.Sector.SECTOR1
+        return LapData.Sector.SECTOR2 if distance < 2 * third else LapData.Sector.SECTOR3
+
     async def drive(self, status: LapData.DriverStatus, lap: int, *distances: float, in_pits: bool = False,
-                    sector: LapData.Sector = LapData.Sector.SECTOR1, lap_time_ms: Optional[int] = None) -> None:
-        """One LAP_DATA per distance, in status on lap. in_pits sends the PITTING pit status. The lap timer counts up
-        unless lap_time_ms is given: see Packets.drive()."""
+                    sector: Optional[LapData.Sector] = None, lap_time_ms: Optional[int] = None) -> None:
+        """One LAP_DATA per distance, in status on lap. in_pits sends the PITTING pit status. The sector is the one the
+        distance is in unless given. The lap timer counts up unless lap_time_ms is given: see Packets.drive()."""
         where = " in the pits" if in_pits else ""
         pit_status = (LapData.PitStatus.PITTING if in_pits else LapData.PitStatus.NONE).value
         with allure.step(f"{status.name} lap {lap}{where}: {', '.join(str(d) for d in distances)}"):
-            for packet in self.packets.drive(0, lap=lap, distances=list(distances), session_uid=self.session_uid,
-                                             status=status, pit_status=pit_status, sector=sector,
-                                             lap_time_ms=lap_time_ms):
-                await self.manager.inject(packet)
+            for distance in distances:
+                for packet in self.packets.drive(0, lap=lap, distances=[distance], session_uid=self.session_uid,
+                                                 status=status, pit_status=pit_status,
+                                                 sector=sector or self.sector_at(distance), lap_time_ms=lap_time_ms):
+                    await self.manager.inject(packet)
 
     async def drive_timed(self, status: LapData.DriverStatus, lap: int, *samples: Tuple[float, int]) -> None:
         """One LAP_DATA per (distance, lap time in ms), in status on lap."""
@@ -525,7 +542,7 @@ class PlayerCar:
 
     async def flashback(self, status: LapData.DriverStatus, lap: int, distance: float,
                         overall_frame: Optional[int] = None, in_pits: bool = False,
-                        sector: LapData.Sector = LapData.Sector.SECTOR1,
+                        sector: Optional[LapData.Sector] = None,
                         after: Optional[PacketLapData] = None) -> None:
         """A FLBK event, on overall_frame if given, then the LAP_DATA the car lands in: status, on lap, at distance.
         It lands just past after, by default the last LAP_DATA at or before distance on that lap. See flashback()."""
@@ -533,7 +550,7 @@ class PlayerCar:
             pit_status = (LapData.PitStatus.PITTING if in_pits else LapData.PitStatus.NONE).value
             await flashback(self.manager, self.packets,
                             car(0, lap=lap, lap_distance=distance, status=status, pit_status=pit_status,
-                                sector=sector),
+                                sector=sector or self.sector_at(distance)),
                             self.session_uid, overall_frame, after)
 
     def lap_data(self) -> List[PacketLapData]:
@@ -556,17 +573,15 @@ class PlayerCar:
         laps = [*export.completed_laps, *([export.in_progress_lap] if export.in_progress_lap else [])]
         return {lap.metadata.lap_number: (lap.metadata.pit_in_lap, lap.metadata.pit_out_lap) for lap in laps}
 
+    def snapshot_laps(self) -> Set[int]:
+        """The laps with a per-lap snapshot, lap 0 included. Completed laps only."""
+        return {lap for lap in self.driver.m_per_lap_snapshots if self.driver.getLapSnapshot(lap)}
+
     def standing_starts(self) -> Dict[int, bool]:
         """standing_start as a save would write it, per lap number, the in-progress lap included."""
         export = self.driver.exportTelemetry()
         laps = [*export.completed_laps, *([export.in_progress_lap] if export.in_progress_lap else [])]
         return {lap.metadata.lap_number: lap.metadata.standing_start for lap in laps}
-
-    def overtake_laps(self) -> Dict[int, Optional[bool]]:
-        """overtake_active as a save would write it, per lap number, the in-progress lap included."""
-        export = self.driver.exportTelemetry()
-        laps = [*export.completed_laps, *([export.in_progress_lap] if export.in_progress_lap else [])]
-        return {lap.metadata.lap_number: lap.metadata.overtake_active for lap in laps}
 
     def fuel(self, lap: int) -> float:
         """Fuel in the per-lap snapshot of lap, in kg to 0.001."""

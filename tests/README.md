@@ -216,7 +216,7 @@ Each field is one entry in `FIELDS`, written independently of the schema:
 FIELDS = {
     NetworkSettings: {
         "wdt_interval_sec": IntRange(1, 120),
-        "udp_custom_action_code": IntRange(1, 12, nullable=True),
+        "udp_tyre_delta_action_code": IntRange(1, 12, nullable=True),
         ...
     },
     HudSettings: {

@@ -25,15 +25,10 @@ SOFTWARE.
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 import asyncio
 import logging
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from lib.packet_forwarder import AsyncUDPForwarder
 from lib.subsystem import AddTask
-
-# Waking up periodically to recheck shutdown_event, rather than blocking on queue.get()
-# indefinitely, is what lets this task exit cleanly - there is no unblock signal to fall back on
-# now that the ITC singleton is gone.
-_QUEUE_POLL_TIMEOUT_SEC = 0.2
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
 
@@ -58,27 +53,35 @@ def setupForwarder(forwarding_targets: List[Tuple[str, int]],
     udp_forwarder = AsyncUDPForwarder(forwarding_targets, logger)
     add_task(udpForwardingTask(packet_forward_queue, udp_forwarder, shutdown_event, logger),
              name="UDP Forwarder Task")
+    add_task(_wakeForwarderOnShutdown(packet_forward_queue, shutdown_event), name="UDP Forwarder Shutdown Task")
     logger.debug("UDP Forwarder task registered. Initial targets=%s", forwarding_targets)
     return udp_forwarder
 
-async def udpForwardingTask(packet_forward_queue: asyncio.Queue,
+async def _wakeForwarderOnShutdown(packet_forward_queue: asyncio.Queue[Optional[bytes]],
+                                   shutdown_event: asyncio.Event) -> None:
+    """Queue a None on shutdown, so udpForwardingTask() stops waiting for a packet."""
+    await shutdown_event.wait()
+    packet_forward_queue.put_nowait(None)
+
+async def udpForwardingTask(packet_forward_queue: asyncio.Queue[Optional[bytes]],
                             udp_forwarder: AsyncUDPForwarder,
                             shutdown_event: asyncio.Event,
                             logger: logging.Logger) -> None:
-    """UDP Forwarding Task
+    """UDP Forwarding Task. Runs until shutdown_event is set. Packets still queued by then are not sent.
 
     Args:
-        packet_forward_queue (asyncio.Queue): Queue the telemetry handler pushes raw packets to
+        packet_forward_queue (asyncio.Queue): Queue of raw packets. Needs a None once shutdown_event is set, to wake
+            this task if it is waiting on an empty queue
         udp_forwarder (AsyncUDPForwarder): Forwarder instance (shared with IPC handler for hot-reload)
         shutdown_event (asyncio.Event): Shutdown event
         logger (logging.Logger): Logger
     """
 
     while not shutdown_event.is_set():
-        try:
-            packet = await asyncio.wait_for(packet_forward_queue.get(), timeout=_QUEUE_POLL_TIMEOUT_SEC)
-        except asyncio.TimeoutError:
-            continue
+        # No wait_for(): its timeout costs more than the get(), on every packet
+        packet = await packet_forward_queue.get()
+        if packet is None:
+            break
         await udp_forwarder.forward(packet)
 
     udp_forwarder.close()

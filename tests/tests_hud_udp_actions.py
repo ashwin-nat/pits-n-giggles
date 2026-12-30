@@ -79,6 +79,9 @@ class RecordingOverlaysMgr:
     def mfd_interact(self) -> None:
         self.calls.append(("mfd_interact",))
 
+    def cycle_input_reference(self) -> None:
+        self.calls.append(("cycle_input_reference",))
+
 
 def hud(**bindings: int) -> Tuple[UdpActionDispatcher, RecordingOverlaysMgr]:
     """Build a dispatcher from HUD settings carrying only the given UDP action codes."""
@@ -100,6 +103,7 @@ def hud(**bindings: int) -> Tuple[UdpActionDispatcher, RecordingOverlaysMgr]:
     ("mfd_toggle_udp_action_code", (TOGGLE, "mfd")),
     ("track_radar_overlay_toggle_udp_action_code", (TOGGLE, "track_radar")),
     ("input_overlay_toggle_udp_action_code", (TOGGLE, "input_telemetry")),
+    ("input_overlay_ref_cycle_udp_action_code", ("cycle_input_reference",)),
     ("hud_overlay_toggle_udp_action_code", (TOGGLE, "hud_overlay")),
     ("circuit_info_toggle_udp_action_code", (TOGGLE, "circuit_info")),
     ("pu_toggle_udp_action_code", (TOGGLE, "pu")),

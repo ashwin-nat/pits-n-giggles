@@ -23,6 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from enum import Enum, auto
+from operator import attrgetter
 from typing import Any, Callable, Dict, List, Optional
 
 from lib.f1_types import LapData
@@ -133,6 +134,10 @@ _COUNT_GETTERS: Dict[WarningPenaltyEntry.EntryType, Callable[[LapData], int]] = 
     WarningPenaltyEntry.EntryType.TIME_PENALTY: lambda packet: packet.m_penalties,
 }
 
+# Every count _COUNT_GETTERS reads, in one call. While none of them changes, there is nothing to add
+_READ_COUNTS = attrgetter("m_cornerCuttingWarnings", "m_totalWarnings", "m_numUnservedDriveThroughPens",
+                          "m_numUnservedStopGoPens", "m_penalties")
+
 class WarningPenaltyHistory:
     """Warns/Pens histroy tracker class
     """
@@ -150,6 +155,8 @@ class WarningPenaltyHistory:
             old_packet (Optional[LapData], optional): Previously stored lap data packet. Defaults to None, which counts
                 as no warnings or penalties.
         """
+        if old_packet and _READ_COUNTS(old_packet) == _READ_COUNTS(curr_packet):
+            return
         for entry_type, get_count in _COUNT_GETTERS.items():
             old_value = get_count(old_packet) if old_packet else 0
             new_value = get_count(curr_packet)

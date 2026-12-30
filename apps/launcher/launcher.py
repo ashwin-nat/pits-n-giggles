@@ -37,7 +37,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from apps.launcher.gui import PngLauncherWindow
 from apps.launcher.smoke import run_smoke_test
 from lib.file_path import resolve_fixed_file
-from lib.ipc import IpcServerSync
+from lib.ipc import IpcClientSync, IpcServerSync
 from lib.version import get_version
 from meta.meta import APP_NAME, APP_NAME_SNAKE
 
@@ -264,24 +264,28 @@ def entry_point() -> None:
             heartbeat_timeout=5.0,
         )
 
-        def ipc_shutdown_callback(_args: dict) -> dict:
+        @ipc.on_shutdown
+        def handle_shutdown(_args: dict) -> dict:
             app.request_shutdown()
             return {"status": "success"}
 
-        # shutdown handler (__shutdown__)
-        ipc.register_shutdown_callback(ipc_shutdown_callback)
+        @ipc.on_heartbeat_missed
+        def handle_heartbeat_missed(_missed_heartbeats: int) -> None:
+            app.request_shutdown()
 
-        # heartbeat missed callback
-        ipc.register_heartbeat_missed_callback(ipc_shutdown_callback)
+        subsystems_by_name = {subsystem.SHORT_NAME: subsystem for subsystem in app.subsystems}
 
-        # minimal generic handler
-        def launcher_handler(request: dict) -> dict:
-            return {
-                "status": "error",
-                "message": f"Launcher does not support IPC requests. Unknown command {request['cmd']}",
-            }
+        @ipc.on("forward")
+        def handle_forward(request: dict) -> dict:
+            """Pass {"subsystem": <SHORT_NAME>, "cmd": ..., "args": {...}} to that subsystem's management server
+            and return its response."""
+            subsystem = subsystems_by_name[request["subsystem"]]
+            if subsystem.ipc_port is None:
+                return {"status": "error", "message": f"{subsystem.DISPLAY_NAME} has not reported an IPC port"}
+            with IpcClientSync(subsystem.ipc_port) as client:
+                return client.request(request["cmd"], request.get("args"))
 
-        ipc.serve_in_thread(handler_fn=launcher_handler, timeout=0.25)
+        ipc.serve_in_thread(timeout=0.25)
 
     # main loop
     try:

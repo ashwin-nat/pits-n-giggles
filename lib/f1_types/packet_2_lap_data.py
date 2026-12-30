@@ -659,11 +659,11 @@ class LapData(F1SubPacketBase):
 
         lap_ms = self.m_currentLapTimeInMS
         sector = self.m_sector
-        if sector == LapData.Sector.SECTOR1:
+        if sector is LapData.Sector.SECTOR1:
             return lap_ms, 0, 0
 
         s1_ms = self._get_combined_time_ms(self.m_sector1TimeInMS, self.m_sector1TimeMinutes)
-        if sector == LapData.Sector.SECTOR2:
+        if sector is LapData.Sector.SECTOR2:
             return s1_ms, lap_ms - s1_ms, 0
 
         s2_ms = self._get_combined_time_ms(self.m_sector2TimeInMS, self.m_sector2TimeMinutes)
@@ -681,7 +681,7 @@ class LapData(F1SubPacketBase):
 
     def _is_active_with_valid_time(self) -> bool:
         """Check if result is active and has valid current lap time."""
-        return (self.m_resultStatus == ResultStatus.ACTIVE and
+        return (self.m_resultStatus is ResultStatus.ACTIVE and
                 self.m_currentLapTimeInMS > 0)
 
     def _get_combined_time_ms(self, ms_part: int, min_part: int) -> int:
