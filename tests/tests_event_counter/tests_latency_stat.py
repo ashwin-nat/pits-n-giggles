@@ -25,13 +25,18 @@ import math
 import os
 import sys
 
+import allure
+import pytest
+
 # Add the parent directory to the Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
 
 from lib.event_counter.frame_render import FrameTimingStat
-from lib.event_counter.latency import LatencyStat, _WINDOW_SIZE, _EWMA_ALPHA
+from lib.event_counter.latency import LabelledLatencyStat, LatencyStat, _WINDOW_SIZE, _EWMA_ALPHA
 from tests_base import F1TelemetryUnitTestsBase
+
+pytestmark = [allure.epic("Shared library"), allure.feature("Event counter")]
 
 # ----------------------------------------------------------------------------------------------------------------------
 
@@ -249,3 +254,26 @@ class TestLatencyStatExtended(F1TelemetryUnitTestsBase):
         stat = LatencyStat()
         d = stat.to_dict()
         self.assertEqual(d["tail_ratio"], 0.0)
+
+
+@allure.story("Labelled latency")
+@allure.title("max_label is {expected} for samples {samples}")
+@pytest.mark.parametrize("samples,expected", [
+    ([], None),
+    ([(10, "a"), (30, "b"), (20, "c")], "b"),
+    ([(10, "a"), (30, None)], None),
+    ([(30, "a"), (30, "b")], "a"),
+    ([(10, "a"), (-5, "bad")], "a"),
+])
+def test_labelled_latency_keeps_the_slowest_label(samples, expected):
+    """Observes labelled samples: none, the slowest in the middle, the slowest without a label, a tie, and a negative
+    one, which LatencyStat ignores.
+
+    Expected: max_label is the first slowest sample's label, and every other stat is what LatencyStat gives."""
+    stat = LabelledLatencyStat()
+    plain = LatencyStat()
+    for latency, label in samples:
+        stat.observe_packet(0, latency, label)
+        plain.observe_packet(0, latency)
+
+    assert stat.to_dict() == {**plain.to_dict(), "max_label": expected}

@@ -38,10 +38,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
+from lib.event_counter import EventCounter
 from lib.logger import PngLogger
-from lib.pngt import (Driver, LapRow, PngtError, PngtFile, Sensor,
-                      SensorEncoding, SensorType, Session, SessionBest,
-                      SessionLaps, Track, lap_rows)
+from lib.pngt import (Driver, InvalidHeaderError, LapRow, NotAZipFileError,
+                      PngtError, PngtFile, Sensor, SensorEncoding, SensorType,
+                      Session, SessionBest, SessionLaps, Track,
+                      UnsupportedFormatError, UnsupportedVersionError, lap_rows)
 
 from lib.file_discovery import (DiscoveryConfig, SkipFile, discover_all,
                                 find_files)
@@ -50,6 +52,8 @@ from lib.file_discovery import (DiscoveryConfig, SkipFile, discover_all,
 
 CACHE_FILE = '.png_pngt_cache.json.gz'
 _GLOB = '*.pngt'
+# Errors from opening a file, before any section is read
+_UNREADABLE_FILE_ERRORS = (NotAZipFileError, InvalidHeaderError, UnsupportedFormatError, UnsupportedVersionError)
 
 _SLUG_INVALID = re.compile(r'[^a-z0-9]+')
 
@@ -262,10 +266,16 @@ def _parse(full_path: Path) -> _ParsedPngtFile:
     """Reads one .pngt file's session/drivers/sensors/laps in full via lib.pngt.reader.
     Runs inside asyncio.to_thread via the generic engine -- must not touch shared
     state, which is exactly why slug assignment isn't done here (see `_make_entry`).
-    Raises SkipFile for a container with no lap recording (e.g. only session data).
+    Raises SkipFile for a container with no lap recording (e.g. only session data), and for a file that can't be
+    read as a .pngt at all.
     """
     # One open for everything: each open parses every driver's laps
-    with PngtFile(full_path) as f:
+    try:
+        file = PngtFile(full_path)
+    except _UNREADABLE_FILE_ERRORS as exc:
+        # Quiet, because the save viewer's scan of the same directory already warns about it
+        raise SkipFile(full_path) from exc
+    with file as f:
         if not f.contents.lap_telemetry:
             raise SkipFile(full_path)
         return _ParsedPngtFile(
@@ -371,6 +381,7 @@ async def build_pngt_session_list(
     session_dir: Path,
     logger: PngLogger,
     app_version: str,
+    stats: EventCounter,
 ) -> AsyncIterator[Tuple[List[PngtSessionEntry], Dict[str, str]]]:
     """Standalone convenience wrapper for callers (tests, or a subsystem that only
     ever cares about pngt) that don't need the shared multi-handler walk -- registers
@@ -380,6 +391,6 @@ async def build_pngt_session_list(
     with make_pngt_handler() in its handler list instead of this wrapper.
     """
     handler = make_pngt_handler()
-    async for _handler, entries in discover_all(session_dir, logger, app_version, [handler]):
+    async for _handler, entries in discover_all(session_dir, logger, app_version, [handler], stats):
         slug_map = {e.slug: e.rel_path for e in entries}
         yield entries, slug_map

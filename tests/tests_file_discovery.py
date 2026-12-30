@@ -28,9 +28,12 @@ apps/web/pngt_discovery.py's own tests don't exercise, since they only ever regi
 one handler via the build_pngt_session_list() convenience wrapper.
 """
 
+import asyncio
 import dataclasses
 import gzip
 import logging
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -39,7 +42,9 @@ import allure
 import msgspec
 import pytest
 
-from lib.file_discovery import DiscoveryConfig, discover_all, watch_filter
+from lib.event_counter import EventCounter
+from lib.file_discovery import (PARSE_TIME_STATS, WAIT_TIME_STATS, DiscoveryConfig,
+                                discover_all, parse_in_thread, watch_filter)
 from lib.logger import PngLogger
 
 pytestmark = [allure.epic("Web app"), allure.feature("File discovery")]
@@ -92,11 +97,11 @@ def _counting(handler: DiscoveryConfig, calls: list) -> DiscoveryConfig:
     return dataclasses.replace(handler, parse=_parse)
 
 
-async def _run_all(session_dir: Path, handlers):
+async def _run_all(session_dir: Path, handlers, stats: Optional[EventCounter] = None):
     """Drain discover_all(); return {handler_index: final_entries_list}."""
     by_index = {id(h): i for i, h in enumerate(handlers)}
     results = {i: [] for i in range(len(handlers))}
-    async for handler, entries in discover_all(session_dir, _logger(), "0.0.1-test", handlers):
+    async for handler, entries in discover_all(session_dir, _logger(), "0.0.1-test", handlers, stats or EventCounter()):
         results[by_index[id(handler)]] = entries
     return results
 
@@ -217,3 +222,70 @@ async def test_unchanged_file_is_served_from_cache(tmp_path):
 
     assert [e.content for e in results[0]] == ["alpha-content"]
     assert calls == []
+
+
+@allure.story("Parse times")
+@allure.title("Each handler's parse times go into the stats, and cached files add none")
+async def test_parse_times_go_into_stats(tmp_path):
+    """Scans three .foo files and one .bar file, each type with its own handler, then scans again unchanged.
+
+    Expected: a count of 3 and 1 under the handlers' cache filenames, each naming one of its files as the slowest. The
+    second scan changes nothing."""
+    names = {"a.foo", "b.foo", "c.foo"}
+    for name in names | {"d.bar"}:
+        (tmp_path / name).write_text("x", encoding="utf-8")
+    handlers = [_make_handler("*.foo", ".foo.gz"), _make_handler("*.bar", ".bar.gz")]
+    stats = EventCounter()
+
+    await _run_all(tmp_path, handlers, stats)
+    first = stats.get_stats()
+    await _run_all(tmp_path, handlers, stats)
+
+    times = first[PARSE_TIME_STATS]
+    assert {key: stat["count"] for key, stat in times.items()} == {".foo.gz": 3, ".bar.gz": 1}
+    assert times[".foo.gz"]["max_label"] in names
+    assert times[".bar.gz"]["max_label"] == "d.bar"
+    assert stats.get_stats() == first
+
+
+@allure.story("Parse times")
+@allure.title("Waiting for a thread is counted apart from parsing")
+async def test_parse_in_thread_separates_waiting_from_parsing():
+    """Submits two parses that each sleep 200 ms to a pool with one thread, so the second queues behind the first.
+
+    Expected: neither parse time includes the waiting. The second file has the longest wait, at least as long as the
+    first's parse."""
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=1))
+    slept_ns = []
+
+    def _parse(path: Path) -> str:
+        start_ns = time.perf_counter_ns()
+        time.sleep(0.2)
+        slept_ns.append(time.perf_counter_ns() - start_ns)
+        return path.name
+
+    stats = EventCounter()
+    results = await asyncio.gather(*(
+        parse_in_thread(stats, "cache", name, _parse, Path(name)) for name in ("first", "second")))
+
+    parse, wait = (stats.get_stats()[category]["cache"] for category in (PARSE_TIME_STATS, WAIT_TIME_STATS))
+    assert results == ["first", "second"]
+    assert parse["count"] == wait["count"] == 2
+    assert parse["max_ns"] - max(slept_ns) < 100_000_000
+    assert wait["max_label"] == "second"
+    assert wait["max_ns"] >= slept_ns[0]
+
+
+@allure.story("Parse times")
+@allure.title("A parse that raises records no times")
+async def test_failed_parse_records_nothing():
+    """Runs a parse that raises ValueError.
+
+    Expected: the error reaches the caller, and the stats stay empty."""
+    def _parse(_path: Path) -> None:
+        raise ValueError("bad file")
+
+    stats = EventCounter()
+    with pytest.raises(ValueError, match="bad file"):
+        await parse_in_thread(stats, "cache", "bad", _parse, Path("bad"))
+    assert stats.get_stats() == {}

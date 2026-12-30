@@ -272,9 +272,9 @@ class WebServer(BaseWebServer):
             stop_lap_analyzer_watch_loop()
             self.m_logger.info("Session watch loop stop signal sent")
 
-        self.m_fire_and_forget(rebuild_session_cache(self), name="Session Initial Scan")
+        self.m_fire_and_forget(rebuild_session_cache(self, is_startup=True), name="Session Initial Scan")
         self.m_fire_and_forget(sessions_watch_loop(self), name="Session Watch Loop")
-        self.m_fire_and_forget(rebuild_lap_analyzer_cache(self), name="Lap Analyzer Initial Scan")
+        self.m_fire_and_forget(rebuild_lap_analyzer_cache(self, is_startup=True), name="Lap Analyzer Initial Scan")
         self.m_fire_and_forget(lap_analyzer_watch_loop(self), name="Lap Analyzer Watch Loop")
 
         if not self.m_headless and self.m_auto_open_dashboard != AutoOpenDashboardMode.DISABLED:

@@ -29,19 +29,25 @@ though a rename changes both session_name and the file's mtime (the cache's own
 invalidation signal).
 """
 
+import asyncio
 import gzip
 import json
 import logging
 import os
 import time
+import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import allure
 import msgspec
 import pytest
 
+import apps.web.lap_analyzer_routes as routes
 from apps.web.pngt_discovery import (CACHE_FILE, _dict_to_lap, _lap_to_dict, build_pngt_session_list,
                                      find_pngt_files, slugify)
+from lib.event_counter import EventCounter
+from lib.file_discovery import PARSE_TIME_STATS
 from lib.logger import PngLogger
 from lib.pngt import (DEFAULT_ENCODING, CompletedLap, DriverExportData, DriverRecord,
                       LapMetadata, LapRow, Sensor, SensorType, SessionDataEntry,
@@ -113,7 +119,7 @@ async def _build_final(session_dir: Path):
     """Drain the async generator; return its last (entries, slug_map) yield, or
     ([], {}) if the directory had nothing to yield."""
     entries, slug_map = [], {}
-    async for entries, slug_map in build_pngt_session_list(session_dir, _logger(), "0.0.1-test"):
+    async for entries, slug_map in build_pngt_session_list(session_dir, _logger(), "0.0.1-test", EventCounter()):
         pass
     return entries, slug_map
 
@@ -194,14 +200,34 @@ async def test_slug_collision_gets_suffixed(tmp_path):
 
 
 @allure.story("Session list")
-async def test_corrupt_file_skipped_without_aborting_scan(tmp_path):
+@allure.title("A .pngt file with {problem} is skipped, logged as an error: {logs_error}")
+@pytest.mark.parametrize("problem,logs_error", [
+    ("no ZIP archive", False),
+    ("an unsupported version", False),
+    ("a damaged lap recording", True),
+])
+async def test_corrupt_file_skipped_without_aborting_scan(tmp_path, caplog, problem, logs_error):
+    """Scans a good file next to a bad one: not a ZIP, a version this build can't read, or a broken session.json.
+
+    Expected: only the good file is listed. The first two log no error, as the save viewer's scan warns about them.
+    The last does, as that scan reads only the session data and can't notice."""
     _write_pngt(tmp_path / "good.pngt")
-    (tmp_path / "bad.pngt").write_bytes(b"not a zip file")
+    bad = tmp_path / "bad.pngt"
+    if problem == "no ZIP archive":
+        bad.write_bytes(b"not a zip file")
+    else:
+        entry, content = ("header.json", '{"format": "pngt", "version": 999}') \
+            if problem == "an unsupported version" else ("session.json", "not json")
+        with zipfile.ZipFile(tmp_path / "good.pngt") as src, zipfile.ZipFile(bad, "w") as dst:
+            assert entry in src.namelist()
+            for name in src.namelist():
+                dst.writestr(name, content if name == entry else src.read(name))
 
-    entries, _ = await _build_final(tmp_path)
+    with caplog.at_level(logging.DEBUG):
+        entries, _ = await _build_final(tmp_path)
 
-    assert len(entries) == 1
-    assert entries[0].rel_path == "good.pngt"
+    assert [e.rel_path for e in entries] == ["good.pngt"]
+    assert any(r.levelno >= logging.ERROR for r in caplog.records) is logs_error
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -301,13 +327,13 @@ async def test_app_version_change_invalidates_whole_cache(tmp_path, monkeypatch)
 
     Expected: the second scan ignores the cache and opens the unchanged file exactly once."""
     _write_pngt(tmp_path / "session.pngt")
-    async for _ in build_pngt_session_list(tmp_path, _logger(), "0.0.1-test"):
+    async for _ in build_pngt_session_list(tmp_path, _logger(), "0.0.1-test", EventCounter()):
         pass
 
     opened = _spy_on_opens(monkeypatch)
 
     entries = []
-    async for entries, _ in build_pngt_session_list(tmp_path, _logger(), "0.0.2-test"):
+    async for entries, _ in build_pngt_session_list(tmp_path, _logger(), "0.0.2-test", EventCounter()):
         pass
 
     assert len(entries) == 1
@@ -352,3 +378,35 @@ async def test_positions_from_classification(tmp_path):
     for _ in range(2):
         entries, _slug_map = await _build_final(tmp_path)
         assert entries[0].positions == {0: 2, 1: 7}
+
+
+@allure.story("Parse times")
+@allure.title("The lap analyzer scan records its parse times in the web server's stats, and logs them once at startup")
+async def test_rebuild_records_parse_times_in_server_stats(tmp_path, monkeypatch, caplog):
+    """Runs rebuild_lap_analyzer_cache() with a stand-in web server: as at startup, on a directory with one file, then as after a
+    second file is saved.
+
+    Expected: both sessions get listed, and m_stats, which the get-stats response reports, holds a parse time for
+    each. Only the startup scan logs them, in one line. The function only logs exceptions, so a wrong argument would
+    otherwise show up as an empty list."""
+    _write_pngt(tmp_path / "session.pngt")
+    monkeypatch.setattr(routes, "_sessions_cache", [])
+    monkeypatch.setattr(routes, "_by_slug", {})
+    monkeypatch.setattr(routes, "_cache_ready", asyncio.Event())
+    server = SimpleNamespace(m_session_dir=tmp_path, m_logger=_logger(), m_ver_str="0.0.1-test", m_stats=EventCounter())
+
+    def _lines():
+        return [r.getMessage() for r in caplog.records if "parsed " in r.getMessage()]
+
+    with caplog.at_level(logging.INFO):
+        await routes.rebuild_lap_analyzer_cache(server, is_startup=True)
+        startup = _lines()
+        caplog.clear()
+        _write_pngt(tmp_path / "second.pngt")
+        await routes.rebuild_lap_analyzer_cache(server)
+
+    assert len(startup) == 1
+    assert startup[0].startswith("Lap-analyzer cache: parsed 1 files, process avg ")
+    assert _lines() == []
+    assert len(routes._sessions_cache) == 2
+    assert server.m_stats.get_stats()[PARSE_TIME_STATS][CACHE_FILE]["count"] == 2

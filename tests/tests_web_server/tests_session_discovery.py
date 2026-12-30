@@ -29,16 +29,21 @@ Regression cover for the crash where a single `.json` whose name didn't match
 so every startup re-parsed the entire directory and failed again).
 """
 
+import asyncio
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 
 import allure
 import pytest
 
+import apps.web.save_viewer_routes as routes
 from apps.web.session_discovery import (CACHE_FILE, _normalize_saved_at,
                                         build_session_list, load_session_json,
                                         parse_filename, to_slug)
+from lib.event_counter import EventCounter
+from lib.file_discovery import PARSE_TIME_STATS
 from lib.logger import PngLogger
 from lib.pngt import (DEFAULT_ENCODING, CompletedLap, DriverExportData, DriverRecord,
                       LapMetadata, Sensor, SensorType, SessionDataEntry,
@@ -110,9 +115,9 @@ def _write(directory: Path, name: str, payload) -> Path:
     return path
 
 
-async def _build(session_dir: Path) -> list:
+async def _build(session_dir: Path, stats: EventCounter | None = None) -> list:
     sessions = []
-    async for batch, _slug_map in build_session_list(session_dir, _logger(), '0.0.0-test'):
+    async for batch, _slug_map in build_session_list(session_dir, _logger(), '0.0.0-test', stats or EventCounter()):
         sessions = batch
     return sessions
 
@@ -318,7 +323,7 @@ async def test_container_session_data_loads_by_slug(tmp_path, monkeypatch):
     monkeypatch.setattr('apps.web.session_discovery.check_recompute_json', lambda _data: False)
     _container(tmp_path, _GOOD_NAME.replace('.json', '.pngt'), _save())
     slug_map = {}
-    async for _sessions, slug_map in build_session_list(tmp_path, _logger(), '0.0.0-test'):
+    async for _sessions, slug_map in build_session_list(tmp_path, _logger(), '0.0.0-test', EventCounter()):
         pass
 
     data = await load_session_json(tmp_path, slug_map, to_slug(Path(_GOOD_NAME)))
@@ -351,7 +356,7 @@ async def test_build_session_list_skips_unreadable_container(tmp_path):
     """A .pngt of a version this build can't read is scanned.
     Expected: the file is left out of the list and the scan does not raise."""
     (tmp_path / "Race_Sakhir_2026_08_31_01_58_46.pngt").write_bytes(_FUTURE_VERSION.read_bytes())
-    batches = [b async for b in build_session_list(tmp_path, _logger(), "1.0")]
+    batches = [b async for b in build_session_list(tmp_path, _logger(), "1.0", EventCounter())]
 
     assert not batches
 
@@ -384,3 +389,55 @@ async def test_api_session_unreadable_container_returns_422(tmp_path, monkeypatc
 
     assert status == HTTPStatus.UNPROCESSABLE_ENTITY
     assert "Unsupported pngt version" in body["error"]
+
+
+@allure.story("Parse times")
+@allure.title("Session parse times go into the stats, and cached files add none")
+async def test_parse_times_go_into_stats(tmp_path):
+    """Scans two saves, then scans them again unchanged.
+
+    Expected: a count of 2 under the session cache's filename, naming one save as the slowest. The second scan changes
+    nothing."""
+    _write(tmp_path, "one.json", _save())
+    _write(tmp_path, "two.json", _save())
+    stats = EventCounter()
+
+    await _build(tmp_path, stats)
+    first = stats.get_stats()
+    await _build(tmp_path, stats)
+
+    assert first[PARSE_TIME_STATS][CACHE_FILE]["count"] == 2
+    assert first[PARSE_TIME_STATS][CACHE_FILE]["max_label"] in {"one.json", "two.json"}
+    assert stats.get_stats() == first
+
+
+@allure.story("Parse times")
+@allure.title("The save viewer scan records its parse times in the web server's stats, and logs them once at startup")
+async def test_rebuild_records_parse_times_in_server_stats(tmp_path, monkeypatch, caplog):
+    """Runs rebuild_session_cache() with a stand-in web server: as at startup, on a directory with one file, then as after a
+    second file is saved.
+
+    Expected: both sessions get listed, and m_stats, which the get-stats response reports, holds a parse time for
+    each. Only the startup scan logs them, in one line. The function only logs exceptions, so a wrong argument would
+    otherwise show up as an empty list."""
+    _write(tmp_path, "one.json", _save())
+    monkeypatch.setattr(routes, "_sessions_cache", [])
+    monkeypatch.setattr(routes, "_slug_map", {})
+    monkeypatch.setattr(routes, "_cache_ready", asyncio.Event())
+    server = SimpleNamespace(m_session_dir=tmp_path, m_logger=_logger(), m_ver_str="0.0.1-test", m_stats=EventCounter())
+
+    def _lines():
+        return [r.getMessage() for r in caplog.records if "parsed " in r.getMessage()]
+
+    with caplog.at_level(logging.INFO):
+        await routes.rebuild_session_cache(server, is_startup=True)
+        startup = _lines()
+        caplog.clear()
+        _write(tmp_path, "two.json", _save())
+        await routes.rebuild_session_cache(server)
+
+    assert len(startup) == 1
+    assert startup[0].startswith("Session cache: parsed 1 files, process avg ")
+    assert _lines() == []
+    assert len(routes._sessions_cache) == 2
+    assert server.m_stats.get_stats()[PARSE_TIME_STATS][CACHE_FILE]["count"] == 2

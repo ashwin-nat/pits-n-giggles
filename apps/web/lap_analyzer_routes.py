@@ -44,7 +44,7 @@ from pydantic import ValidationError
 from quart import url_for
 from watchfiles import awatch
 
-from lib.file_discovery import watch_filter
+from lib.file_discovery import log_parse_times, watch_filter
 from lib.pngt import (LapNotFoundError, PngtError, read_lap_telemetry,
                       rename_session)
 from lib.pngt import open as open_pngt
@@ -53,7 +53,8 @@ from .lap_analyzer_api import (RenameSessionRequest, api_error,
                                driver_laps_to_api, driver_to_api,
                                laps_by_driver_to_api,
                                session_summary_to_api, session_to_api)
-from .pngt_discovery import PngtSessionEntry, build_pngt_session_list
+from .pngt_discovery import (CACHE_FILE, PngtSessionEntry,
+                             build_pngt_session_list)
 from .save_viewer_routes import (get_slug_map, link_recordings_to_sessions,
                                  wait_for_session_cache)
 
@@ -385,9 +386,9 @@ def define_lap_analyzer_routes(server: "WebServer") -> None:
         return server.jsonify({'id': session_id, 'name': new_name}), HTTPStatus.OK
 
 
-async def rebuild_lap_analyzer_cache(server: "WebServer") -> None:
+async def rebuild_lap_analyzer_cache(server: "WebServer", is_startup: bool = False) -> None:
     """Rebuild the .pngt session cache from disk, publishing partial results after
-    each file completes."""
+    each file completes. The startup scan also logs its parse times."""
     global _sessions_cache, _by_slug  # pylint: disable=global-statement
     try:
         server.m_logger.debug("Lap-analyzer cache: scanning %s", server.m_session_dir)
@@ -396,7 +397,7 @@ async def rebuild_lap_analyzer_cache(server: "WebServer") -> None:
             return
         t0 = time.perf_counter()
         async for sessions, _slug_map in build_pngt_session_list(
-                server.m_session_dir, server.m_logger, server.m_ver_str):
+                server.m_session_dir, server.m_logger, server.m_ver_str, server.m_stats):
             _sessions_cache = sessions
             _by_slug = {e.slug: e for e in sessions}
             _cache_ready.set()  # unblocks waiting requests after the first file
@@ -404,6 +405,8 @@ async def rebuild_lap_analyzer_cache(server: "WebServer") -> None:
             "Lap-analyzer cache: loaded %d sessions in %.2fs",
             len(_sessions_cache), time.perf_counter() - t0,
         )
+        if is_startup:
+            log_parse_times(server.m_logger, "Lap-analyzer cache", server.m_stats, CACHE_FILE)
     except Exception:  # pylint: disable=broad-exception-caught
         server.m_logger.exception("Lap-analyzer cache: error building cache")
     finally:

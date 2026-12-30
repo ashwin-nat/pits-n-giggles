@@ -25,7 +25,7 @@
 import math
 from collections import deque
 from dataclasses import dataclass, field
-from typing import ClassVar
+from typing import ClassVar, Optional
 
 from .base import Stat
 
@@ -165,3 +165,26 @@ class LatencyStat(Stat):
             "ewma_ns": ewma_val,
             "tail_ratio": tail_ratio,
         }
+
+
+@dataclass(slots=True)
+class LabelledLatencyStat(LatencyStat):
+    """LatencyStat that also keeps the label of its slowest sample, such as a file name.
+
+    Tracks, besides what LatencyStat does:
+        - `max_label`: label given with the `max` sample. None if it had none, or if every sample was 0.
+    """
+
+    max_label: Optional[str] = None
+
+    def observe_packet(self, sender_ts_ns: int, recv_ts_ns: int, label: Optional[str] = None) -> None:
+        """Observe one timing sample, optionally labelled."""
+        previous_max = self.max
+        # Not super(): its no-argument form fails in a slots dataclass before Python 3.14
+        LatencyStat.observe_packet(self, sender_ts_ns, recv_ts_ns)
+        if self.max > previous_max:
+            self.max_label = label
+
+    def to_dict(self) -> dict:
+        """Serialize as LatencyStat does, plus `max_label`."""
+        return {**LatencyStat.to_dict(self), "max_label": self.max_label}

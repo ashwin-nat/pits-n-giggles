@@ -29,7 +29,7 @@ import time
 
 from .base import Stat
 from .frame_render import FrameTimingStat
-from .latency import LatencyStat
+from .latency import LabelledLatencyStat, LatencyStat
 from .packet import PacketStat
 from .present_smoothness import PresentSmoothnessStat
 
@@ -47,6 +47,7 @@ class EventCounter:
         - track_event()
         - track_packet()
         - track_packet_latency()
+        - track_labelled_latency()
         - track_frame_render()
         - track_present()
     """
@@ -109,6 +110,26 @@ class EventCounter:
             bucket[subcategory] = stat
 
         stat.observe_packet(send_ts_ns, recv_ts_ns)
+
+    def track_labelled_latency(self, category: str, subcategory: str, start_ns: int, end_ns: int,
+                               label: str) -> None:
+        """Record a duration under `category/subcategory`, keeping the label of the longest one.
+
+        Args:
+            category: Top-level group name.
+            subcategory: Nested stat name.
+            start_ns: Start timestamp in nanoseconds.
+            end_ns: End timestamp in nanoseconds, from the same clock.
+            label: What was timed, such as a file name.
+        """
+        bucket = self._stats[category]
+
+        stat = bucket.get(subcategory)
+        if stat is None:
+            stat = LabelledLatencyStat()
+            bucket[subcategory] = stat
+
+        stat.observe_packet(start_ns, end_ns, label)
 
     def track_frame_render(self, category: str, subcategory: str, now_ns: int,
                            fps: int) -> None:

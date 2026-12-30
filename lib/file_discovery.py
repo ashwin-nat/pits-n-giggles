@@ -58,6 +58,8 @@ from typing import (Any, AsyncIterator, Callable, Dict, Generic, List,
 
 import msgspec
 
+from lib.event_counter import EventCounter
+
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
 # Cache entries are tagged with the app version that produced them. Any version
@@ -65,14 +67,17 @@ import msgspec
 # detect that the *parsing logic*, not the file, changed, and a manually-maintained
 # schema counter is too easy to forget bumping. Same reasoning as session_discovery.py.
 _APP_VERSION_KEY = '__app_version__'
+# EventCounter categories parse_in_thread() records, each by cache filename
+PARSE_TIME_STATS = '__FILE_PARSE__'
+WAIT_TIME_STATS = '__FILE_WAIT__'
 
 T = TypeVar('T')
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
 class SkipFile(Exception):
-    """Raised by a handler's `parse` for a file that is valid but not one it lists (e.g. a container
-    without the section it indexes). Skipped quietly, unlike a parse failure, and not cached."""
+    """Raised by a handler's `parse` for a file it doesn't list and that needs no error logged, e.g. a container
+    without the section it indexes. Skipped quietly, unlike a parse failure, and not cached."""
 
 @dataclass(frozen=True)
 class DiscoveryConfig(Generic[T]):
@@ -152,6 +157,47 @@ def _save_cache(cache_path: Path, cache: Dict[str, Any], app_version: str) -> No
         f.write(gzip.compress(msgspec.json.encode({**cache, _APP_VERSION_KEY: app_version})))
 
 
+async def parse_in_thread(
+    stats: EventCounter,
+    cache_filename: str,
+    label: str,
+    parse: Callable[[Path], Any],
+    full_path: Path,
+) -> Any:
+    """Run `parse(full_path)` in a worker thread and return its result, recording how long it took in `stats`.
+
+    Each category is keyed by `cache_filename` and names its slowest file by `label`:
+        - PARSE_TIME_STATS: from the parse starting in its thread to it ending.
+        - WAIT_TIME_STATS: waiting for a free thread, and for the event loop to take the result.
+
+    A parse that raises records nothing.
+    """
+    def _timed() -> Tuple[Any, int, int]:
+        start_ns = time.perf_counter_ns()
+        parsed = parse(full_path)
+        return parsed, start_ns, time.perf_counter_ns()
+
+    submit_ns = time.perf_counter_ns()
+    parsed, start_ns, end_ns = await asyncio.to_thread(_timed)
+    wait_ns = (start_ns - submit_ns) + (time.perf_counter_ns() - end_ns)
+
+    stats.track_labelled_latency(PARSE_TIME_STATS, cache_filename, start_ns, end_ns, label)
+    stats.track_labelled_latency(WAIT_TIME_STATS, cache_filename, 0, wait_ns, label)
+    return parsed
+
+
+def log_parse_times(logger: logging.Logger, name: str, stats: EventCounter, cache_filename: str) -> None:
+    """Log one line with the process and wait times parse_in_thread() has recorded in `stats` for `cache_filename`.
+    Logs nothing if no file was parsed."""
+    times = stats.get_stats()
+    if cache_filename not in times.get(PARSE_TIME_STATS, {}):
+        return
+    parse, wait = times[PARSE_TIME_STATS][cache_filename], times[WAIT_TIME_STATS][cache_filename]
+    logger.info("%s: parsed %d files, process avg %.0f / max %.0f ms, wait avg %.0f / max %.0f ms, slowest %s",
+                name, parse["count"], parse["avg_ns"] / 1e6, parse["max_ns"] / 1e6,
+                wait["avg_ns"] / 1e6, wait["max_ns"] / 1e6, Path(parse["max_label"]).name)
+
+
 async def _parse_one(
     file_idx: int,
     total: int,
@@ -161,6 +207,7 @@ async def _parse_one(
     cache: Dict[str, Any],
     sem: asyncio.Semaphore,
     config: DiscoveryConfig[T],
+    stats: EventCounter,
 ) -> Tuple[Path, Optional[T]]:
     """Return (rel_path, entry), using the mtime cache to skip unchanged files.
     `entry` is None if the file could not be parsed -- logged and skipped rather than
@@ -185,9 +232,7 @@ async def _parse_one(
                 return rel_path, previous_entry
 
         try:
-            start = time.perf_counter()
-            parsed = await asyncio.to_thread(config.parse, full_path)
-            logger.debug("[%d/%d] done in %.2fs - %s", file_idx, total, time.perf_counter() - start, rel_path)
+            parsed = await parse_in_thread(stats, config.cache_filename, cache_key, config.parse, full_path)
             entry = config.make_entry(cache_key, parsed, previous_entry)
             cache[cache_key] = {'mtime': mtime, 'data': config.to_cache_dict(entry)}
             return rel_path, entry
@@ -297,6 +342,7 @@ async def discover_all(
     logger: logging.Logger,
     app_version: str,
     handlers: List[DiscoveryConfig],
+    stats: EventCounter,
 ) -> AsyncIterator[Tuple[DiscoveryConfig, List[Any]]]:
     """Async generator: walks `session_dir` once, dispatches each file to whichever
     registered handler's glob matches it, and yields (handler, entries) every time
@@ -308,6 +354,8 @@ async def discover_all(
     unrelated) and is invalidated independently on an app-version mismatch. A file
     matching no registered glob is ignored; a file matching more than one is a
     misconfiguration, logged and resolved to the first match.
+
+    Parse times go into `stats`; see parse_in_thread().
     """
     if not session_dir.exists():
         return
@@ -321,7 +369,7 @@ async def discover_all(
 
     async def _tagged(config: DiscoveryConfig, file_idx: int, total: int, rel: Path, state: _HandlerState):
         rel_path, entry = await _parse_one(
-            file_idx, total, rel, session_dir / rel, logger, state.cache, state.sem, config)
+            file_idx, total, rel, session_dir / rel, logger, state.cache, state.sem, config, stats)
         return config, rel_path, entry
 
     tasks = []

@@ -46,11 +46,12 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional
 from quart import send_file, url_for
 from watchfiles import awatch
 
-from lib.file_discovery import watch_filter
+from lib.file_discovery import log_parse_times, watch_filter
 from lib.pngt import PngtError
 
-from .session_discovery import (build_session_list, formula_group_key,
-                                is_container, read_container_session_data)
+from .session_discovery import (CACHE_FILE, build_session_list,
+                                formula_group_key, is_container,
+                                read_container_session_data)
 
 if TYPE_CHECKING:
     from .web_server import WebServer
@@ -282,8 +283,9 @@ def define_save_viewer_routes(server: "WebServer") -> None:
         }), HTTPStatus.OK
 
 
-async def rebuild_session_cache(server: "WebServer") -> None:
-    """Rebuild session cache from disk, publishing partial results after each batch."""
+async def rebuild_session_cache(server: "WebServer", is_startup: bool = False) -> None:
+    """Rebuild session cache from disk, publishing partial results after each batch. The startup scan also logs
+    its parse times."""
     global _sessions_cache, _slug_map  # pylint: disable=global-statement
     try:
         server.m_logger.debug("Session cache: scanning %s", server.m_session_dir)
@@ -291,7 +293,8 @@ async def rebuild_session_cache(server: "WebServer") -> None:
             server.m_logger.warning("Session directory does not exist: %s", server.m_session_dir)
             return
         t0 = time.perf_counter()
-        async for sessions, slug_map in build_session_list(server.m_session_dir, server.m_logger, server.m_ver_str):
+        async for sessions, slug_map in build_session_list(
+                server.m_session_dir, server.m_logger, server.m_ver_str, server.m_stats):
             _sessions_cache = sessions
             _slug_map = slug_map
             _cache_ready.set()  # unblocks waiting requests after the first batch
@@ -299,6 +302,8 @@ async def rebuild_session_cache(server: "WebServer") -> None:
             "Session cache: loaded %d sessions in %.2fs",
             len(_sessions_cache), time.perf_counter() - t0,
         )
+        if is_startup:
+            log_parse_times(server.m_logger, "Session cache", server.m_stats, CACHE_FILE)
     except Exception:  # pylint: disable=broad-exception-caught
         server.m_logger.exception("Session cache: error building cache")
     finally:

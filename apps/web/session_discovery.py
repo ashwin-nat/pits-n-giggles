@@ -24,7 +24,6 @@
 
 import asyncio
 import gzip
-import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
@@ -34,8 +33,10 @@ import msgspec
 from async_lru import alru_cache
 
 import lib.race_analyzer as RaceAnalyzer
+from lib.event_counter import EventCounter
 from lib.f1_types import (F1Utils, PacketSessionData, SessionType23,
                           SessionType24)
+from lib.file_discovery import parse_in_thread
 from lib.logger import PngLogger
 from lib.pngt import PngtError, SectionNotPresentError, read_session_data
 
@@ -342,10 +343,9 @@ def _build_player_race_result(
     return result
 
 
-def _parse_session_metadata(path: Path, logger: PngLogger) -> Optional[Dict[str, Any]]:
+def _parse_session_metadata(path: Path) -> Optional[Dict[str, Any]]:
     """Load a session JSON and extract session-info plus player lap stats. None if the file holds no
     session data."""
-    logger.debug("_parse_session_metadata: reading %s (%.1f MB)", path.name, path.stat().st_size / 1_048_576)
     data = read_container_session_data(path) if is_container(path) else msgspec.json.decode(path.read_bytes())
     if data is None:
         return None
@@ -427,6 +427,7 @@ async def _parse_one(
     logger: PngLogger,
     cache: Dict[str, Any],
     sem: asyncio.Semaphore,
+    stats: EventCounter,
 ) -> Tuple[Path, Any]:
     """Return (rel_path, session_info | None | Exception), using the mtime cache to skip unchanged files.
     None means the file holds no session data, or is a container this build can't read.
@@ -446,9 +447,7 @@ async def _parse_one(
             return rel_path, cached['data']
 
         try:
-            start = time.perf_counter()
-            parsed = await asyncio.to_thread(_parse_session_metadata, full_path, logger)
-            logger.debug("[%d/%d] done in %.2fs - %s", file_idx, total, time.perf_counter() - start, rel_path)
+            parsed = await parse_in_thread(stats, CACHE_FILE, cache_key, _parse_session_metadata, full_path)
             cache[cache_key] = {'mtime': mtime, 'data': parsed}
             return rel_path, parsed
         except PngtError as exc:
@@ -550,13 +549,15 @@ async def build_session_list(
     session_dir: Path,
     logger: PngLogger,
     app_version: str,
+    stats: EventCounter,
 ) -> AsyncIterator[Tuple[List[Dict[str, Any]], Dict[str, str]]]:
     """Async generator: yields (sessions, slug_map) after each batch of _PARSE_CONCURRENCY files.
 
     Files are processed newest-first so the most recent sessions are available
     after the very first yield. Metadata is cached on disk keyed by file mtime,
     so only new or modified files are parsed on subsequent runs. The whole cache
-    is discarded if `app_version` doesn't match what's stored on disk.
+    is discarded if `app_version` doesn't match what's stored on disk. Parse times go
+    into `stats`; see parse_in_thread().
     """
     if not session_dir.exists():
         return
@@ -586,7 +587,7 @@ async def build_session_list(
 
     sem = asyncio.Semaphore(_PARSE_CONCURRENCY)
     tasks = [
-        asyncio.create_task(_parse_one(i + 1, total, rel, session_dir / rel, logger, cache, sem))
+        asyncio.create_task(_parse_one(i + 1, total, rel, session_dir / rel, logger, cache, sem, stats))
         for i, rel in enumerate(json_files)
     ]
 
