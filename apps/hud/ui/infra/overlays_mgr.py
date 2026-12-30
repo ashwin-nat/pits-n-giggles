@@ -92,6 +92,8 @@ class OverlaysMgr:
         self._session_uid: Optional[int] = None
         self._dealer = dealer
         self._ref_tracker = ReferenceTracker()
+        # Held from a mode change until its events are sent, so the overlay gets them in seq order
+        self._ref_mode_lock = threading.Lock()
         self.wdt = WatchDogTimerSync(
             status_callback=self._wdt_status_callback,
             timeout=settings.Display.wdt_timeout,
@@ -184,7 +186,11 @@ class OverlaysMgr:
             self.window_manager.emit_event('stream_overlay_update', data)
 
     def reference_laps_update(self, data: Dict[str, Any]):
-        """Handle the reference laps update: fetch the reference lap again if it is no longer the best one"""
+        """Handle the reference laps update: fetch the reference lap again if it is no longer the best one, or is for
+        a car no longer followed"""
+        with self._ref_mode_lock:
+            if fetch := self._ref_tracker.follow_car(data["ref-driver-index"]):
+                self._start_reference_mode(fetch)
         if fetch := self._ref_tracker.check_laps(data):
             self.logger.silent("Input overlay reference lap (%s) is now %s (seq %d)", fetch.mode, fetch.lap, fetch.seq)
             self._start_reference_fetch(fetch)
@@ -302,7 +308,8 @@ class OverlaysMgr:
         Runs on the dealer thread, so the fetch gets its own thread: request() must not block it. A result
         from an older press is dropped by its seq, so overlapping fetches are harmless.
         """
-        self._start_reference_mode(self._ref_tracker.next_mode())
+        with self._ref_mode_lock:
+            self._start_reference_mode(self._ref_tracker.next_mode())
 
     def set_overlays_layout(self, layout: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         """Apply overlays layout to specified overlays
@@ -373,7 +380,7 @@ class OverlaysMgr:
         return self.window_manager.request(overlay_id, "get_window_stats", timeout_ms=timeout_ms)
 
     def _start_reference_mode(self, fetch: ReferenceFetch):
-        """Show the new mode in the input overlay, and fetch its lap unless it is off."""
+        """Show the new mode in the input overlay, and fetch its lap unless it is off. Call with _ref_mode_lock held."""
         self.logger.silent("Input overlay reference mode -> %s (seq %d)", fetch.mode, fetch.seq)
         self.window_manager.unicast_event(
             OverlayId.INPUT_TELEMETRY,
@@ -457,12 +464,13 @@ class OverlaysMgr:
         # With the overlay disabled, any other mode would keep fetching laps that nothing shows
         mode = self.window_manager.settings.HUD.input_overlay_default_reference \
             if OverlayId.INPUT_TELEMETRY in self.window_manager.overlays else ReferenceMode.OFF
-        fetch = self._ref_tracker.reset(is_tt, mode)
-        self.window_manager.unicast_event(OverlayId.INPUT_TELEMETRY, "session_reset", {"seq": fetch.seq},
-                                          high_prio=True)
-        # The reset leaves the overlay in off, without the "Reference off" tag a press shows
-        if fetch.mode != ReferenceMode.OFF:
-            self._start_reference_mode(fetch)
+        with self._ref_mode_lock:
+            fetch = self._ref_tracker.reset(is_tt, mode)
+            self.window_manager.unicast_event(OverlayId.INPUT_TELEMETRY, "session_reset", {"seq": fetch.seq},
+                                              high_prio=True)
+            # The reset leaves the overlay in off, without the "Reference off" tag a press shows
+            if fetch.mode != ReferenceMode.OFF:
+                self._start_reference_mode(fetch)
 
     def _handle_in_menu_status(self, data: Dict[str, Any]):
         """Hide overlays when backend reports in-menu state; restore when session resumes."""

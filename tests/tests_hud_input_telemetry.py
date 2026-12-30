@@ -20,7 +20,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Input telemetry overlay: freshness gate, the extra fields it reads from the data stream, and the reference lap
+"""Input telemetry overlay: trace speed and pause, the extra fields it reads from the data stream, and the reference lap
 ghost and look-ahead helpers."""
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
@@ -36,8 +36,9 @@ import pytest
 from apps.hud.common import format_delta, is_safety_car
 from apps.hud.ui.hf_types import InputTelemetryData
 from apps.hud.ui.overlays.base.overlay_ctx import OverlayCtx
+from apps.hud.ui.overlays.input_telemetry import input_telemetry
 from apps.hud.ui.overlays.input_telemetry.input_telemetry import (InputTelemetryOverlay, _delta_display,
-                                                                  _is_new_sample)
+                                                                  _is_new_frame)
 from apps.hud.ui.overlays.input_telemetry.reference import (ahead_index, build_reference, delta_ms,
                                                             failure_tag, ghost_at, mode_tag)
 from lib.config import OverlayPosition, PngSettings, ReferenceMode
@@ -47,18 +48,18 @@ pytestmark = allure.feature("Input telemetry overlay")
 # -------------------------------------- TESTS -------------------------------------------------------------------------
 
 @allure.story("Freshness gate")
-@allure.title("prev={prev}, curr={curr} -> new sample: {expected}")
+@allure.title("prev={prev}, curr={curr} -> new frame: {expected}")
 @pytest.mark.parametrize("prev, curr, expected", [
     (None, 10, True),    # first packet
-    (10, 10, False),     # repeat of the last packet (game paused)
+    (10, 10, False),     # repeat of the last packet (slow feed or paused game)
     (10, 11, True),      # normal progress
     (10, 5, True),       # flashback: frame ids go backwards
     (10, None, True),    # no id available: never freeze the trace
     (None, None, True),
 ])
-def test_is_new_sample(prev: Optional[int], curr: Optional[int], expected: bool):
-    """Only a repeat of the previous frame id is dropped; everything else is drawn."""
-    assert _is_new_sample(prev, curr) is expected
+def test_is_new_frame(prev: Optional[int], curr: Optional[int], expected: bool):
+    """Only a repeat of the previous frame id is not new."""
+    assert _is_new_frame(prev, curr) is expected
 
 
 @allure.story("Stream parsing")
@@ -461,3 +462,45 @@ def test_resize_while_expanded(overlay: InputTelemetryOverlay):
     assert overlay.root.width() == 675
     assert overlay.root.x() + overlay.root.width() / 2 == pytest.approx(centre, abs=1)
     assert _saved(overlay) == (overlay.root.x(), overlay.root.y())
+
+
+# -------------------------------------- TRACE SPEED -------------------------------------------------------------------
+
+_TICKS_PER_SEC = 64     # a power of two, so the fake clock adds up exactly
+
+def _count_samples(overlay: InputTelemetryOverlay, monkeypatch: pytest.MonkeyPatch, frame_ids: list) -> int:
+    """Render one tick per frame id on a fake clock, and return how many samples were added to the trace."""
+    samples = []
+    clock = iter(100 + tick / _TICKS_PER_SEC for tick in range(len(frame_ids)))
+    feed = iter(InputTelemetryData(throttle=50, brake=0, steering=0, rev_pct=0, frame_id=frame_id, lap_distance=None,
+                                   lap_distance_raw=None, curr_lap_ms=None, in_pit_lane=False)
+                for frame_id in frame_ids)
+    monkeypatch.setattr(input_telemetry, "perf_counter", lambda: next(clock))
+    monkeypatch.setattr(overlay, "get_latest_hf_data", lambda _cls: next(feed))
+    monkeypatch.setattr(overlay, "invoke_qml_method", lambda method, *args: samples.append(method))
+    for _ in frame_ids:
+        overlay.render_frame()
+    return samples.count("updateTelemetry")
+
+
+@allure.story("Trace speed")
+@allure.title("A feed that repeats each packet for {ticks_per_packet} ticks still adds a sample every tick")
+@pytest.mark.parametrize("ticks_per_packet", [1, 3, 6])
+def test_slow_feed_keeps_trace_speed(overlay: InputTelemetryOverlay, monkeypatch: pytest.MonkeyPatch,
+                                     ticks_per_packet: int):
+    """Two seconds of ticks with a new packet every 1, 3 or 6 of them, about 60, 20 and 10 Hz.
+
+    Expected: one sample per tick at every rate, so the trace length setting holds in seconds."""
+    frame_ids = [tick // ticks_per_packet for tick in range(2 * _TICKS_PER_SEC)]
+    assert _count_samples(overlay, monkeypatch, frame_ids) == len(frame_ids)
+
+
+@allure.story("Trace speed")
+@allure.title("A paused game freezes the trace after 250 ms, and it goes on when resumed")
+def test_pause_freezes_trace(overlay: InputTelemetryOverlay, monkeypatch: pytest.MonkeyPatch):
+    """Ten new packets, two seconds of the last one repeated, then ten new packets.
+
+    Expected: every new packet is a sample, plus only the repeats in the first 250 ms of the pause."""
+    frame_ids = [*range(10), *[9] * (2 * _TICKS_PER_SEC), *range(10, 20)]
+    repeats = _TICKS_PER_SEC // 4 - 1
+    assert _count_samples(overlay, monkeypatch, frame_ids) == 10 + repeats + 10

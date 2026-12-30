@@ -122,8 +122,9 @@ def _request(state: SessionState, mode: Any) -> RequestResult:
 
 
 def _payload(state: SessionState) -> Dict[str, Optional[Dict[str, int]]]:
-    """The reference-laps-update message."""
-    return ReferenceLapsData(state).toJSON()
+    """The laps in the reference-laps-update message."""
+    message = ReferenceLapsData(state).toJSON()
+    return {mode: message[mode] for mode in ("pb", "sb")}
 
 
 def _check_error(result: RequestResult, expected: RequestError) -> None:
@@ -483,18 +484,39 @@ async def test_reference_laps_payload_schema(
     recorded and named as the best lap.
 
     Expected: "pb" and "sb" are always there. They are null at first, then an object with exactly driver-index,
-    lap-number and lap-time-ms, all integers."""
-    with allure.step("Before any lap: both are null"):
-        assert _payload(state) == {"pb": None, "sb": None}
+    lap-number and lap-time-ms, all integers. "ref-driver-index" is always there too: null, then the player's index."""
+    with allure.step("Before any lap: all are null"):
+        assert ReferenceLapsData(state).toJSON() == {"ref-driver-index": None, "pb": None, "sb": None}
 
     await _recorded_player_lap(player_car, session)
 
     with allure.step("After the lap: both name it"):
-        laps = _payload(state)
-        assert laps.keys() == {"pb", "sb"}
-        for lap in laps.values():
+        message = ReferenceLapsData(state).toJSON()
+        assert message.keys() == {"ref-driver-index", "pb", "sb"}
+        assert type(message["ref-driver-index"]) is int and message["ref-driver-index"] == 0
+        for lap in (message["pb"], message["sb"]):
             assert lap == {"driver-index": 0, "lap-number": 1, "lap-time-ms": PLAYER_LAP_MS}
             assert all(type(value) is int for value in lap.values())
+
+
+@allure.story("Reference laps update")
+@pytest.mark.parametrize("session", [FP, QUALI, RACE])
+@title("Spectating another car names it, and withdraws the personal best if it has none")
+async def test_spectated_car_in_payload(
+        player_car: PlayerCar, state: SessionState, session: SessionType24) -> None:
+    """Built sequence. The player's lap 1 is recorded as the best lap, then SESSION says car 1 is being spectated. Car 1
+    has no best lap.
+
+    Expected: "ref-driver-index" moves from 0 to 1 and "pb" to null. "sb" stays on the player's lap."""
+    await _recorded_player_lap(player_car, session)
+    player_lap = {"driver-index": 0, "lap-number": 1, "lap-time-ms": PLAYER_LAP_MS}
+    assert ReferenceLapsData(state).toJSON() == {"ref-driver-index": 0, "pb": player_lap, "sb": player_lap}
+
+    with allure.step("Spectate car 1"):
+        await player_car.manager.inject(player_car.packets.session(
+            session_uid=UID, session_type=session.name, track=player_car.track, total_laps=5,
+            track_length=LAP_TRACK_LENGTHS[player_car.track], is_spectating=True, spectator_car_index=1))
+        assert ReferenceLapsData(state).toJSON() == {"ref-driver-index": 1, "pb": None, "sb": player_lap}
 
 
 @allure.story("Reference laps update")

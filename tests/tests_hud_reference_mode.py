@@ -24,6 +24,7 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 import allure
@@ -47,9 +48,9 @@ NO_REPLY = {"status": "error", "reason": "timeout"}
 
 # -------------------------------------- HELPERS -----------------------------------------------------------------------
 
-def _laps(sb: Optional[Dict[str, int]], pb: Optional[Dict[str, int]] = None) -> Dict[str, Optional[Dict[str, int]]]:
+def _laps(sb: Optional[Dict[str, int]], pb: Optional[Dict[str, int]] = None, ref_index: int = 0) -> Dict[str, Any]:
     """A reference-laps-update message."""
-    return {"pb": pb, "sb": sb}
+    return {"ref-driver-index": ref_index, "pb": pb, "sb": sb}
 
 def _reply(lap: Dict[str, int]) -> Dict[str, Any]:
     """A successful reference-lap-request reply."""
@@ -102,6 +103,9 @@ def _mgr(monkeypatch: pytest.MonkeyPatch) -> overlays_mgr.OverlaysMgr:
     mgr.fetched = []
     monkeypatch.setattr(mgr, "_start_reference_fetch", lambda fetch: mgr.fetched.append(fetch.mode.value))
     return mgr
+
+def _change_session(mgr: overlays_mgr.OverlaysMgr) -> None:
+    mgr._handle_session_change({"session-uid": 1, "event-type": "Race"})  # pylint: disable=protected-access
 
 def _start_session(mgr: overlays_mgr.OverlaysMgr, uid: int) -> List[Tuple[str, Dict[str, Any]]]:
     """Start a session, and return the events the input overlay gets for it."""
@@ -382,3 +386,68 @@ def test_reply_after_a_change_is_dropped(change: str):
 
     with allure.step("The new reply arrives: shown"):
         assert tracker.finish(new_fetch, _reply(VERSTAPPEN))
+
+
+@allure.story("Followed car")
+@allure.title("Spectating another car in PB clears the old car's lap and fetches the new one's")
+@pytest.mark.parametrize("new_lap", [None, NORRIS], ids=["no lap yet", "has a lap"])
+def test_followed_car_change_in_pb(mgr: overlays_mgr.OverlaysMgr, new_lap: Optional[Dict[str, int]]):
+    """PB is selected and shows the player's lap. The updates then name car 1 as the followed car, with and without a
+    best lap of its own.
+
+    Expected: PB starts again once, with a new seq, so the overlay clears the player's lap. A failed reply then reaches
+    the overlay instead of the player's lap staying up."""
+    mgr.window_manager.default = "pb"
+    _start_session(mgr, uid=1)
+    tracker = mgr._ref_tracker  # pylint: disable=protected-access
+    assert tracker.finish(ReferenceFetch(ReferenceMode.PB, 1), _reply(PLAYER))
+    mgr.reference_laps_update(_laps(PLAYER, pb=PLAYER))
+    mgr.window_manager.events.clear()
+    mgr.fetched.clear()
+
+    with allure.step("Two updates for car 1: PB starts again once"):
+        for _ in range(2):
+            mgr.reference_laps_update(_laps(PLAYER, pb=new_lap, ref_index=1))
+        assert mgr.window_manager.events == [("set_reference_mode", {"mode": "pb", "seq": 2})]
+        assert mgr.fetched == ["pb"]
+
+    with allure.step("A late reply for the player's lap is dropped, and an error for car 1 is shown"):
+        assert not tracker.finish(ReferenceFetch(ReferenceMode.PB, 1), _reply(PLAYER))
+        assert tracker.finish(ReferenceFetch(ReferenceMode.PB, 2), LAP_ERROR)
+
+
+@allure.story("Followed car")
+@allure.title("Spectating another car leaves the session best alone")
+def test_followed_car_change_in_sb():
+    """Norris's session best is shown when the followed car changes, and then the update names no car.
+
+    Expected: nothing is fetched, as the session best doesn't depend on the followed car."""
+    tracker = _showing(NORRIS)
+
+    for ref_index in (0, 1, None):
+        with allure.step(f"Followed car: {ref_index}"):
+            assert tracker.follow_car(ref_index) is None
+            assert tracker.check_laps(_laps(NORRIS)) is None
+
+
+@allure.story("Event order")
+@allure.title("A new session during a button press reaches the overlay after it")
+def test_press_and_new_session_keep_their_order(mgr: overlays_mgr.OverlaysMgr, monkeypatch: pytest.MonkeyPatch):
+    """The button is pressed, and a new session starts on another thread just before the press's event is sent.
+
+    Expected: the session change waits, so the overlay gets the events in seq order and ends up reset."""
+    session = threading.Thread(target=_change_session, args=(mgr,))
+    send = mgr.window_manager.unicast_event
+
+    def _send_with_session_change(overlay_id: OverlayId, event: str, data: Dict[str, Any], high_prio: bool = False):
+        if event == "set_reference_mode":
+            session.start()
+            session.join(timeout=0.2)   # without the lock, the session's event gets in here
+        send(overlay_id, event, data, high_prio)
+
+    monkeypatch.setattr(mgr.window_manager, "unicast_event", _send_with_session_change)
+
+    mgr.cycle_input_reference()
+    session.join(timeout=5)
+
+    assert mgr.window_manager.events == [("set_reference_mode", {"mode": "pb", "seq": 1}), ("session_reset", {"seq": 2})]

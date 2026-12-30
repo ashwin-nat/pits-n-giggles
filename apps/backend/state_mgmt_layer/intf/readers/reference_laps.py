@@ -42,18 +42,22 @@ class ReferenceLapsData(BaseAPI):
             session_state (SessionState): Handle to the session state data structure
         """
 
+        self.m_ref_index = session_state.ref_index
         self.m_laps = {
             mode.value: self._getLap(session_state, mode) for mode in (ReferenceMode.PB, ReferenceMode.SB)
         }
 
     def toJSON(self) -> Dict[str, Any]:
-        """Get the lap per mode. A mode with no recorded best lap is None
+        """Get the lap per mode, and the index of the car that PB is for. A mode with no recorded best lap is None
 
         Returns:
             Dict[str, Any]: JSON response.
         """
 
-        return self.m_laps
+        return {
+            "ref-driver-index": self.m_ref_index,
+            **self.m_laps
+        }
 
     def _getLap(self, session_state: SessionState, mode: ReferenceMode) -> Optional[Dict[str, int]]:
         """The lap for one mode, or None if there is no recorded one."""

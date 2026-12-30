@@ -29,7 +29,8 @@ thread that fetches the lap from the backend (`reference-lap-request` over the d
 that runs the action must not block. Every press and session change bumps a sequence number,
 and a reply to an older one is dropped.
 `reference-laps-update` says which laps are the best ones now. When the selected one changes, the lap is fetched again,
-and the old one stays on screen until the new one arrives. `ReferenceTracker` holds this state, without Qt.
+and the old one stays on screen until the new one arrives. It also names the followed car: when that changes in
+PB mode, as when spectating another car, the old lap is cleared and the new car's is fetched. `ReferenceTracker` holds this state, without Qt.
 The mode and the lap are sent to the input overlay as unicast events.
 
 ---

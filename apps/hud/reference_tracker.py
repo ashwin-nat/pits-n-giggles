@@ -49,8 +49,8 @@ class ReferenceFetch:
 class ReferenceTracker:
     """The reference mode and the lap shown for it. Thread safe.
 
-    Start a fetch for what next_mode() and reset() (unless the mode is off) and check_laps() return, and give its
-    reply to finish(). The seq changes with the mode or session, so a reply to an older fetch can be told apart.
+    Start a fetch for what next_mode() and reset() (unless the mode is off), follow_car() and check_laps() return, and
+    give its reply to finish(). The seq changes with the mode or session, so a reply to an older fetch can be told apart.
     """
 
     def __init__(self) -> None:
@@ -59,6 +59,7 @@ class ReferenceTracker:
         self._mode = ReferenceMode.OFF
         self._seq = 0
         self._is_tt = False
+        self._ref_index: Optional[int] = None  # the car PB is for, None until an update names it
         self._lap: Optional[Dict[str, int]] = None  # the last one received, or found incomplete
         self._is_lap_shown = False
         self._is_fetching = False
@@ -73,10 +74,24 @@ class ReferenceTracker:
         """New session: start in mode. Time Trial has no PB mode, so PB starts in SB there."""
         with self._lock:
             self._is_tt = is_tt
+            self._ref_index = None
             self._start_mode(ReferenceMode.SB if is_tt and mode == ReferenceMode.PB else mode)
             return ReferenceFetch(self._mode, self._seq)
 
-    def check_laps(self, laps: Dict[str, Optional[Dict[str, int]]]) -> Optional[ReferenceFetch]:
+    def follow_car(self, ref_index: Optional[int]) -> Optional[ReferenceFetch]:
+        """The car that PB is for, from a reference-laps-update message. If it changed while PB is selected, starts the
+        mode again, as the lap shown is another car's, and returns the fetch to start."""
+        with self._lock:
+            if ref_index is None or ref_index == self._ref_index:
+                return None
+            is_first = self._ref_index is None
+            self._ref_index = ref_index
+            if is_first or self._mode != ReferenceMode.PB:
+                return None
+            self._start_mode(self._mode)
+            return ReferenceFetch(self._mode, self._seq)
+
+    def check_laps(self, laps: Dict[str, Any]) -> Optional[ReferenceFetch]:
         """Compare a reference-laps-update message with the lap shown. Returns the fetch to start, if any."""
         with self._lock:
             if self._mode == ReferenceMode.OFF or self._is_fetching:

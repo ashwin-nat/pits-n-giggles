@@ -24,6 +24,7 @@
 
 import math
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Dict, List, Optional, Tuple, final
 
 from PySide6.QtCore import QPoint
@@ -47,10 +48,13 @@ _MODE_LABELS = {
     ReferenceMode.SB: "Session best",
 }
 
+# Longer than the gap between packets at the game's lowest send rate (10 Hz)
+_PAUSE_AFTER_SEC = 0.25
+
 # -------------------------------------- HELPERS -----------------------------------------------------------------------
 
-def _is_new_sample(prev: Optional[int], curr: Optional[int]) -> bool:
-    """True when `curr` is a telemetry frame not yet drawn. A missing id always counts as new.
+def _is_new_frame(prev: Optional[int], curr: Optional[int]) -> bool:
+    """True when `curr` is not the telemetry frame last seen. A missing id always counts as new.
 
     Uses `!=`, not `>`, because a flashback sends frame ids backwards.
     """
@@ -84,6 +88,7 @@ class InputTelemetryOverlay(BaseOverlay):
         settings = ctx.settings
         self._fps = 1000 // settings.Display.realtime_overlay_update_interval_ms
         self._last_frame_id: Optional[int] = None
+        self._last_new_frame_sec = 0.0
         self._ref_mode = ReferenceMode.OFF
         self._ref_seq = 0
         self._expanded = False  # window has room for the tag header, look-ahead strip and delta
@@ -127,10 +132,13 @@ class InputTelemetryOverlay(BaseOverlay):
         if not data:
             return
 
-        # Paused game keeps re-sending the last packet; don't add flat samples
-        if not _is_new_sample(self._last_frame_id, data.frame_id):
+        # The trace is one sample per tick, so a slow feed's packets are repeated. Only a paused game stops it
+        now = perf_counter()
+        if _is_new_frame(self._last_frame_id, data.frame_id):
+            self._last_frame_id = data.frame_id
+            self._last_new_frame_sec = now
+        elif now - self._last_new_frame_sec >= _PAUSE_AFTER_SEC:
             return
-        self._last_frame_id = data.frame_id
 
         ghost_t, ghost_b, ghost_s = ghost_at(self._reference, data.lap_distance, data.in_pit_lane)
         ahead_idx = ahead_index(self._reference, data.lap_distance, data.in_pit_lane)
