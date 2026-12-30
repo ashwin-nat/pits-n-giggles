@@ -24,6 +24,15 @@ This:
 
 Nothing here is committed anywhere or reviewed - it is a throwaway check you run locally.
 
+### Known game issues
+
+Sometimes the game itself sends impossible data, and a save fails an invariant through no
+fault of the app. Once you've confirmed that from the raw packets, add an entry to
+`KNOWN_GAME_ISSUES` in `lib/save_invariants.py`. It names the session UID, rule, driver index, part
+of the violation text, and what the game got wrong. A matching violation is still logged and
+counted under "Known game issues", but no longer fails the run. Anything else in that
+recording still does.
+
 ## `--base`: did my change actually change anything?
 
 This is for a different question than "does it work" - it's "did my code change what the

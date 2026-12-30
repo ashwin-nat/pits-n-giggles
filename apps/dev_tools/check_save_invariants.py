@@ -45,7 +45,7 @@ import sys
 from pathlib import Path
 from typing import List
 
-from lib.save_invariants import checkSaveFile
+from lib.save_invariants import CheckReport, checkSaveFile
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
 
@@ -69,6 +69,16 @@ def expandPaths(patterns: List[str]) -> List[Path]:
         else:
             paths.update(Path(p) for p in glob.glob(pattern, recursive=True))
     return sorted(paths)
+
+def printKnownIssues(report: CheckReport) -> None:
+    """Print the violations excused by a known game issue, with the reason.
+
+    Args:
+        report (CheckReport): The file's report
+    """
+
+    for violation, issue in report.known_issues:
+        print(f"         [KNOWN GAME ISSUE] {violation} ({issue.reason})")
 
 def main() -> int:
     """Entry point.
@@ -105,6 +115,7 @@ def main() -> int:
         if report.ok:
             if not args.quiet:
                 print(f"[PASS] {path.name}  ({report.summary()})")
+                printKnownIssues(report)
             continue
 
         failed += 1
@@ -114,6 +125,7 @@ def main() -> int:
             print(f"         {violation}")
         if len(report.violations) > len(shown):
             print(f"         ... and {len(report.violations) - len(shown)} more")
+        printKnownIssues(report)
 
     print(f"\n{len(files) - failed}/{len(files)} files passed")
     return 1 if failed else 0

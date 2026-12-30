@@ -42,12 +42,15 @@ Both are skipped for wear rules, on the *declared* fields rather than by sniffin
 zero values - a public driver on lap 1 legitimately has near-zero wear, and a driver
 whose wear got corrupted to zero is exactly the case this exists to catch. Skips are
 counted and reported, since otherwise "all passed" could mean nothing was checked.
+
+A violation caused by bad game data in one recording goes in ``KNOWN_GAME_ISSUES``. It is
+still reported, but does not fail the check.
 """
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from lib.f1_types import SessionType, SessionType23, SessionType24
 
@@ -65,12 +68,14 @@ class Violation:
     Attributes:
         rule (str): Short identifier of the rule that failed
         detail (str): What was actually seen
-        driver (Optional[str]): Driver the failure belongs to, if driver-scoped
+        driver (Optional[str]): Name of the driver the failure belongs to, if driver-scoped
+        driver_index (Optional[int]): Index of that driver
     """
 
     rule: str
     detail: str
     driver: Optional[str] = None
+    driver_index: Optional[int] = None
 
     def __str__(self) -> str:
         """Human readable one-liner.
@@ -79,21 +84,55 @@ class Violation:
             str: The formatted violation
         """
 
-        where = f" [{self.driver}]" if self.driver else ""
+        where = f" [{self.driver}, index {self.driver_index}]" if self.driver else ""
         return f"{self.rule}{where}: {self.detail}"
+
+@dataclass(frozen=True)
+class KnownGameIssue:
+    """A violation caused by bad game data in one recorded session.
+
+    Attributes:
+        session_uid (int): Session the issue was recorded in
+        rule (str): Rule it trips
+        driver_index (Optional[int]): Driver it trips it for, None for a rule that isn't driver-scoped
+        detail (str): Text the violation's detail must contain
+        reason (str): What the game got wrong
+    """
+
+    session_uid: int
+    rule: str
+    driver_index: Optional[int]
+    detail: str
+    reason: str
+
+    def matches(self, session_uid: Optional[int], violation: Violation) -> bool:
+        """Whether this issue explains the given violation.
+
+        Args:
+            session_uid (Optional[int]): UID of the session the violation was found in
+            violation (Violation): The violation
+
+        Returns:
+            bool: True if it does
+        """
+
+        return (self.session_uid == session_uid and self.rule == violation.rule and
+                self.driver_index == violation.driver_index and self.detail in violation.detail)
 
 @dataclass
 class CheckReport:
     """Outcome of checking one save file.
 
     Attributes:
-        violations (List[Violation]): Every invariant failure found
+        violations (List[Violation]): Every invariant failure found, known game issues aside
+        known_issues (List[Tuple[Violation, KnownGameIssue]]): Failures explained by a known game issue
         drivers_checked (int): Drivers that were eligible for wear rules
         drivers_skipped (Dict[str, int]): Count of skipped drivers by reason
         session_type (Optional[str]): Resolved session type, for reporting
     """
 
     violations: List[Violation] = field(default_factory=list)
+    known_issues: List[Tuple[Violation, KnownGameIssue]] = field(default_factory=list)
     drivers_checked: int = 0
     drivers_skipped: Dict[str, int] = field(default_factory=dict)
     session_type: Optional[str] = None
@@ -128,7 +167,20 @@ class CheckReport:
         return (f"session={self.session_type or '?'} "
                 f"wear-checked={self.drivers_checked} "
                 f"skipped={skipped or 'none'} "
+                f"known-issues={len(self.known_issues)} "
                 f"violations={len(self.violations)}")
+
+# -------------------------------------- KNOWN GAME ISSUES -------------------------------------------------------------
+
+KNOWN_GAME_ISSUES: Tuple[KnownGameIssue, ...] = (
+    KnownGameIssue(
+        session_uid=2638324373554781845,    # f1_26_sp_race_monaco_red_flag_ret.f1pcap
+        rule="wear-monotonic",
+        driver_index=13,                    # STROLL
+        detail="-> lap 2 avg=0.000",
+        reason="red flag restart zeroed the wear of a car that kept the same tyre set",
+    ),
+)
 
 # -------------------------------------- HELPER FUNCTIONS --------------------------------------------------------------
 
@@ -189,7 +241,7 @@ def _checkMetadata(save: Dict[str, Any], report: CheckReport) -> Optional[Sessio
         report.session_type = str(session_type)
     return session_type
 
-def _checkStintStructure(name: str, stints: List[Dict[str, Any]], report: CheckReport) -> None:
+def _checkStintStructure(name: str, index: Optional[int], stints: List[Dict[str, Any]], report: CheckReport) -> None:
     """Stints are ordered, non-overlapping and contiguous.
 
     A stalled tyre change completion shows up here: it lands the new stint's start_lap a
@@ -199,9 +251,9 @@ def _checkStintStructure(name: str, stints: List[Dict[str, Any]], report: CheckR
     for stint in stints:
         start, end = stint.get("start-lap"), stint.get("end-lap")
         if start is None:
-            report.violations.append(Violation("stint-bounds", "stint with no start-lap", name))
+            report.violations.append(Violation("stint-bounds", "stint with no start-lap", name, index))
         elif end is not None and end < start:
-            report.violations.append(Violation("stint-bounds", f"end-lap {end} before start-lap {start}", name))
+            report.violations.append(Violation("stint-bounds", f"end-lap {end} before start-lap {start}", name, index))
 
     for prev, curr in zip(stints, stints[1:]):
         prev_end, curr_start = prev.get("end-lap"), curr.get("start-lap")
@@ -210,9 +262,9 @@ def _checkStintStructure(name: str, stints: List[Dict[str, Any]], report: CheckR
         if curr_start != prev_end + 1:
             report.violations.append(Violation(
                 "stint-continuity",
-                f"stint ends at lap {prev_end} but next starts at lap {curr_start}", name))
+                f"stint ends at lap {prev_end} but next starts at lap {curr_start}", name, index))
 
-def _checkStintWear(name: str, stints: List[Dict[str, Any]], report: CheckReport) -> None:
+def _checkStintWear(name: str, index: Optional[int], stints: List[Dict[str, Any]], report: CheckReport) -> None:
     """Wear is present, in range, and never decreases within a stint.
 
     A decrease is physically impossible on a single set, so it means one of the several
@@ -220,17 +272,18 @@ def _checkStintWear(name: str, stints: List[Dict[str, Any]], report: CheckReport
     machinery exists to prevent.
     """
 
-    for index, stint in enumerate(stints):
+    for stint_num, stint in enumerate(stints):
         history = stint.get("tyre-wear-history") or []
         if not history:
-            report.violations.append(Violation("stint-wear-empty", f"stint {index} has no wear history", name))
+            report.violations.append(Violation(
+                "stint-wear-empty", f"stint {stint_num} has no wear history", name, index))
             continue
 
         for entry in history:
             average = entry.get("average")
             if average is None or not 0.0 <= average <= 100.0:
                 report.violations.append(Violation(
-                    "wear-range", f"stint {index} lap {entry.get('lap-number')} average={average!r}", name))
+                    "wear-range", f"stint {stint_num} lap {entry.get('lap-number')} average={average!r}", name, index))
 
         for prev, curr in zip(history, history[1:]):
             prev_avg, curr_avg = prev.get("average"), curr.get("average")
@@ -239,17 +292,17 @@ def _checkStintWear(name: str, stints: List[Dict[str, Any]], report: CheckReport
             if curr_avg < prev_avg:
                 report.violations.append(Violation(
                     "wear-monotonic",
-                    f"stint {index}: lap {prev.get('lap-number')} avg={prev_avg:.3f} -> "
-                    f"lap {curr.get('lap-number')} avg={curr_avg:.3f}", name))
+                    f"stint {stint_num}: lap {prev.get('lap-number')} avg={prev_avg:.3f} -> "
+                    f"lap {curr.get('lap-number')} avg={curr_avg:.3f}", name, index))
 
-def _checkPerLapInfo(name: str, per_lap: List[Dict[str, Any]], report: CheckReport) -> None:
+def _checkPerLapInfo(name: str, index: Optional[int], per_lap: List[Dict[str, Any]], report: CheckReport) -> None:
     """Per-lap entries carry distinct lap numbers."""
 
     seen = set()
     for entry in per_lap:
         lap = entry.get("lap-number")
         if lap in seen:
-            report.violations.append(Violation("lap-duplicate", f"lap {lap} appears more than once", name))
+            report.violations.append(Violation("lap-duplicate", f"lap {lap} appears more than once", name, index))
         seen.add(lap)
 
 def _checkClassification(drivers: List[Dict[str, Any]], report: CheckReport) -> None:
@@ -266,16 +319,31 @@ def _checkClassification(drivers: List[Dict[str, Any]], report: CheckReport) -> 
                     rule, f"{key} {value} shared by {seen[value]!r} and {driver.get('driver-name')!r}"))
             seen[value] = driver.get("driver-name")
 
+def _separateKnownIssues(session_uid: Optional[int], known_issues: Sequence[KnownGameIssue],
+                         report: CheckReport) -> None:
+    """Move the violations explained by a known game issue out of the report's violations."""
+
+    remaining = []
+    for violation in report.violations:
+        issue = next((issue for issue in known_issues if issue.matches(session_uid, violation)), None)
+        if issue:
+            report.known_issues.append((violation, issue))
+        else:
+            remaining.append(violation)
+    report.violations = remaining
+
 # -------------------------------------- PUBLIC API --------------------------------------------------------------------
 
-def checkSaveFile(save: Dict[str, Any]) -> CheckReport:
+def checkSaveFile(save: Dict[str, Any],
+                  known_issues: Sequence[KnownGameIssue] = KNOWN_GAME_ISSUES) -> CheckReport:
     """Run every applicable invariant over a loaded save file.
 
     Args:
         save (Dict[str, Any]): The loaded save file JSON
+        known_issues (Sequence[KnownGameIssue]): Game issues that don't count as violations
 
     Returns:
-        CheckReport: Violations found, plus what was checked and skipped
+        CheckReport: Violations and known issues found, plus what was checked and skipped
     """
 
     report = CheckReport()
@@ -295,11 +363,12 @@ def checkSaveFile(save: Dict[str, Any]) -> CheckReport:
         wear_skip_reason = None
 
     for driver in drivers:
-        name = driver.get("driver-name") or f"index-{driver.get('index')}"
+        index = driver.get("index")
+        name = driver.get("driver-name") or f"index-{index}"
         stints = driver.get("tyre-set-history") or []
 
-        _checkStintStructure(name, stints, report)
-        _checkPerLapInfo(name, driver.get("per-lap-info") or [], report)
+        _checkStintStructure(name, index, stints, report)
+        _checkPerLapInfo(name, index, driver.get("per-lap-info") or [], report)
 
         if wear_skip_reason:
             report.recordSkip(wear_skip_reason)
@@ -311,6 +380,7 @@ def checkSaveFile(save: Dict[str, Any]) -> CheckReport:
             continue
 
         report.drivers_checked += 1
-        _checkStintWear(name, stints, report)
+        _checkStintWear(name, index, stints, report)
 
+    _separateKnownIssues(save.get("debug", {}).get("session-uid"), known_issues, report)
     return report

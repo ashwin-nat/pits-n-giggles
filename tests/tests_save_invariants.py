@@ -29,12 +29,16 @@ quietly reports "all passed" forever once a rule stops firing.
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
+from dataclasses import replace
 from typing import Any, Dict, List, Optional
 
+import allure
 import pytest
 
 from lib.f1_types import SessionType23, SessionType24
-from lib.save_invariants import checkSaveFile, resolveSessionType
+from lib.save_invariants import KnownGameIssue, checkSaveFile, resolveSessionType
+
+pytestmark = [allure.epic("Session saves"), allure.feature("Save invariants")]
 
 # -------------------------------------- HELPERS -----------------------------------------------------------------------
 
@@ -79,6 +83,7 @@ def rules(report) -> List[str]:
 
 # -------------------------------------- TESTS -------------------------------------------------------------------------
 
+@allure.story("Session type resolution")
 class TestSessionTypeResolution:
     """The concrete SessionType enum is season specific, picked by game year."""
 
@@ -106,6 +111,7 @@ class TestSessionTypeResolution:
         resolved = resolveSessionType(save(session_type="Time Trial"))
         assert resolved is not None and resolved.isTimeTrialTypeSession()
 
+@allure.story("Metadata")
 class TestMetadata:
     """A save we cannot classify is reported, never silently skipped."""
 
@@ -128,6 +134,7 @@ class TestMetadata:
         assert "unknown-session-type" in report.drivers_skipped
         assert "time-trial" not in report.drivers_skipped
 
+@allure.story("Stint structure")
 class TestStintStructure:
     """Structural rules apply to every driver, whatever their telemetry setting."""
 
@@ -157,6 +164,7 @@ class TestStintStructure:
 
         assert checkSaveFile(save([driver(stints=[stint(1, None, [wear(1, 1.0)])])])).ok
 
+@allure.story("Wear rules")
 class TestWearRules:
     """Wear is cumulative per set, so it can never decrease within a stint."""
 
@@ -191,6 +199,7 @@ class TestWearRules:
     def test_empty_wear_history_is_a_violation(self):
         assert "stint-wear-empty" in rules(checkSaveFile(save([driver(stints=[stint(1, 2, [])])])))
 
+@allure.story("Wear gating")
 class TestWearGating:
     """Wear rules are gated on declared fields, never on sniffing for zero values."""
 
@@ -231,6 +240,7 @@ class TestWearGating:
         assert report.ok
         assert report.drivers_checked == 1, "must not be skipped just because wear is zero"
 
+@allure.story("Classification")
 class TestClassification:
     """Field-wide uniqueness."""
 
@@ -246,6 +256,7 @@ class TestClassification:
         drivers = [driver(name="A", index=0, position=1), driver(name="B", index=1, position=2)]
         assert checkSaveFile(save(drivers)).ok
 
+@allure.story("Per lap info")
 class TestPerLapInfo:
     """Per-lap entries carry distinct lap numbers."""
 
@@ -257,6 +268,7 @@ class TestPerLapInfo:
         per_lap = [{"lap-number": 1}, {"lap-number": 2}, {"lap-number": 3}]
         assert checkSaveFile(save([driver(per_lap=per_lap)])).ok
 
+@allure.story("Report")
 class TestReport:
     """The report has to make clear how much was actually checked."""
 
@@ -272,3 +284,53 @@ class TestReport:
         stints = [stint(1, 2, [wear(1, 5.0), wear(2, 3.0)])]
         violation = checkSaveFile(save([driver(name="NORRIS", stints=stints)])).violations[0]
         assert "NORRIS" in str(violation)
+
+@allure.story("Known game issues")
+class TestKnownGameIssues:
+    """A known game issue excuses only the exact violation it describes."""
+
+    ISSUE = KnownGameIssue(session_uid=1234, rule="wear-monotonic", driver_index=4,
+                           detail="-> lap 2 avg=0.000", reason="game zeroed the wear")
+
+    @staticmethod
+    def _save(uid: int = 1234, index: int = 4, lap_2_wear: float = 0.0) -> Dict[str, Any]:
+        """A save whose only driver's wear drops from 5% on lap 1."""
+
+        stints = [stint(1, 2, [wear(1, 5.0), wear(2, lap_2_wear)])]
+        return {**save([driver(name="NORRIS", index=index, stints=stints)]), "debug": {"session-uid": uid}}
+
+    @allure.title("A matching violation is reported as a known issue")
+    def test_matching_violation_does_not_fail(self):
+        """The violation an issue describes moves to known_issues, and the save passes."""
+
+        report = checkSaveFile(self._save(), known_issues=[self.ISSUE])
+        assert report.ok
+        assert [issue for _, issue in report.known_issues] == [self.ISSUE]
+        assert "known-issues=1" in report.summary()
+
+    @allure.title("Still a violation when it differs: {overrides}")
+    @pytest.mark.parametrize("overrides", [{"uid": 99}, {"index": 5}, {"lap_2_wear": 3.0}])
+    def test_other_violations_still_fail(self, overrides):
+        """Another session, another driver of the same name, or other values: not excused."""
+
+        report = checkSaveFile(self._save(**overrides), known_issues=[self.ISSUE])
+        assert rules(report) == ["wear-monotonic"]
+        assert not report.known_issues
+
+    @allure.title("An issue for another rule does not excuse the violation")
+    def test_issue_for_another_rule_does_not_match(self):
+        """Only the rule differs between the issue and the violation, which still fails the save."""
+
+        report = checkSaveFile(self._save(), known_issues=[replace(self.ISSUE, rule="wear-range")])
+        assert rules(report) == ["wear-monotonic"]
+        assert not report.known_issues
+
+    @allure.title("Another rule failing in the same save still fails it")
+    def test_other_rule_in_same_save_still_fails(self):
+        """The known issue is set aside, and the unrelated duplicate lap is still a violation."""
+
+        bad_save = self._save()
+        bad_save["classification-data"][0]["per-lap-info"] = [{"lap-number": 1}, {"lap-number": 1}]
+        report = checkSaveFile(bad_save, known_issues=[self.ISSUE])
+        assert rules(report) == ["lap-duplicate"]
+        assert len(report.known_issues) == 1

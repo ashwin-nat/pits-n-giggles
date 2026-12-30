@@ -69,6 +69,7 @@ test_stats = {
     "saves_skipped": 0,
     "saves_unreadable": 0,
     "invariant_violations": 0,
+    "known_game_issues": 0,
     "diff_violations": 0,
 }
 
@@ -454,6 +455,9 @@ def check_save_invariants(save_path: Path) -> Optional[int]:
     logger.test_log(f"  [{status}] Invariants {save_path.name}: {report.summary()}")
     for violation in report.violations:
         logger.test_log(f"           {violation}")
+    for violation, issue in report.known_issues:
+        logger.test_log(f"           [KNOWN GAME ISSUE] {violation} ({issue.reason})")
+    test_stats["known_game_issues"] += len(report.known_issues)
     return len(report.violations)
 
 
@@ -556,6 +560,7 @@ def print_test_statistics() -> None:
     logger.test_log(f"Saves skipped by app:   {test_stats['saves_skipped']}")
     logger.test_log(f"Saves unreadable:       {test_stats['saves_unreadable']}")
     logger.test_log(f"Invariant violations:   {test_stats['invariant_violations']}")
+    logger.test_log(f"Known game issues:      {test_stats['known_game_issues']}")
     if test_stats["diff_violations"]:
         logger.test_log(f"Diff violations:        {test_stats['diff_violations']}")
 

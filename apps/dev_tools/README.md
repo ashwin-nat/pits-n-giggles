@@ -121,7 +121,8 @@ merely changed ones.
 
 Wear rules are skipped for time trial sessions and for drivers with restricted telemetry,
 since neither reports tyre wear. Skips are counted in the per-file summary, so a pass never
-hides the fact that nothing was checked.
+hides the fact that nothing was checked. Violations listed in `KNOWN_GAME_ISSUES`
+(`lib/save_invariants.py`) don't fail a file; they are listed under it with the reason (not with `-q`, if it passed).
 
 The same checks run automatically after every replay in `tests/integration_test/runner.py`.
 
