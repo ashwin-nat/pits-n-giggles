@@ -24,7 +24,7 @@
 
 import gc
 import time
-from logging import Logger
+from lib.logger import PngLogger
 from typing import Any, Dict
 
 from lib.event_counter import EventCounter
@@ -49,10 +49,10 @@ class GcMonitor:
     TOTAL = "__TOTAL__"
     SLOW_PAUSE_MS = 100.0
 
-    def __init__(self, logger: Logger, slow_pause_ms: float = SLOW_PAUSE_MS) -> None:
+    def __init__(self, logger: PngLogger, slow_pause_ms: float = SLOW_PAUSE_MS) -> None:
         """
         Args:
-            logger (Logger): Gets a warning for every collection slower than slow_pause_ms
+            logger (PngLogger): Gets a warning for every collection slower than slow_pause_ms
             slow_pause_ms (float): Pause in ms from which a collection is logged and counted as slow
         """
         self._logger = logger
@@ -93,5 +93,5 @@ class GcMonitor:
         self._stats.track_packet_latency(self.PAUSE, generation, started_ns, stopped_ns)
         if stopped_ns - started_ns >= self._slow_pause_ns:
             self._stats.track_event(self.SLOW, generation)
-            self._logger.warning("Slow garbage collection: %s took %.1f ms", generation,
+            self._logger.silent_warning("Slow garbage collection: %s took %.1f ms", generation,
                                  (stopped_ns - started_ns) / 1_000_000)

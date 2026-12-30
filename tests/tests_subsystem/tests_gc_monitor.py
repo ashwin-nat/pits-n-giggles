@@ -29,6 +29,7 @@ import allure
 import pytest
 
 from lib.subsystem.gc_monitor import GcMonitor
+from lib.logger import SILENT_WARNING_LEVEL
 
 pytestmark = [allure.epic("Utilities"), allure.feature("GC monitor")]
 
@@ -76,7 +77,7 @@ def test_slow_collection_is_logged(caplog: pytest.LogCaptureFixture):
     slow = GcMonitor(LOGGER, slow_pause_ms=0.0)
     slow.start()
     try:
-        with caplog.at_level(logging.WARNING, logger=LOGGER.name):
+        with caplog.at_level(SILENT_WARNING_LEVEL, logger=LOGGER.name):
             gc.collect()
     finally:
         slow.stop()
@@ -94,7 +95,7 @@ def test_fast_collection_is_not_logged(caplog: pytest.LogCaptureFixture):
     patient = GcMonitor(LOGGER, slow_pause_ms=60_000.0)
     patient.start()
     try:
-        with caplog.at_level(logging.WARNING, logger=LOGGER.name):
+        with caplog.at_level(SILENT_WARNING_LEVEL, logger=LOGGER.name):
             gc.collect()
     finally:
         patient.stop()
