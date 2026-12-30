@@ -39,10 +39,9 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from lib.logger import PngLogger
-from lib.pngt import (Driver, LapRow, PngtError, Sensor, SensorEncoding,
-                      SensorType, Session, SessionBest, SessionLaps, Track,
-                      read_contents, read_driver_laps, read_session,
-                      read_session_data)
+from lib.pngt import (Driver, LapRow, PngtError, PngtFile, Sensor,
+                      SensorEncoding, SensorType, Session, SessionBest,
+                      SessionLaps, Track, lap_rows)
 
 from lib.file_discovery import (DiscoveryConfig, SkipFile, discover_all,
                                 find_files)
@@ -265,21 +264,17 @@ def _parse(full_path: Path) -> _ParsedPngtFile:
     state, which is exactly why slug assignment isn't done here (see `_make_entry`).
     Raises SkipFile for a container with no lap recording (e.g. only session data).
     """
-    contents = read_contents(full_path)
-    if not contents.lap_telemetry:
-        raise SkipFile(full_path)
-    parsed = read_session(full_path)
-    laps_by_driver = {
-        driver.driver_index: read_driver_laps(full_path, driver.driver_index)
-        for driver in parsed.drivers
-    }
-    return _ParsedPngtFile(
-        session=parsed.session,
-        drivers=parsed.drivers,
-        sensors=parsed.sensors,
-        laps_by_driver=laps_by_driver,
-        positions=_classified_positions(read_session_data(full_path)) if contents.session_data else {},
-    )
+    # One open for everything: each open parses every driver's laps
+    with PngtFile(full_path) as f:
+        if not f.contents.lap_telemetry:
+            raise SkipFile(full_path)
+        return _ParsedPngtFile(
+            session=f.session,
+            drivers=list(f.drivers),
+            sensors=list(f.sensors.values()),
+            laps_by_driver={driver.driver_index: lap_rows(f, driver.driver_index) for driver in f.drivers},
+            positions=_classified_positions(f.session_data() or {}),
+        )
 
 
 def _entry_to_cache_dict(entry: PngtSessionEntry) -> Dict[str, Any]:

@@ -487,6 +487,12 @@ def read_driver_laps(path: Union[Path, str], driver_index: int) -> list[LapRow]:
         return list(f._section().laps.get(driver_index, []))
 
 
+def lap_rows(file: PngtFile, driver_index: int) -> list[LapRow]:
+    """One driver's laps with telemetry from an open file, without their telemetry. Unlike PngtFile.laps(), the
+    rows hold no reference to the file. [] for a restricted driver. Raises what PngtFile.laps() raises."""
+    return list(file._rows.get(file._listed(driver_index), {}).values())
+
+
 def read_lap_telemetry(path: Union[Path, str], driver_index: int, lap_number: int) -> dict[str, np.ndarray]:
     """Every array of one lap by key: lap_distance, lap_time_ms, frame_id if the file has it, and each
     sensor. Raises what PngtFile.lap() and Lap.get_sensor() raise."""

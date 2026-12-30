@@ -47,6 +47,7 @@ from lib.pngt import (DEFAULT_ENCODING, CompletedLap, DriverExportData, DriverRe
                       LapMetadata, LapRow, Sensor, SensorType, SessionDataEntry,
                       SessionMetadata, Track, write_session,
                       write_session_data_only)
+from lib.pngt.archive import validate_pngt_zip
 
 pytestmark = [allure.epic("Web app"), allure.feature("pngt discovery")]
 
@@ -94,6 +95,18 @@ def _driver_data():
 def _write_pngt(path: Path, name="Test Session", timestamp="2024-06-01T14:32:00Z") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     return write_session(path, _session(name, timestamp), _sensors(), _drivers(), _driver_data())
+
+
+def _spy_on_opens(monkeypatch) -> list[Path]:
+    """Record the path of every .pngt file opened for reading from here on, whichever lib.pngt function opens it."""
+    opened = []
+
+    def _validate(path):
+        opened.append(path)
+        return validate_pngt_zip(path)
+
+    monkeypatch.setattr("lib.pngt.reader.validate_pngt_zip", _validate)
+    return opened
 
 
 async def _build_final(session_dir: Path):
@@ -209,24 +222,20 @@ def test_cached_lap_keeps_overtake_active(overtake_active):
 
 
 @allure.story("Caching")
+@allure.title("An unchanged file is not opened again on the second scan")
 async def test_second_run_uses_cache_not_reparse(tmp_path, monkeypatch):
+    """Scans a directory twice without changing it.
+
+    Expected: the second scan lists the session from the cache and opens no file."""
     _write_pngt(tmp_path / "session.pngt")
     await _build_final(tmp_path)  # first run: populates the on-disk cache
 
-    calls = []
-    import apps.web.pngt_discovery as pd
-    original = pd.read_session
-
-    def _spy(path):
-        calls.append(path)
-        return original(path)
-
-    monkeypatch.setattr(pd, "read_session", _spy)
+    opened = _spy_on_opens(monkeypatch)
 
     entries, _ = await _build_final(tmp_path)
 
     assert len(entries) == 1
-    assert calls == []  # cache hit -- read_session never called on the second run
+    assert opened == []
 
 
 @allure.story("Caching")
@@ -286,27 +295,23 @@ async def test_deleted_file_pruned_from_cache(tmp_path):
 
 
 @allure.story("Caching")
+@allure.title("A new app version parses an unchanged file again, opening it once")
 async def test_app_version_change_invalidates_whole_cache(tmp_path, monkeypatch):
+    """Scans a directory, then scans it again as another app version.
+
+    Expected: the second scan ignores the cache and opens the unchanged file exactly once."""
     _write_pngt(tmp_path / "session.pngt")
     async for _ in build_pngt_session_list(tmp_path, _logger(), "0.0.1-test"):
         pass
 
-    calls = []
-    import apps.web.pngt_discovery as pd
-    original = pd.read_session
-
-    def _spy(path):
-        calls.append(path)
-        return original(path)
-
-    monkeypatch.setattr(pd, "read_session", _spy)
+    opened = _spy_on_opens(monkeypatch)
 
     entries = []
     async for entries, _ in build_pngt_session_list(tmp_path, _logger(), "0.0.2-test"):
         pass
 
     assert len(entries) == 1
-    assert len(calls) == 1  # version bump forced a reparse despite unchanged mtime
+    assert opened == [tmp_path / "session.pngt"]
 
 
 @allure.story("Session list")

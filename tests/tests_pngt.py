@@ -41,13 +41,13 @@ from lib.pngt import (DEFAULT_ENCODING, MANDATORY_TELEMETRY_ENCODINGS,
                       SensorEncoding, read_manifest,
                       CompletedLap, CorruptedTelemetryError,
                       DriverExportData, DriverNotFoundError, DriverRecord,
-                      InvalidHeaderError, InvalidManifestError, LapMetadata, LapNotFoundError,
+                      InvalidHeaderError, InvalidManifestError, LapMetadata, LapNotFoundError, LapRow,
                       MalformedSessionError, NotAZipFileError, Contents,
                       SectionNotPresentError, Sensor, SensorType,
                       SessionBest, SessionDataEntry, SessionLaps, SessionMetadata,
                       EnvironmentTelemetryData, Track, UnsupportedFormatError,
                       UnsupportedVersionError, LapCoverage, delete_laps,
-                      judge_lap_coverage, mark_lap_good, measure_lap_coverage,
+                      judge_lap_coverage, lap_rows, mark_lap_good, measure_lap_coverage,
                       read_contents, read_driver_laps,
                       read_lap_telemetry, read_session, read_session_data,
                       rename_session, write_container, write_session,
@@ -1287,6 +1287,25 @@ def _both_sections(tmp_path):
     write_session(dest, sample_session(), sample_sensors(), sample_drivers(), sample_driver_data(),
                   session_data=SESSION_DATA)
     return dest
+
+
+@allure.story("Section-aware reads")
+@allure.title("lap_rows() gives plain rows, [] for a restricted driver, and raises for an unlisted one")
+def test_lap_rows():
+    """Open restricted_driver: drivers 0 and 1 with laps, driver 5 listed with restricted telemetry, and driver 7
+    not listed. Read each one's rows from the open file.
+
+    Expected: drivers 0 and 1 give the rows read_driver_laps() does, as LapRow and not Lap, which would keep the
+    file referenced. Driver 5 gives [], and driver 7 raises DriverNotFoundError."""
+    path = SAMPLE_DIR / "restricted_driver.pngt"
+    with lib.pngt.open(path) as f:
+        for driver_index in (0, 1):
+            rows = lap_rows(f, driver_index)
+            assert rows and rows == read_driver_laps(path, driver_index)
+            assert {type(row) for row in rows} == {LapRow}
+        assert lap_rows(f, 5) == []
+        with pytest.raises(DriverNotFoundError):
+            lap_rows(f, 7)
 
 
 @allure.story("Section-aware reads")
