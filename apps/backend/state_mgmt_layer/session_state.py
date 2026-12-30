@@ -24,8 +24,9 @@
 
 import json
 import time
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from apps.backend.app_ctx import AppCtx
 from apps.backend.state_mgmt_layer.data_per_driver import DataPerDriver
@@ -34,7 +35,7 @@ from apps.backend.state_mgmt_layer.data_per_driver.telemetry_recorder.telemetry_
 from apps.backend.state_mgmt_layer.external_api import handleExternalApiUpdate
 from apps.backend.state_mgmt_layer.session_info import SessionInfo
 from apps.backend.state_mgmt_layer.tyre_delta import TyreDeltaMessage
-from lib.config import CaptureSettings, LapAnalyzerSettings
+from lib.config import CaptureSettings, LapAnalyzerSettings, ReferenceMode
 from lib.f1_types import (MAX_DRIVERS, CarStatusData, F1Utils,
                           FinalClassificationData, LapData,
                           PacketCarDamageData, PacketCarSetupData,
@@ -61,6 +62,13 @@ _LATE_TIMER_RESET_MAX_DISTANCE_M = 100
 _LATE_TIMER_RESET_MAX_LANDING_MS = 1000
 
 # -------------------------------------- CLASS DEFINITIONS -------------------------------------------------------------
+
+@dataclass(frozen=True, slots=True)
+class BestLapId:
+    """Which car's which lap is a best lap, and its time."""
+    driver_index: int
+    lap_number: int
+    lap_time_ms: int
 
 class SessionState:
     """
@@ -183,6 +191,7 @@ class SessionState:
         self.m_fastest_s1_ms = None
         self.m_fastest_s2_ms = None
         self.m_fastest_s3_ms = None
+        self.m_time_trial_packet = None
         self.m_first_session_update_received = False
         self.m_session_info.clear()
         self.m_race_ctrl.clear()
@@ -894,22 +903,23 @@ class SessionState:
         # Update the fastest lap variable
         obj_to_be_updated = self._getObjectByIndex(packet.m_carIdx, reason='Session history update')
         obj_to_be_updated.m_packet_copies.m_packet_session_history = packet
-        if (packet.m_bestLapTimeLapNum > 0) and (packet.m_bestLapTimeLapNum <= packet.m_numLaps):
-            obj_to_be_updated.m_lap_info.m_best_lap_ms = packet.m_lapHistoryData[packet.m_bestLapTimeLapNum-1].m_lapTimeInMS
+        best_lap_num, best_s1_lap_num, best_s2_lap_num, best_s3_lap_num = self.getBestLapNums(packet)
+        if 0 < best_lap_num <= packet.m_numLaps:
+            obj_to_be_updated.m_lap_info.m_best_lap_ms = packet.m_lapHistoryData[best_lap_num-1].m_lapTimeInMS
 
         # Recompute fastest lap if required
         if self._shouldRecomputeFastestLap(obj_to_be_updated):
             self._recomputeFastestLap()
 
         # Update fastest sector times and personal best sector times
-        if (packet.m_bestSector1LapNum > 0) and (packet.m_bestSector1LapNum <= packet.m_numLaps):
-            obj_to_be_updated.m_lap_info.m_pb_s1_ms = packet.m_lapHistoryData[packet.m_bestSector1LapNum-1].s1TimeMS
+        if 0 < best_s1_lap_num <= packet.m_numLaps:
+            obj_to_be_updated.m_lap_info.m_pb_s1_ms = packet.m_lapHistoryData[best_s1_lap_num-1].s1TimeMS
             self.m_fastest_s1_ms = self._safeMin(obj_to_be_updated.m_lap_info.m_pb_s1_ms, self.m_fastest_s1_ms)
-        if (packet.m_bestSector2LapNum > 0) and (packet.m_bestSector2LapNum <= packet.m_numLaps):
-            obj_to_be_updated.m_lap_info.m_pb_s2_ms = packet.m_lapHistoryData[packet.m_bestSector2LapNum-1].s2TimeMS
+        if 0 < best_s2_lap_num <= packet.m_numLaps:
+            obj_to_be_updated.m_lap_info.m_pb_s2_ms = packet.m_lapHistoryData[best_s2_lap_num-1].s2TimeMS
             self.m_fastest_s2_ms = self._safeMin(obj_to_be_updated.m_lap_info.m_pb_s2_ms, self.m_fastest_s2_ms)
-        if (packet.m_bestSector3LapNum > 0) and (packet.m_bestSector3LapNum <= packet.m_numLaps):
-            obj_to_be_updated.m_lap_info.m_pb_s3_ms = packet.m_lapHistoryData[packet.m_bestSector3LapNum-1].s3TimeMS
+        if 0 < best_s3_lap_num <= packet.m_numLaps:
+            obj_to_be_updated.m_lap_info.m_pb_s3_ms = packet.m_lapHistoryData[best_s3_lap_num-1].s3TimeMS
             self.m_fastest_s3_ms = self._safeMin(obj_to_be_updated.m_lap_info.m_pb_s3_ms, self.m_fastest_s3_ms)
 
         # Update last lap sector time
@@ -926,12 +936,12 @@ class SessionState:
             obj_to_be_updated.m_lap_info.m_last_lap_ms = None
 
         # Update best lap sector time
-        best_lap_obj = packet.getBestLapData()
+        best_lap_obj = packet.m_lapHistoryData[best_lap_num-1] \
+            if 0 < best_lap_num <= len(packet.m_lapHistoryData) else None
         if best_lap_obj:
             obj_to_be_updated.m_lap_info.m_best_lap_ms = best_lap_obj.m_lapTimeInMS
             obj_to_be_updated.m_lap_info.m_best_lap_obj = best_lap_obj
-            obj_to_be_updated.m_lap_info.m_best_lap_tyre = obj_to_be_updated.getLapTyreCompound(
-                packet.m_bestLapTimeLapNum)
+            obj_to_be_updated.m_lap_info.m_best_lap_tyre = obj_to_be_updated.getLapTyreCompound(best_lap_num)
         else:
             # Clear the last lap obj (can linger if flashback is used or practice programme is restarted)
             if obj_to_be_updated.m_lap_info.m_best_lap_obj:
@@ -944,15 +954,18 @@ class SessionState:
                 self.m_fastest_index = None
                 self.m_logger.debug("Cleared fastest_index f%s", packet.m_carIdx)
 
-        delta_ref_lap_num = packet.m_bestLapTimeLapNum
+        if best_lap_num:
+            obj_to_be_updated.m_delta_mgr.set_best_lap(best_lap_num)
+
+    def getBestLapNums(self, packet: PacketSessionHistoryData) -> Tuple[int, int, int, int]:
+        """Lap numbers of the car's best lap and best sectors 1, 2 and 3 this session. 0 for none yet."""
         session_type = self.m_session_info.m_session_type
-        if not best_lap_obj and session_type and session_type.isTimeTrialTypeSession():
-            # Time trial can send 199 as the best lap number all session, despite valid laps
-            valid_laps = [(lap.m_lapTimeInMS, lap_num) for lap_num, lap in enumerate(packet.m_lapHistoryData, start=1)
-                          if lap.m_lapTimeInMS and lap.isLapValid()]
-            delta_ref_lap_num = min(valid_laps)[1] if valid_laps else None
-        if delta_ref_lap_num:
-            obj_to_be_updated.m_delta_mgr.set_best_lap(delta_ref_lap_num)
+        if session_type and session_type.isTimeTrialTypeSession():
+            # The game can send 199 for these all session, despite valid laps
+            lap_nums = (packet.computeFastestValidLapNum(), *packet.computeFastestValidSectorLapNums())
+            return tuple(lap_num or 0 for lap_num in lap_nums)
+        return (packet.m_bestLapTimeLapNum, packet.m_bestSector1LapNum, packet.m_bestSector2LapNum,
+                packet.m_bestSector3LapNum)
 
     def processTyreSetsUpdate(self, packet: PacketTyreSetsData) -> None:
         """Process the tyre sets update packet and update the necessary fields
@@ -1359,7 +1372,41 @@ class SessionState:
         return  (0 <= index < len(self.m_driver_data)) and \
                 (self.m_driver_data[index] and self.m_driver_data[index].is_valid)
 
+    def findReferenceLap(self, mode: ReferenceMode) -> Optional[BestLapId]:
+        """The lap a reference mode stands for, whether or not it was recorded.
+
+        Args:
+            mode (ReferenceMode): PB for the reference car's best lap, SB for the fastest of all cars. In time trial,
+                SB is the reference car's too.
+
+        Returns:
+            Optional[BestLapId]: The lap, or None if there is no best lap yet
+        """
+
+        session_type = self.m_session_info.m_session_type
+        is_time_trial = session_type is not None and session_type.isTimeTrialTypeSession()
+        if mode == ReferenceMode.PB or is_time_trial:
+            return self._findDriverBestLap(self.ref_index) if self.ref_index is not None else None
+
+        # Not m_fastest_index: the fastest lap event sets it before that car's Session History has the new lap
+        best_laps = [best_lap for index in range(len(self.m_driver_data))
+                     if (best_lap := self._findDriverBestLap(index))]
+        return min(best_laps, key=lambda best_lap: best_lap.lap_time_ms, default=None)
+
     ##### Internal Helpers #####
+
+    def _findDriverBestLap(self, index: int) -> Optional[BestLapId]:
+        """The car's best lap per its Session History, or None if it has none yet."""
+        if not self.isIndexValid(index):
+            return None
+        history = self.m_driver_data[index].m_packet_copies.m_packet_session_history
+        if history is None:
+            return None
+        lap_number = self.getBestLapNums(history)[0]
+        if not 0 < lap_number <= len(history.m_lapHistoryData):
+            return None
+        lap_time_ms = history.m_lapHistoryData[lap_number - 1].m_lapTimeInMS
+        return BestLapId(index, lap_number, lap_time_ms) if lap_time_ms else None
 
     def _lookup_segment_info(self, lap_distance: float) -> Optional[Dict[str, Any]]:
         """Return rendered segment info for the current track at lap_distance, or None."""

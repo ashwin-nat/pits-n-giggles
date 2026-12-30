@@ -25,7 +25,7 @@
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from lib.config import TimingTowerTyreInfoMode
+from lib.config import ReferenceMode, TimingTowerTyreInfoMode
 from lib.f1_types import F1Utils
 
 
@@ -62,6 +62,14 @@ def is_tt_session(session_type: str) -> bool:
     """Helper to determine if the session type is a time trial session."""
     return session_type == "Time Trial"
 
+def next_reference_mode(mode: ReferenceMode, is_tt: bool) -> ReferenceMode:
+    """Next input overlay reference mode: OFF -> PB -> SB -> OFF, or OFF -> SB -> OFF in Time Trial."""
+    if mode == ReferenceMode.OFF:
+        return ReferenceMode.SB if is_tt else ReferenceMode.PB
+    if mode == ReferenceMode.PB:
+        return ReferenceMode.SB
+    return ReferenceMode.OFF
+
 def is_practice_session(session_type: str) -> bool:
     """Helper to determine if the session type is a practice session."""
     return session_type == "Practice"
@@ -70,6 +78,23 @@ def is_qualifying_session(session_type: str) -> bool:
     """Helper to determine if the session type is a qualifying session."""
     substrings = {"Qualifying", "Shootout"}
     return any(sub in session_type for sub in substrings)
+
+# ------------------------------------------------
+# Lap delta helpers
+# ------------------------------------------------
+
+DELTA_DEFAULT_TEXT = "---"
+DELTA_DEFAULT_COLOR = "#FFFFFF"
+
+def is_safety_car(sc_status: str) -> bool:
+    """True under a full or virtual safety car, given the race table's `safety-car-status`."""
+    return sc_status in {"FULL_SAFETY_CAR", "VIRTUAL_SAFETY_CAR"}
+
+def format_delta(delta_sec: float, is_sc: bool) -> Tuple[str, str]:
+    """(text, colour) for a lap delta, e.g. `("+0.234", "#FF5555")`. Negative is green, except for the SC delta,
+    where positive (or zero) is."""
+    is_good = (delta_sec < 0) != is_sc
+    return F1Utils.formatFloat(delta_sec, precision=3, signed=True), "#00FF00" if is_good else "#FF5555"
 
 # ------------------------------------------------
 # Race table helpers

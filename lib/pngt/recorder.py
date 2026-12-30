@@ -206,6 +206,10 @@ class DriverTelemetryRecorder(Generic[S]):
         # lap's timer stays at 0, so all of it goes, which is fine: the flying lap discards it anyway
         self._buffer.truncate(self._buffer.first_at_or_past(_LAP_TIME_COL, landing_lap_time_ms))
 
+    def has_completed_lap(self, lap_number: int) -> bool:
+        """Whether export() would have this lap among its completed laps."""
+        return any(lap.metadata.lap_number == lap_number for lap in self._completed_laps)
+
     def export(self) -> DriverExportData:
         """May be called multiple times safely -- never mutates internal state. Each telemetry value is
         a read-only float32 array."""

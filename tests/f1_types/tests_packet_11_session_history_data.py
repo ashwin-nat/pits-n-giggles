@@ -20,11 +20,16 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+from typing import List, Optional, Tuple
+
+import allure
 import pytest
 
 from lib.f1_types import (F1PacketType, LapHistoryData, PacketCountValidationError,
                           PacketSessionHistoryData)
 from .tests_parser_base import F1TypesTest, assert_all_slots_set
+
+pytestmark = [allure.epic("f1_types"), allure.feature("Session history packet")]
 
 class TestPacketSessionHistoryData(F1TypesTest):
     """
@@ -182,3 +187,83 @@ def test_session_history_from_values_sets_the_given_fields_and_every_slot():
     assert not packet.is_valid
     assert_all_slots_set(packet)
     packet.toJSON(include_header=True)
+
+# ------------------------- fastest valid lap and sectors --------------------------------------------------------------
+
+LAP_VALID = LapHistoryData.FULL_LAP_VALID_BIT_MASK
+S1_VALID = LapHistoryData.SECTOR_1_VALID_BIT_MASK
+S2_VALID = LapHistoryData.SECTOR_2_VALID_BIT_MASK
+S3_VALID = LapHistoryData.SECTOR_3_VALID_BIT_MASK
+ALL_VALID = LAP_VALID | S1_VALID | S2_VALID | S3_VALID
+
+
+def _history(laps: List[LapHistoryData], best_lap_num: int = 0) -> PacketSessionHistoryData:
+    """A packet carrying laps, which names best_lap_num as the best lap and best sectors 1 and 2."""
+    header = F1TypesTest.getRandomHeader(F1PacketType.SESSION_HISTORY, 26, 22)
+    return PacketSessionHistoryData.from_values(header, car_idx=0, lap_history=laps, best_s1_lap_num=best_lap_num,
+                                                best_s2_lap_num=best_lap_num, best_lap_num=best_lap_num)
+
+
+def _sector_lap(s1_ms: int, s2_ms: int, s3_ms: int, flags: int = ALL_VALID) -> LapHistoryData:
+    """A lap with these sector times and exactly these valid flags. An unfinished lap (a 0 sector) has no lap time."""
+    lap_ms = s1_ms + s2_ms + s3_ms if s1_ms and s2_ms and s3_ms else 0
+    lap = LapHistoryData.from_values(lap_ms, valid=True, s1_time_ms=s1_ms, s2_time_ms=s2_ms, s3_time_ms=s3_ms)
+    lap.m_lapValidBitFlags = flags
+    return lap
+
+
+@allure.story("Fastest valid lap")
+@allure.title("Fastest valid lap: {case}")
+@pytest.mark.parametrize("case, laps, expected", [
+    ("no laps", [], None),
+    ("only the lap in progress", [(0, True)], None),
+    ("only invalid laps", [(88_000, False), (89_000, False)], None),
+    ("fastest is not the first or last", [(90_000, True), (88_000, True), (89_000, True)], 2),
+    ("faster lap is invalid", [(89_000, True), (87_000, False), (90_000, True)], 1),
+    ("lap in progress is skipped", [(89_000, True), (88_000, True), (0, True)], 2),
+    ("tie goes to the earlier lap", [(90_000, True), (88_000, True), (88_000, True)], 2),
+])
+def test_fastest_valid_lap_num(case: str, laps: List[Tuple[int, bool]], expected: Optional[int]):
+    """A lap history built from (lap time in ms, valid) per lap.
+
+    Expected: the 1-based number of the fastest valid lap with a time, or None if there isn't one."""
+    packet = _history([LapHistoryData.from_values(lap_ms, valid=valid) for lap_ms, valid in laps])
+
+    assert packet.computeFastestValidLapNum() == expected
+
+
+@allure.story("Fastest valid lap")
+@allure.title("The best lap number the game sends is ignored ({best_lap_num})")
+@pytest.mark.parametrize("best_lap_num", [0, 1, 199])
+def test_fastest_valid_lap_and_sectors_ignore_the_games_best(best_lap_num: int):
+    """Lap 2 is fastest in every sector. The packet names no best (0), another lap (1), or 199, as Time Trial does.
+
+    Expected: lap 2 for the lap and all three sectors each time."""
+    packet = _history([_sector_lap(29_000, 36_000, 25_000), _sector_lap(28_000, 35_000, 24_000)], best_lap_num)
+
+    assert packet.computeFastestValidLapNum() == 2
+    assert packet.computeFastestValidSectorLapNums() == (2, 2, 2)
+
+
+@allure.story("Fastest valid sectors")
+@allure.title("Fastest valid sectors: {case}")
+@pytest.mark.parametrize("case, laps, expected", [
+    ("no laps", [], (None, None, None)),
+    ("each sector on its own lap",
+     [(28_000, 36_000, 26_000), (29_000, 35_000, 26_000), (29_000, 36_000, 25_000)], (1, 2, 3)),
+    ("invalid sectors are skipped, the lap's other sectors count",
+     [(29_000, 36_000, 26_000), (28_000, 35_000, 25_000, S1_VALID | S3_VALID)], (2, 1, 2)),
+    ("a valid lap flag alone does not make a sector valid", [(28_000, 35_000, 25_000, LAP_VALID)], (None, None, None)),
+    ("finished sectors of the lap in progress count", [(29_000, 36_000, 26_000), (28_000, 0, 0)], (2, 1, 1)),
+    ("a sector over a minute is not mistaken for a short one",
+     [(29_000, 59_000, 26_000), (30_000, 61_000, 27_000)], (1, 1, 1)),
+    ("tie goes to the earlier lap", [(28_000, 35_000, 25_000), (28_000, 35_000, 25_000)], (1, 1, 1)),
+])
+def test_fastest_valid_sector_lap_nums(case: str, laps: List[Tuple[int, ...]],
+                                       expected: Tuple[Optional[int], Optional[int], Optional[int]]):
+    """A lap history built from (S1, S2, S3 in ms, valid flags) per lap, with all flags set where none are given.
+
+    Expected: per sector, the 1-based number of the lap with the fastest valid time, or None if there isn't one."""
+    packet = _history([_sector_lap(*lap) for lap in laps])
+
+    assert packet.computeFastestValidSectorLapNums() == expected

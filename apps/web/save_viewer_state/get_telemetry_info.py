@@ -107,15 +107,12 @@ def _get_time_trial_telemetry_info(json_data: Dict[str, Any]) -> Dict[str, Any]:
         "current-lap": player_data["current-lap"],
         "fastest-lap-overall-tyre": "Soft",  # TT tyres are always Soft
         "fastest-lap-driver": player_data["driver-name"],
-        "fastest-lap-overall": 0,
+        # From the lap times, because the game can send 199 as the best lap number. 0 if there is no valid lap
+        "fastest-lap-overall": min(
+            (lap["lap-time-in-ms"] for lap in session_history["lap-history-data"]
+             if lap["lap-time-in-ms"] and lap["lap-valid-bit-flags"] & LapHistoryData.FULL_LAP_VALID_BIT_MASK),
+            default=0),
     })
-
-    # Add fastest lap info if available
-    if best_lap_num := session_history.get("best-lap-time-lap-num"):
-        best_lap_idx = best_lap_num - 1
-        lap_history = session_history["lap-history-data"]
-        if 0 <= best_lap_idx < len(lap_history):
-            json_response["fastest-lap-overall"] = lap_history[best_lap_idx]["lap-time-in-ms"]
 
     # Insert top speed into session history
     lap_info_by_number = {info["lap-number"]: info for info in per_lap_info}

@@ -29,7 +29,8 @@ from .schema.forwarding import ForwardingSettings
 from .schema.https import HttpsSettings
 from .schema.hud.hud import (HudSettings, MfdTyreWearRateType,
                              OverlaysFuelEstimationMode, OverlaysSpeedUnit,
-                             TimingTowerTyreInfoMode, WeatherMFDUIType)
+                             ReferenceMode, TimingTowerTyreInfoMode,
+                             WeatherMFDUIType)
 from .schema.hud.layout import OpacityOverride, OverlayId, OverlayPosition
 from .schema.hud.mfd import MfdPageId, MfdPageSettings, MfdSettings
 from .schema.hud.timing_tower import (TimingTowerColId, TimingTowerColOptions,
@@ -80,6 +81,7 @@ __all__ = [
     'WeatherMFDUIType',
     'MfdTyreWearRateType',
     'TimingTowerTyreInfoMode',
+    'ReferenceMode',
     'OverlaysSpeedUnit',
     'OverlaysFuelEstimationMode',
 

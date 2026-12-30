@@ -331,6 +331,29 @@ def test_recorder_export_is_non_mutating():
 
     assert _view(first) == _view(second)
 
+@allure.story("Completed laps")
+@allure.title("The completed lap lookup follows lap changes and flashbacks")
+def test_recorder_has_completed_lap():
+    """Laps 4 and 5 are driven, lap 4 to the line. A flashback then returns to lap 4.
+
+    Expected: lap 4 is found only while it is completed, and lap 5 never is."""
+    recorder = _recorder()
+
+    with allure.step("Lap 4 in progress: not found"):
+        recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0), lap_number=4)
+        recorder.update(_FakeSnapshot(lap_distance=10.0, lap_time_ms=100), lap_number=4)
+        assert not recorder.has_completed_lap(4)
+
+    with allure.step("Over the line: lap 4 is found, lap 5 is not"):
+        recorder.on_lap_change(sample_lap_metadata(lap_number=4))
+        recorder.update(_FakeSnapshot(lap_distance=0.0, lap_time_ms=0), lap_number=5)
+        assert recorder.has_completed_lap(4)
+        assert not recorder.has_completed_lap(5)
+
+    with allure.step("Flashback into lap 4: not found"):
+        recorder.on_flashback(4, 100)
+        assert not recorder.has_completed_lap(4)
+
 # ----------------------------------------------------------------------------------------------------------------------
 # DriverTelemetryRecorder -- flashback rollback
 # ----------------------------------------------------------------------------------------------------------------------

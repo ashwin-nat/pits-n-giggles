@@ -12,8 +12,8 @@ Only **response signals** flow upward, and these paths are shown as **dotted arr
 These threads act as the entry point for all data and control events:
 
 - **IPC Server Thread** (`IpcServerSync`) — receives control commands and req/rep requests from the launcher (lock, opacity, layout, heartbeat, shutdown).
-- **HUD Dealer Thread** (`IpcDealerClient`) — receives the UDP action codes the backend forwards (`udp-action {code}`) via the ZeroMQ broker. `UdpActionDispatcher` maps each code to its overlay action (toggle visibility, next/prev MFD page, MFD interact) from the HUD's own settings.
-- **IPC Subscriber Thread** (`IpcSubscriberSync`) — receives real-time data updates from the backend (race-table-update, stream-overlay-update).
+- **HUD Dealer Thread** (`IpcDealerClient`) — receives the UDP action codes the backend forwards (`udp-action {code}`) via the ZeroMQ broker. `UdpActionDispatcher` maps each code to its overlay action (toggle visibility, next/prev MFD page, MFD interact, cycle the input overlay reference lap) from the HUD's own settings.
+- **IPC Subscriber Thread** (`IpcSubscriberSync`) — receives real-time data updates from the backend (race-table-update, stream-overlay-update, reference-laps-update).
 
 ---
 
@@ -21,6 +21,17 @@ These threads act as the entry point for all data and control events:
 
 Abstracts the external threads away from Qt related stuff.
 Provides purpose-specific convenience methods using the WindowManager APIs.
+
+It also owns the input overlay's reference lap mode (off, personal best, session best; no personal best in Time Trial).
+Every session starts in the mode set by `input_overlay_default_reference` (off by default; PB becomes SB in Time Trial),
+and a press changes it until the session ends. Each start or press that selects a mode starts a short-lived
+thread that fetches the lap from the backend (`reference-lap-request` over the dealer), because the dealer thread
+that runs the action must not block. Every press and session change bumps a sequence number,
+and a reply to an older one is dropped.
+`reference-laps-update` says which laps are the best ones now. When the selected one changes, the lap is fetched again,
+and the old one stays on screen until the new one arrives. It also names the followed car: when that changes in
+PB mode, as when spectating another car, the old lap is cleared and the new car's is fetched. `ReferenceTracker` holds this state, without Qt.
+The mode and the lap are sent to the input overlay as unicast events.
 
 ---
 
@@ -115,6 +126,8 @@ never in the launcher. Settings shared by all overlays, such as the global opaci
   `Slider`, `Choice` (drop-down), `Note` (conditional warning), `Text` (static line), `Pager` (title
   between arrows), `Divider`),
   with values read through callables. They never touch the popover.
+- A `Toggle`, `Slider` or `Choice` with a tooltip gets an ⓘ after its label. For a config field the text is the
+  schema's `ext_info` and per-option `tooltips`; pass `tooltip=` for a control without a field, or to override it.
 - `BaseOverlay.popover_settings()` is final: the opacity override, then a divider and
   `custom_popover_settings()`, which an overlay overrides to add its own (default: none).
 - `OverlayPopover` (`infra/overlay_popover.py`, one instance owned by `WindowManager`) renders the

@@ -22,6 +22,7 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
+import html
 from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
 from PySide6.QtCore import QPoint, QRect, Qt
@@ -35,9 +36,37 @@ from lib.logger import PngLogger
 from ..overlays import BaseOverlay
 from ..overlays.base.overlay_settings import (Choice, Divider, Note,
                                               OverlaySetting, Pager, Slider,
-                                              Text, Toggle)
+                                              Text, Toggle, get_tooltip)
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
+
+class _LabelRow(QWidget):
+    """A label or checkbox, followed by an info icon if there is a tooltip. Hovering either shows it."""
+
+    def __init__(self, parent: QWidget, label: QWidget, tooltip: Optional[str]):
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        layout.addWidget(label)
+        if tooltip:
+            icon = QLabel("ⓘ", self)
+            icon.setCursor(Qt.CursorShape.WhatsThisCursor)
+            layout.addWidget(icon)
+            # Rich text, because Qt does not wrap a plain text tooltip
+            rich_text = f"<qt>{html.escape(tooltip).replace('\n', '<br>')}</qt>"
+            label.setToolTip(rich_text)
+            icon.setToolTip(rich_text)
+        layout.addStretch()
+
+
+class _ToggleRow(_LabelRow):
+    """A checkbox."""
+
+    def __init__(self, parent: QWidget, setting: Toggle):
+        self.box = QCheckBox(setting.label)
+        super().__init__(parent, self.box, get_tooltip(setting))
+
 
 class _SliderRow(QWidget):
     """An optional label above a slider and its value text."""
@@ -47,8 +76,10 @@ class _SliderRow(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
+        tooltip = get_tooltip(setting)
+        assert setting.label or not tooltip, "A slider needs a label to show its tooltip on"
         if setting.label:
-            layout.addWidget(QLabel(setting.label, self))
+            layout.addWidget(_LabelRow(self, QLabel(setting.label), tooltip))
 
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -75,17 +106,17 @@ class _SliderRow(QWidget):
 
 
 class _ChoiceRow(QWidget):
-    """A label beside a drop-down."""
+    """A label above a drop-down."""
 
     def __init__(self, parent: QWidget, setting: Choice):
         super().__init__(parent)
-        layout = QHBoxLayout(self)
+        layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
-        layout.addWidget(QLabel(setting.label, self))
+        layout.setSpacing(4)
+        layout.addWidget(_LabelRow(self, QLabel(setting.label), get_tooltip(setting)))
         self.combo = QComboBox(self)
         self.combo.addItems([setting.text(option) for option in setting.options])
-        layout.addWidget(self.combo, 1)
+        layout.addWidget(self.combo)
 
 
 class _PagerRow(QWidget):
@@ -200,6 +231,15 @@ class OverlayPopover(QWidget):
             background-color: #5a5a5a;
             border: 1px solid #5a5a5a;
         }
+        /* Same look as the tooltips in the launcher's Settings window */
+        QToolTip {
+            font-family: "Tahoma";
+            font-size: 11pt;
+            background-color: #1e1e1e;
+            color: #d4d4d4;
+            border: 1px solid #555555;
+            padding: 4px;
+        }
     """
 
     def __init__(self, logger: PngLogger, commit: Callable[[Dict[str, Any]], None]):
@@ -274,9 +314,9 @@ class OverlayPopover(QWidget):
 
     def _make_widget(self, setting: OverlaySetting) -> QWidget:
         if isinstance(setting, Toggle):
-            box = QCheckBox(setting.label, self._inner)
-            box.toggled.connect(lambda on: self._on_toggled(setting, on))
-            return box
+            toggle = _ToggleRow(self._inner, setting)
+            toggle.box.toggled.connect(lambda on: self._on_toggled(setting, on))
+            return toggle
         if isinstance(setting, Slider):
             row = _SliderRow(self._inner, setting)
             row.slider.valueChanged.connect(lambda v: self._on_slider_value(setting, row.slider, v))
@@ -344,10 +384,10 @@ class OverlayPopover(QWidget):
         """Re-read every setting into its widget: values, enabled state, note visibility."""
         for setting, widget in self._rendered:
             if isinstance(setting, Toggle):
-                widget = cast(QCheckBox, widget)
-                widget.blockSignals(True)
-                widget.setChecked(setting.value())
-                widget.blockSignals(False)
+                widget = cast(_ToggleRow, widget)
+                widget.box.blockSignals(True)
+                widget.box.setChecked(setting.value())
+                widget.box.blockSignals(False)
             elif isinstance(setting, Choice):
                 widget = cast(_ChoiceRow, widget)
                 widget.combo.setCurrentIndex(setting.options.index(setting.value()))

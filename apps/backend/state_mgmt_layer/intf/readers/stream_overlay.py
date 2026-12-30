@@ -111,6 +111,9 @@ class StreamOverlayData(BaseAPI):
             key: (getattr(telemetry, attr) * scale if telemetry else 0)
             for key, (attr, scale) in fields.items()
         }
+        # Lets the HUD tell a fresh sample from a repeat of the last packet
+        self.m_car_telemetry["frame-id"] = \
+            self.m_ref_obj.m_packet_copies.m_car_telemetry_frame if self.m_ref_obj else None
 
     def __initLapTimes(self) -> None:
         """Prepares the player's lap history data.
@@ -118,7 +121,8 @@ class StreamOverlayData(BaseAPI):
 
         self.m_curr_lap: Optional[int] = self.m_ref_obj.m_lap_info.m_current_lap if self.m_ref_obj else None
         self.m_lap_time_history: LapTimeHistory = LapTimeHistory(
-            self.m_ref_obj, self.m_fastest_lap_ms, self.m_fastest_s1_ms, self.m_fastest_s2_ms, self.m_fastest_s3_ms)
+            self.m_ref_obj, self.m_fastest_lap_ms, self.m_fastest_s1_ms, self.m_fastest_s2_ms, self.m_fastest_s3_ms,
+            is_time_trial=self.m_session_type is not None and self.m_session_type.isTimeTrialTypeSession())
         self.m_speed_trap_record: Optional[float] = self.m_ref_obj.m_packet_copies.m_packet_lap_data.m_speedTrapFastestSpeed \
             if self.m_ref_obj and self.m_ref_obj.m_packet_copies.m_packet_lap_data else None
 
@@ -302,9 +306,12 @@ class StreamOverlayData(BaseAPI):
             "ers-mode" : None,
             "tl-warns" : None,
             "circuit-position" : None,
+            "lap-distance-raw" : None,
+            "curr-lap-ms" : None,
             "sector" : None,
             "circuit-length" : self.m_circuit_len,
             "pit-limiter-enabled" : pit_limiter,
+            "in-pit-lane" : False,
         }
 
         if not self.m_ref_obj or \
@@ -356,9 +363,12 @@ class StreamOverlayData(BaseAPI):
             "ers-remaining" : car_status.m_ersStoreEnergy,
             "ers-mode" : str(car_status.m_ersDeployMode),
             "circuit-position" : dist,
+            "lap-distance-raw" : self.m_ref_obj.m_lap_info.m_lap_dist_raw,
+            "curr-lap-ms" : self.m_ref_obj.m_lap_info.m_curr_lap_ms,
             "sector" : sector,
             "circuit-length" : self.m_circuit_len, # TODO: can we get rid of this? segments db has this info
             "pit-limiter-enabled" : pit_limiter,
+            "in-pit-lane" : lap_data.m_pitStatus.isInPits(),
         }
 
     def _getPUData(self) -> Dict[str, Any]:

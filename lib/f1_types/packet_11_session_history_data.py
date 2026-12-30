@@ -24,7 +24,7 @@
 from __future__ import annotations
 
 import struct
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .base_pkt import F1PacketBase, F1SubPacketBase
 from .common import ActualTyreCompound, F1Utils, VisualTyreCompound
@@ -560,17 +560,54 @@ class PacketSessionHistoryData(F1PacketBase):
             None,
         )
 
-    def getBestLapData(self) -> Optional[LapHistoryData]:
-        """Get the best lap data
+    def computeFastestValidLapNum(self) -> Optional[int]:
+        """Work out the fastest valid lap from the lap times. Does not use m_bestLapTimeLapNum, which the game can
+        send as 199 in Time Trial
 
         Returns:
-            LapHistoryData: The best lap data. May be None if not found
+            Optional[int]: The lap number. None if there is no valid lap with a time
         """
 
-        # Index is lap number - 1, ensure it is within valid bounds
-        if self.m_bestLapTimeLapNum and 1 <= self.m_bestLapTimeLapNum <= len(self.m_lapHistoryData):
-            return self.m_lapHistoryData[self.m_bestLapTimeLapNum - 1]
-        return None
+        return self._computeFastestLapNum([(lap.m_lapTimeInMS, lap.isLapValid()) for lap in self.m_lapHistoryData])
+
+    def computeFastestValidSectorLapNums(self) -> Tuple[Optional[int], Optional[int], Optional[int]]:
+        """Work out the fastest valid sectors 1, 2 and 3 from the sector times. Does not use m_bestSector1LapNum etc,
+        which the game can send as 199 in Time Trial. A valid sector counts even if its lap is invalid or not finished
+
+        Returns:
+            Tuple[Optional[int], Optional[int], Optional[int]]: The lap number per sector. None if there is no valid
+                time for that sector
+        """
+
+        laps = self.m_lapHistoryData
+        return (
+            self._computeFastestLapNum([(lap.s1TimeMS, lap.isSector1Valid()) for lap in laps]),
+            self._computeFastestLapNum([(lap.s2TimeMS, lap.isSector2Valid()) for lap in laps]),
+            self._computeFastestLapNum([(lap.s3TimeMS, lap.isSector3Valid()) for lap in laps]),
+        )
+
+    @staticmethod
+    def _computeFastestLapNum(times: List[Tuple[int, bool]]) -> Optional[int]:
+        """Work out the lap number of the fastest valid time. The earlier lap wins a tie
+
+        Args:
+            times (List[Tuple[int, bool]]): (time in ms, is valid) per lap, starting from lap 1. A time of 0 is skipped
+
+        Returns:
+            Optional[int]: The lap number. None if there is no valid time
+        """
+
+        candidates = [
+            (time_ms, lap_num)
+            for lap_num, (time_ms, is_valid) in enumerate(times, start=1)
+            if time_ms and is_valid
+        ]
+        if not candidates:
+            return None
+
+        # Tuples compare by time first, then by lap number
+        _, fastest_lap_num = min(candidates)
+        return fastest_lap_num
 
     @property
     def is_valid(self) -> bool:

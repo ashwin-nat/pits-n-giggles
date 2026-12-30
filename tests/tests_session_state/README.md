@@ -42,11 +42,11 @@ poetry run pytest tests/tests_session_state/ -rx -q             # list the known
 | `tests_unified_save.py` | Unified save: one container per save, gating, claims, concurrency, `stop()` |
 | `tests_power_estimators.py` | Harvest power estimate: only the reference car (player, or spectated car) is fed, and a spectator switch restarts it |
 | `tests_memory.py` | Memory: the state grows per lap, never per sample, so full garbage collections stay short |
-| `tests_sector_status.py` | Current lap sector status: a finished sector is N/A until the car's session history covers it, then gets its colour |
+| `tests_sector_status.py` | Current lap sector status: a finished sector is N/A until the car's session history covers it, then gets its colour. Time trial: the last lap's sectors and the all-time PB, as the lap timer gets them |
 | `tests_undeclared_values.py` | Undeclared wire values: a status the enums don't declare yet is treated as no special state, not a failed packet |
 | `tests_race_control.py` | Race control messages: the overall frame each was issued on, each involved car's own lap, the frames of the recorded samples, and the messages left after a flashback |
 | `tests_warnings_penalties.py` | Warnings and penalties: the history entry for each counter change, where on the lap it happened, joining mid-session, flashbacks |
-| `tests_overlay_payload.py` | Overlay payload: the car positions in the stream overlay message, read back through the HUD's own types |
+| `tests_overlay_payload.py` | Overlay payload: the car positions in the stream overlay message, read back through the HUD's own types, and its best laps and sectors. Time trial: the fastest lap and the driver info's best lap numbers |
 
 ## Adding a test
 
