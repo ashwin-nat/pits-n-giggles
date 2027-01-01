@@ -27,40 +27,31 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 import aiofiles
-
-from lib.file_path import resolve_user_file
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
 
 async def save_json_to_file(
     data: dict,
     filename: str,
-    base_dir: Optional[Path] = None
+    session_dir: Path
 ) -> Path:
     """
-    Saves the given dictionary as a JSON file in data/<date>/.
+    Saves the given dictionary as a JSON file in <session_dir>/<YYYY_MM_DD>/.
 
     Args:
         data (dict): The data to save.
         filename (str): Name of the file (e.g., "race.json").
-        base_dir (Path, optional): Custom base directory for saving.
-                                   If not provided, uses current date (YYYY_MM_DD) under 'data'.
+        session_dir (Path): The sessions folder. Created if missing.
 
     Returns:
         Path: The full path to the saved JSON file.
     """
-    if base_dir is None:
-        date_str = datetime.now().strftime("%Y_%m_%d")
-        base_dir = Path(resolve_user_file("data")) / date_str
-    else:
-        base_dir = Path(base_dir) / "data"
+    dest_dir = session_dir / datetime.now().strftime("%Y_%m_%d")
+    dest_dir.mkdir(parents=True, exist_ok=True)
 
-    base_dir.mkdir(parents=True, exist_ok=True)
-
-    file_path = base_dir / filename
+    file_path = dest_dir / filename
     # Write here, then rename atomically -- a reader must never see a truncated file_path.
     tmp_path = file_path.with_name(file_path.name + ".tmp")
     json_str = json.dumps(data, separators=(",", ":"))

@@ -66,7 +66,7 @@ async def handleManualSave(
     # landing on the ingress task mid-save must not be able to corrupt this write.
     session_uid = session_state.m_session_info.m_session_uid or 0
     try:
-        save_rsp = ManualSaveRsp(logger, session_state)
+        save_rsp = ManualSaveRsp(logger, session_state, telemetry_handler.session_dir)
         lap_telemetry_write = telemetry_handler.prepareLapTelemetryWrite()
         rsp = await save_rsp.saveToDisk()
     except ValueError as e:

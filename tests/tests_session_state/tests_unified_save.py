@@ -54,7 +54,8 @@ from lib.f1_types import PacketEventData, SessionType24, TrackID
 
 from .harness import (ALL_SESSIONS, FP, QUALI, RACE, TT, FakeSubsystem,
                       InjectingTelemetryManager, SAVE_FORMATS, SaveRecorder,
-                      SaveRequestRecord, TokenRecorder, racing_status)
+                      SaveRequestRecord, TokenRecorder, racing_status,
+                      saves_finished)
 from .packet_helpers import Packets, ai, car, classified, lap_time, player
 
 # ------------------------- CONSTANTS ----------------------------------------------------------------------------------
@@ -274,6 +275,79 @@ async def test_unified_save_format_hot_swaps(manager: InjectingTelemetryManager,
     await _writes_finish(handler)
 
     assert len(_writes(fake_subsystem)) == (0 if unified_save else 1)
+
+
+@allure.story("Hot swap")
+@pytest.mark.parametrize("unified_save", [True, False], indirect=True, ids=["unified", "separate files"])
+@pytest.mark.parametrize("trigger", ["final_classification", "just_in_case", "manual"])
+@pytest.mark.parametrize("path_type", ["relative", "absolute"])
+@pytest.mark.parametrize("session", [RACE])
+@allure.title("Changing session_dir mid-session applies to the next save ({path_type} path, {trigger}, "
+              "unified: {unified_save}, {session})")
+async def test_session_dir_hot_swaps(manager: InjectingTelemetryManager, packets: Packets,
+                                     handler: F1TelemetryHandler, settings: PngSettings,
+                                     fake_subsystem: FakeSubsystem, user_data_dir: Path, tmp_path_factory: Any,
+                                     unified_save: bool, trigger: str, path_type: str,
+                                     session: SessionType24) -> None:
+    """A race, then Capture.session_dir is changed through updateCaptureSettings, to a path relative to the app's
+    folder or to an absolute one outside it. Then FINAL_CLASSIFICATION, a LAP_DATA on UID 200, or a manual save.
+
+    Expected: everything the save writes goes in <new folder>/<date>/, in either save format. Nothing is created
+    under the old data folder."""
+    if path_type == "relative":
+        session_dir, expected_dir = "my sessions/f1", user_data_dir / "my sessions" / "f1"
+    else:
+        expected_dir = tmp_path_factory.mktemp("other_drive")
+        session_dir = str(expected_dir)
+
+    await _session(manager, packets, session)
+    handler.updateCaptureSettings(settings.Capture.model_copy(update={"session_dir": session_dir}))
+    if trigger == "final_classification":
+        await _final_classification(manager, packets)
+    elif trigger == "just_in_case":
+        await _uid_change(manager, packets)
+    else:
+        await _manual_save(handler)
+    await asyncio.wait_for(saves_finished(handler), timeout=2.0)
+
+    # Every .pngt write goes through the process pool, except a separate-files manual one, which is only fired
+    pngt_dirs = [call.args[0].parent.parent for call in fake_subsystem.process_calls]
+    assert pngt_dirs == ([] if trigger == "manual" and not unified_save else [expected_dir])
+    assert len(list(expected_dir.glob("*/*.json"))) == (0 if unified_save else 1)
+    assert not (user_data_dir / "data").exists()
+
+
+@allure.story("Unreachable folder")
+@pytest.mark.parametrize("unified_save", [True, False], indirect=True, ids=["unified", "separate files"])
+@pytest.mark.parametrize("trigger", ["final_classification", "just_in_case"])
+@pytest.mark.parametrize("session", [RACE])
+@allure.title("An unreachable session_dir fails the {trigger} save only (unified: {unified_save}, {session})")
+async def test_unreachable_session_dir_does_not_break_telemetry(manager: InjectingTelemetryManager, packets: Packets,
+                                                                handler: F1TelemetryHandler, settings: PngSettings,
+                                                                fake_subsystem: FakeSubsystem, user_data_dir: Path,
+                                                                caplog: pytest.LogCaptureFixture,
+                                                                unified_save: bool, trigger: str,
+                                                                session: SessionType24) -> None:
+    """A race with Capture.session_dir somewhere that cannot be created: below a path that is a file. Then
+    FINAL_CLASSIFICATION, or a LAP_DATA on UID 200.
+
+    Expected: the packet is handled without an exception, no .pngt write starts, and every failed write is logged.
+    There is one in the unified format, and two (JSON and .pngt) in separate files."""
+    blocker = user_data_dir / "not_a_folder"
+    blocker.write_text("", encoding="utf-8")
+    await _session(manager, packets, session)
+    handler.updateCaptureSettings(settings.Capture.model_copy(update={"session_dir": str(blocker / "sessions")}))
+
+    if trigger == "final_classification":
+        await _final_classification(manager, packets)
+    else:
+        await _uid_change(manager, packets)
+        assert handler.m_last_session_uid == NEXT_UID
+    await asyncio.wait_for(saves_finished(handler), timeout=2.0)
+
+    assert fake_subsystem.process_calls == []
+    failures = [record.message for record in caplog.records if record.message.startswith("Failed to write")]
+    assert len(failures) == (1 if unified_save else 2)
 
 
 # ------------------------- JUST IN CASE -------------------------------------------------------------------------------

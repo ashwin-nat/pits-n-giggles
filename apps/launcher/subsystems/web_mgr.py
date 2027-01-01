@@ -110,7 +110,7 @@ class WebAppMgr(PngAppMgrBase):
     def import_callback(self):
         """Callback for the import button. Opens the import dialog."""
         self.debug_log(f"{self.DISPLAY_NAME}: Import button pressed")
-        import_dir = Path(resolve_user_file("data/import"))
+        import_dir = Path(resolve_user_file(self.curr_settings.Capture.session_dir)) / "import"
         self.show_success(
             "Import Session Data",
             "Paste your session files into this folder"
@@ -136,6 +136,9 @@ class WebAppMgr(PngAppMgrBase):
                 "refresh_interval",
                 "save_viewer_poll_interval_secs",
                 "auto_open_dashboard",
+            ],
+            "Capture": [
+                "session_dir",
             ],
             "HTTPS": [],
             "SaveViewer": [],

@@ -19,67 +19,75 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-# pylint: skip-file
 
-import asyncio
 import json
-import tempfile
-import sys
-import os
+from datetime import datetime
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from typing import Any
 
-# Add the parent directory to the Python path
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+import allure
+import pytest
 
-from tests_base import F1TelemetryUnitTestsBase
+from lib import save_to_disk as save_to_disk_module
 from lib.save_to_disk import save_json_to_file
 
+# ----------------------------------------------------------------------------------------------------------------------
 
-class TestSaveRaceInfo(F1TelemetryUnitTestsBase):
-    async def test_save_race_info_creates_file_with_correct_content(self):
-        test_data = {"driver": "Hamilton", "position": 2}
-        test_filename = "race-info.json"
+FILE_NAME = "race-info.json"
+FROZEN_NOW = datetime(2026, 11, 15, 12, 0, 0)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            base_path = Path(tmpdir)
+pytestmark = [allure.feature("Save to disk")]
 
-            # Await the async file-saving function directly
-            file_path = await save_json_to_file(test_data, test_filename, base_path)
 
-            self.assertTrue(file_path.exists(), "Expected JSON file was not created.")
+@pytest.fixture(autouse=True)
+def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """save_to_disk's clock stopped at FROZEN_NOW, so the date folder is known."""
+    class FrozenDatetime(datetime):
+        """datetime with now() stopped."""
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return FROZEN_NOW
+    monkeypatch.setattr(save_to_disk_module, "datetime", FrozenDatetime)
 
-            with file_path.open("r", encoding="utf-8") as f:
-                content = json.load(f)
 
-            self.assertEqual(content, test_data, "File contents do not match input data.")
+@allure.story("Location")
+@pytest.mark.parametrize("session_dir", [".", "my sessions/f1"])
+@allure.title("A save into {session_dir!r} lands in its date folder")
+async def test_saves_into_the_date_folder(tmp_path: Path, session_dir: str) -> None:
+    """Saves a dict into a sessions folder that exists, and into a nested one that does not.
 
-    async def test_save_race_info_leaves_no_tmp_file(self):
-        # Guards the .tmp + os.replace() atomicity: a reader scanning the directory must
-        # never see a partially-written file at the final path.
-        test_data = {"driver": "Leclerc", "position": 3}
-        test_filename = "race-info.json"
+    Expected: the file is <session_dir>/2026_11_15/race-info.json, missing folders are created, and it reads back
+    as the same dict."""
+    data = {"driver": "Hamilton", "position": 2}
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            base_path = Path(tmpdir)
-            file_path = await save_json_to_file(test_data, test_filename, base_path)
+    file_path = await save_json_to_file(data, FILE_NAME, tmp_path / session_dir)
 
-            race_info_dir = file_path.parent
-            self.assertEqual(
-                {p.name for p in race_info_dir.iterdir()}, {test_filename},
-                "Expected only the final file, no leftover .tmp")
+    assert file_path == tmp_path / session_dir / "2026_11_15" / FILE_NAME
+    assert json.loads(file_path.read_text(encoding="utf-8")) == data
 
-    def test_save_race_info_handles_permission_error(self):
-        test_data = {"driver": "Verstappen", "position": 1}
-        test_filename = "race-info.json"
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            base_path = Path(tmpdir)
+@allure.story("Atomic write")
+@allure.title("A save leaves no .tmp file behind")
+async def test_leaves_no_tmp_file(tmp_path: Path) -> None:
+    """Saves a dict. The write goes to a .tmp file that is renamed, so a reader never sees a partial file.
 
-            # Patch aiofiles.open to raise PermissionError on context enter
-            mock_open = MagicMock()
-            mock_open.__aenter__.side_effect = PermissionError("Mocked permission denied")
+    Expected: the date folder holds only the final file."""
+    file_path = await save_json_to_file({"driver": "Leclerc"}, FILE_NAME, tmp_path)
 
-            with patch("aiofiles.open", return_value=mock_open):
-                with self.assertRaises(PermissionError):
-                    asyncio.run(save_json_to_file(test_data, test_filename, base_path))
+    assert [path.name for path in file_path.parent.iterdir()] == [FILE_NAME]
+
+
+@allure.story("Errors")
+@allure.title("A permission error while writing reaches the caller")
+async def test_permission_error_is_raised(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opening the file for writing raises PermissionError.
+
+    Expected: save_json_to_file raises it, and no file is left at the final path."""
+    def denied(*_args: Any, **_kwargs: Any) -> None:
+        raise PermissionError("Mocked permission denied")
+    monkeypatch.setattr(save_to_disk_module.aiofiles, "open", denied)
+
+    with pytest.raises(PermissionError):
+        await save_json_to_file({"driver": "Verstappen"}, FILE_NAME, tmp_path)
+
+    assert not (tmp_path / "2026_11_15" / FILE_NAME).exists()

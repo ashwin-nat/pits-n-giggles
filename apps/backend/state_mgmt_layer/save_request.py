@@ -30,7 +30,6 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Optional, Set, Tuple
 
-from lib.file_path import resolve_user_file
 from lib.pngt import SessionDataEntry
 
 from .lap_telemetry_export import build_lap_telemetry_write_args
@@ -60,7 +59,7 @@ class SaveRequest:
 
     Attributes:
         stem (str): Shared name of the container and its inner JSON entry, computed once.
-        dest_path (Path): The .pngt to write; its directory already exists.
+        dest_path (Path): The .pngt to write. Its directory may not exist yet.
         reason (SaveReason): Why this save happened.
         session_uid (int): For the write's own log messages.
         session_data (Dict): The session data, debug block filled.
@@ -109,6 +108,7 @@ def build_save_request(
     session_state: "SessionState",
     reason: SaveReason,
     *,
+    session_dir: Path,
     logger: logging.Logger,
     final_json: Optional[Dict[str, Any]] = None,
 ) -> Optional[SaveRequest]:
@@ -118,6 +118,7 @@ def build_save_request(
     Args:
         session_state (SessionState): The session to save.
         reason (SaveReason): Why this save is happening.
+        session_dir (Path): The sessions folder. The container goes in its <date> subfolder.
         logger (logging.Logger): Logger
         final_json (Optional[Dict]): The session data if the caller already built it (autosave
             does, when the final classification arrives). Built from session_state if omitted.
@@ -131,7 +132,7 @@ def build_save_request(
         return None
 
     now = datetime.now().astimezone()
-    dest_dir = Path(resolve_user_file("data")) / now.strftime("%Y_%m_%d")
+    dest_dir = session_dir / now.strftime("%Y_%m_%d")
     stem = claim_stem(event_str, reason, now, dest_dir)
     dest_path = dest_dir / f"{stem}.pngt"
 
@@ -145,7 +146,6 @@ def build_save_request(
         # An empty sensor list means the lap analyzer is off, or no sensors are selected
         lap_telemetry_args = args if args[2] else None
 
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
         request = SaveRequest(
             stem=stem,
             dest_path=dest_path,

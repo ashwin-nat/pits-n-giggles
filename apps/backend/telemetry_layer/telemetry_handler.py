@@ -260,6 +260,7 @@ class F1TelemetryHandler:
         self.m_capture_settings.just_in_case_autosave = settings.just_in_case_autosave
         # Read per save, so a save already in flight keeps the format it started with
         self.m_capture_settings.unified_save_format = settings.unified_save_format
+        self.m_capture_settings.session_dir = settings.session_dir
 
     def set_udp_forwarder(self, forwarder: AsyncUDPForwarder) -> None:
         """Wire the forwarder instance created by setupForwarder into this handler.
@@ -786,6 +787,11 @@ class F1TelemetryHandler:
         """Whether saves go into one container (Capture.unified_save_format)."""
         return self.m_capture_settings.unified_save_format
 
+    @property
+    def session_dir(self) -> Path:
+        """The sessions folder new saves go into (Capture.session_dir)."""
+        return Path(resolve_user_file(self.m_capture_settings.session_dir))
+
     def startUnifiedSave(
         self,
         reason: SaveReason,
@@ -804,6 +810,7 @@ class F1TelemetryHandler:
         """
         request = build_save_request(
             self.m_session_state_ref, reason,
+            session_dir=self.session_dir,
             logger=self.m_logger,
             final_json=final_json)
         if request is None:
@@ -823,6 +830,8 @@ class F1TelemetryHandler:
         report_pngt_save_start_from_child(str(request.dest_path))
         try:
             start_time = time.perf_counter()
+            # Here, not when the request is built: an unreachable folder must not raise in a packet callback
+            await asyncio.to_thread(request.dest_path.parent.mkdir, parents=True, exist_ok=True)
             session_data = await asyncio.to_thread(request.session_data_entry)
             await self.m_subsystem.run_in_process(
                 write_container, request.dest_path, request.lap_telemetry_args, session_data)
@@ -905,7 +914,7 @@ class F1TelemetryHandler:
             session_uid (int): Session UID for which the final classification was received.
         """
         try:
-            await save_json_to_file(final_json, file_name)
+            await save_json_to_file(final_json, file_name, self.session_dir)
             self.m_logger.info("Wrote race info to %s. Num pkts %d. Session UID %d", file_name,
                                final_json["debug"]["packet-count"], session_uid)
         except Exception: # pylint: disable=broad-exception-caught
@@ -928,8 +937,7 @@ class F1TelemetryHandler:
         now = datetime.now().astimezone()
         timestamp_str = now.strftime("%Y_%m_%d_%H_%M_%S")
         date_str = now.strftime("%Y_%m_%d")
-        dir_path = Path(resolve_user_file("data")) / date_str
-        dir_path.mkdir(parents=True, exist_ok=True)
+        dir_path = self.session_dir / date_str
         dest_path = dir_path / f"{event_str}{timestamp_str}.pngt"
 
         args = build_lap_telemetry_write_args(self.m_session_state_ref, dest_path,
@@ -970,6 +978,8 @@ class F1TelemetryHandler:
         report_pngt_save_start_from_child(str(dest_path))
         try:
             start_time = time.perf_counter()
+            # Here, not in prepareLapTelemetryWrite(): an unreachable folder must not raise in a packet callback
+            await asyncio.to_thread(dest_path.parent.mkdir, parents=True, exist_ok=True)
             await self.m_subsystem.run_in_process(write_session, *args)
             elapsed_sec = time.perf_counter() - start_time
             self.m_logger.info("Wrote telemetry to %s. Session UID %d. took %.3f sec",
@@ -1118,6 +1128,7 @@ class F1TelemetryHandler:
             save_rsp = ManualSaveRsp(
                 logger=self.m_logger,
                 session_state=self.m_session_state_ref,
+                session_dir=self.session_dir,
                 reason="Just_in_case")
         except ValueError as e:
             # Lap telemetry is never saved without the session data

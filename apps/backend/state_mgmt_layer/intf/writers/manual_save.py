@@ -24,6 +24,7 @@
 
 import logging
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from apps.backend.state_mgmt_layer.session_state import SessionState
@@ -37,16 +38,19 @@ class ManualSaveRsp:
     Manual save response class.
     """
 
-    def __init__(self, logger: logging.Logger, session_state: SessionState, reason: str = "Manual"):
+    def __init__(self, logger: logging.Logger, session_state: SessionState, session_dir: Path,
+                 reason: str = "Manual"):
         """Prepare all data for saving. The saveToDisk method only performs the async write.
 
         Args:
             logger (logging.Logger): Logger
             session_state (SessionState): Reference to the session state
+            session_dir (Path): The sessions folder to save into
             reason (str, optional): Reason for the save. Defaults to "Manual".
         """
 
         self.m_logger: logging.Logger = logger
+        self.m_session_dir: Path = session_dir
 
         event_str, final_json = self._prepareData(session_state)
         now = datetime.now().astimezone()
@@ -112,7 +116,7 @@ class ManualSaveRsp:
         """
 
         try:
-            path = await save_json_to_file(self.m_final_json, self.m_file_name)
+            path = await save_json_to_file(self.m_final_json, self.m_file_name, self.m_session_dir)
             self.m_logger.info("Wrote session info to %s", self.m_file_name)
             # Every save - manual, post-session autosave and just-in-case - lands here, so this
             # is the one place that has to announce it

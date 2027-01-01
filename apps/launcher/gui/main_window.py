@@ -533,16 +533,24 @@ class PngLauncherWindow(QMainWindow):
 
     def auto_start_subsystems(self):
         """Auto-start subsystems marked for auto-start"""
-        # Ensure the shared data directory exists before any subsystem starts. Several
-        # subsystems write here; creating it now avoids coupling/races where the first
+        # Ensure the sessions folder exists before any subsystem starts. Several
+        # subsystems use it; creating it now avoids coupling/races where the first
         # producer to run owns creation.
-        Path(resolve_user_file("data")).mkdir(parents=True, exist_ok=True)
-        Path(resolve_user_file("data/import")).mkdir(parents=True, exist_ok=True)
+        self._create_session_dirs(self.settings)
 
         for subsystem in self.subsystems:
             if subsystem.get_start_by_default():
                 self.debug_log(f"Auto-starting {subsystem.DISPLAY_NAME}...")
                 subsystem.start("Initial auto-start")
+
+    def _create_session_dirs(self, settings: PngSettings):
+        """Create the sessions folder and its import folder. A failure is logged, not raised"""
+        import_dir = Path(resolve_user_file(settings.Capture.session_dir)) / "import"
+        try:
+            import_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            # E.g. the folder is on an unplugged drive. The rest of the app still works
+            self.error_log(f"Cannot create the sessions folder {import_dir.parent}: {e}")
 
     def format_log_message_colored_self(self, timestamp: str, message: str, level: str) -> str:
         """Format log message with color coding"""
@@ -928,6 +936,8 @@ class PngLauncherWindow(QMainWindow):
 
         # Save to disk before restarting subsystems so that the new settings are available
         self.save_settings_to_disk(new_settings)
+        # Before the web app restarts: it only watches a folder that exists
+        self._create_session_dirs(new_settings)
 
         for subsystem in self.subsystems:
             self.debug_log(f"On settings change for {subsystem.DISPLAY_NAME}...")

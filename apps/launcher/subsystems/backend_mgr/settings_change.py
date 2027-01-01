@@ -59,7 +59,8 @@ class BackendSettingsChangeBase(PngAppMgrBase):
         else:
             self.debug_log(f"{self.DISPLAY_NAME} Forwarding targets NO CHANGE")
 
-        # Update hot swappable capture settings if changed - no restart needed
+        # Update hot swappable capture settings if changed - no restart needed, unless the backend never got them
+        capture_send_failed = False
         if capture_diff := self.curr_settings.diff(new_settings, {
             # Capture fields the backend can apply without a restart. Add a field here only after wiring it
             # into F1TelemetryHandler.updateCaptureSettings or SessionState.updateCaptureSettings - anything
@@ -72,10 +73,11 @@ class BackendSettingsChangeBase(PngAppMgrBase):
                 "save_race_ctrl_msg",
                 "just_in_case_autosave",
                 "unified_save_format",
+                "session_dir",
             ],
         }):
             self.debug_log(f"{self.DISPLAY_NAME} Capture settings change: {json.dumps(capture_diff, indent=2)}")
-            self.send_capture_config_change(new_settings.Capture)
+            capture_send_failed = not self.send_capture_config_change(new_settings.Capture)
         else:
             self.debug_log(f"{self.DISPLAY_NAME} Capture settings NO CHANGE")
 
@@ -92,9 +94,6 @@ class BackendSettingsChangeBase(PngAppMgrBase):
                 "broker_xsub_port",
                 "broker_router_port",
                 "enable_pkt_ordering",
-            ],
-            "Capture" : [
-                "session_dir",
             ],
             "Display" : [
                 "local_telemetry_rate",
@@ -117,7 +116,7 @@ class BackendSettingsChangeBase(PngAppMgrBase):
         # Restart if diff is not empty, or a live push failed. A stopped backend is not started just to apply settings
         return (bool(restart_required_fields_diff)
                 or not udp_action_codes_applied
-                or (lap_analyzer_send_failed and self.is_running))
+                or ((capture_send_failed or lap_analyzer_send_failed) and self.is_running))
 
     def send_forwarding_config_change(self, targets: List[Tuple[str, int]]) -> None:
         """Send updated forwarding targets to the backend without restarting it."""
@@ -129,13 +128,16 @@ class BackendSettingsChangeBase(PngAppMgrBase):
         else:
             self.debug_log(f"Forwarding config change response: {rsp}")
 
-    def send_capture_config_change(self, capture_settings: CaptureSettings) -> None:
+    def send_capture_config_change(self, capture_settings: CaptureSettings) -> bool:
         """Send updated capture settings to the backend without restarting it.
 
         The whole section is sent; the backend picks out the fields it can apply live.
+
+        Returns:
+            bool: True if the backend applied them
         """
         self.debug_log("Sending capture config change to backend...")
-        self._send_simple_config_change("capture-config-change",
+        return self._send_simple_config_change("capture-config-change",
                                         {"capture": capture_settings.model_dump(mode="json")})
 
     def send_lap_analyzer_config_change(self, lap_analyzer_settings: LapAnalyzerSettings) -> bool:
