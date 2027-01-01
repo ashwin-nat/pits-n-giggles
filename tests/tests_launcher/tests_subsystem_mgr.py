@@ -48,6 +48,9 @@ SLEEP = "import time; time.sleep(30)"
 TIMEOUT_S = 15.0
 # Run the slot on the emitting thread: there is no event loop here to deliver a queued one
 DIRECT = Qt.ConnectionType.DirectConnection
+# Managers and recorders live until the worker exits, as in the launcher. Freeing one while its monitor thread
+# still emits a signal is an access violation
+KEEP_ALIVE: List[object] = []
 
 
 class Recorder:
@@ -58,6 +61,7 @@ class Recorder:
         self.crashes: List[bool] = []
         self._changed = threading.Condition()
         self._mgr = mgr
+        KEEP_ALIVE.extend((mgr, self))
         mgr.health_changed.connect(self._on_health, DIRECT)
         mgr.crashed.connect(self._on_crash, DIRECT)
 
@@ -91,6 +95,7 @@ def _config(**overrides) -> PngAppMgrConfig:
 def _backend(child_code: str, **overrides) -> BackendAppMgr:
     """A BackendAppMgr whose child process runs child_code. Its buttons are mocks."""
     mgr = BackendAppMgr(_config(**overrides), replay_server=False)
+    KEEP_ALIVE.append(mgr)
     mgr.get_launch_command = lambda: [sys.executable, "-c", child_code]
     mgr.get_buttons()
     return mgr
@@ -132,6 +137,7 @@ def test_port_conflict_names_the_setting():
     mgr.start("test")
     final = recorder.wait_for(lambda health: health.gave_up)
 
+    assert recorder.wait_for_crashes(1) == [False]
     assert final.exit_reason.settings_path == "Network.telemetry_port"
     assert not any(health.will_restart for health in recorder.health)
 

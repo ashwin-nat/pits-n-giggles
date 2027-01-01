@@ -466,8 +466,10 @@ async def test_jic_runs_while_a_manual_save_is_writing(manager: InjectingTelemet
     fake_subsystem.release()
     await _writes_finish(handler)
 
-    assert [write.dest_path.name.startswith(name + token) for write, token in
-            zip(_writes(fake_subsystem), ("Manual_", "Just_in_case_"))] == [True, True]
+    # Sorted: the two run at once, so either can reach the writer first
+    names = sorted(write.dest_path.name for write in _writes(fake_subsystem))
+    assert [written.startswith(name + token) for written, token in
+            zip(names, ("Just_in_case_", "Manual_"), strict=True)] == [True, True]
 
 
 @allure.story("Just-in-case")
@@ -586,8 +588,9 @@ async def test_two_saves_in_one_second_get_different_containers(manager: Injecti
     await _writes_finish(handler)
 
     writes = _writes(fake_subsystem)
-    assert [write.dest_path.name for write in writes] == [f"{name}Manual_{STAMP}.pngt",
-                                                          f"{name}Manual_{NEXT_STAMP}.pngt"]
+    # Sorted: the two run at once, so either can reach the writer first
+    assert sorted(write.dest_path.name for write in writes) == [f"{name}Manual_{STAMP}.pngt",
+                                                                f"{name}Manual_{NEXT_STAMP}.pngt"]
     assert {write.session_data["debug"]["timestamp"] for write in writes} == \
         {frozen_clock.strftime("%Y-%m-%d %H:%M:%S %Z")}
 
