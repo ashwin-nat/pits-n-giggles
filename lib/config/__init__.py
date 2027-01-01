@@ -39,6 +39,7 @@ from .schema.lap_analyzer import (SENSOR_GROUP_BYTES_PER_SAMPLE,
                                   SENSOR_GROUP_INFO, LapAnalyzerSensorSettings,
                                   LapAnalyzerSettings, SensorGroup,
                                   SensorPreset)
+from .schema.launcher import AnnouncementSettings, LauncherSettings
 from .schema.network import NetworkSettings
 from .schema.pit_time_loss import PitTimeLossF1, PitTimeLossF2
 from .schema.png import PngSettings
@@ -65,6 +66,8 @@ __all__ = [
     'StreamOverlaySettings',
     'SaveViewerSettings',
     'LapAnalyzerSettings',
+    'LauncherSettings',
+    'AnnouncementSettings',
     'LapAnalyzerSensorSettings',
     'SensorGroup',
     'SensorPreset',

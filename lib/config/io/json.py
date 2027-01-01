@@ -201,6 +201,7 @@ def _reset(data: Dict[str, Any], paths: Iterator[_ResetPath], logger: Optional[L
     """Delete each path that is present from data, so its default applies. Returns whether anything was deleted."""
     deleted = False
     for path, parent_if_missing in paths:
+        path = _cut_at_list(data, path)
         if path and not _has_path(data, path) and parent_if_missing:
             path = path[:-1]
         if not path or not _has_path(data, path):
@@ -213,6 +214,22 @@ def _reset(data: Dict[str, Any], paths: Iterator[_ResetPath], logger: Optional[L
         del parent[path[-1]]
         deleted = True
     return deleted
+
+
+def _cut_at_list(data: Dict[str, Any], path: Tuple[Any, ...]) -> Tuple[Any, ...]:
+    """Shorten a path that goes into a list so that it ends at the list: ("seen", 7) becomes ("seen",).
+
+    One bad entry therefore resets the whole list, valid entries included. Dropping only the bad entry would shift
+    the ones after it, which is wrong for a list where position matters. The rest of the section is kept.
+    """
+    node = data
+    for i, key in enumerate(path):
+        if isinstance(node, list):
+            return path[:i]
+        if not isinstance(node, dict) or key not in node:
+            break
+        node = node[key]
+    return path
 
 
 def _has_path(data: Any, path: Tuple[Any, ...]) -> bool:

@@ -34,6 +34,7 @@ from .https import HttpsSettings
 from .hud.hud import HudSettings
 from .hud.layout import OverlayId, OverlayPosition
 from .lap_analyzer import LapAnalyzerSettings
+from .launcher import LauncherSettings
 from .mcp_cfg import McpSettings
 from .network import NetworkSettings
 from .pit_time_loss import PitTimeLossF1, PitTimeLossF2
@@ -60,6 +61,7 @@ class PngSettings(ConfigDiffMixin, BaseModel):
     TimeLossInPitsF2: PitTimeLossF2 = Field(default_factory=PitTimeLossF2, description="Pit Time Loss F2")  # type: ignore[valid-type]
     Prediction: PredictionSettings = Field(default_factory=PredictionSettings, description="Prediction")
     MCP: McpSettings = Field(default_factory=McpSettings, description="MCP")
+    Launcher: LauncherSettings = Field(default_factory=LauncherSettings, description="Launcher")
     model_config = ConfigDict(str_strip_whitespace=True)
 
     @model_validator(mode="after")

@@ -43,7 +43,8 @@ from apps.launcher.subsystems import (BackendAppMgr, BrokerAppMgr, HudAppMgr,
                                       McpAppMgr, PngAppMgrBase,
                                       PngAppMgrConfig, WebAppMgr)
 from lib.assets_loader import load_fonts, load_icon
-from lib.config import PngSettings, load_config_from_json, save_config_to_json
+from lib.config import (LauncherSettings, PngSettings, load_config_from_json,
+                        save_config_to_json)
 from lib.debug_bundle import BundleEntry
 from lib.file_path import get_app_base_dir, resolve_user_file
 from meta.meta import APP_NAME
@@ -227,6 +228,8 @@ class PngLauncherWindow(QMainWindow):
         self.integration_test_mode = integration_test_mode
         self.logger.debug("Starting with config file %s", config_file)
         self.config_file_path = resolve_user_file(config_file if config_file else "png_config.json")
+        # Checked before loading, which creates the file
+        self.is_new_user = not Path(self.config_file_path).exists()
         self.settings: PngSettings = load_config_from_json(self.config_file_path, logger=self.logger)
 
         # Update button blink timer
@@ -957,6 +960,13 @@ class PngLauncherWindow(QMainWindow):
         self.settings = new_settings
         for subsystem in self.subsystems:
             subsystem.curr_settings = self.settings
+
+    def save_launcher_settings(self, launcher_settings: LauncherSettings):
+        """Replace the Launcher section and save. Applies to the launcher only, so no subsystem restarts"""
+        new_settings = self.settings.model_copy(update={"Launcher": launcher_settings})
+        # Every manager's copy too, or the next overlay save would write the old section back
+        self.update_settings(new_settings)
+        self.save_settings_to_disk(new_settings)
 
     def save_settings_to_disk(self, settings: PngSettings, path: Optional[str] = None):
         """Save the settings to disk"""

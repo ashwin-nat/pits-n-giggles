@@ -39,9 +39,9 @@ from hypothesis import strategies as st
 from hypothesis.provisional import domains
 from pydantic import BaseModel, ValidationError
 
-from lib.config import (AutoOpenDashboardMode, CaptureSettings, DisplaySettings, ForwardingSettings,
+from lib.config import (AnnouncementSettings, AutoOpenDashboardMode, CaptureSettings, DisplaySettings, ForwardingSettings,
                         HarvestPowerSmoothing, HttpsSettings, HudSettings, LapAnalyzerSensorSettings,
-                        LapAnalyzerSettings, MfdPageSettings, MfdSettings,
+                        LapAnalyzerSettings, LauncherSettings, MfdPageSettings, MfdSettings,
                         MfdTyreWearRateType, NetworkSettings, OpacityOverride, OverlayId, OverlayPosition,
                         OverlaysFuelEstimationMode,
                         OverlaysSpeedUnit, PitTimeLossF1, PitTimeLossF2, PngSettings, PredictionSettings,
@@ -391,6 +391,7 @@ FIELDS: Dict[Type[BaseModel], Dict[str, FieldSpec]] = {
                             "post_tt_data_autosave", "save_race_ctrl_msg", "just_in_case_autosave",
                             "unified_save_format"),
     SaveViewerSettings: _flags("enable_write_api"),
+    LauncherSettings: _flags("advanced_mode"),
     LapAnalyzerSettings: _flags("enable"),
     LapAnalyzerSensorSettings: _flags(*LapAnalyzerSensorSettings.model_fields),
     DisplaySettings: {
@@ -485,6 +486,7 @@ EXAMPLE_ONLY: Dict[Type[BaseModel], Set[str]] = {
     HudSettings: {"layout", "my_team_logo_path"},   # layout: dict keyed by overlay id; logo: existing .svg/.png file
     TimingTowerColOptions: {"cols"},            # dict keyed by column id
     MfdSettings: {"pages"},                     # dict keyed by page id
+    AnnouncementSettings: {"seen"},             # list of ids
 }
 
 # Values for required fields, so a case can set one field and leave the rest to defaults
@@ -576,6 +578,7 @@ EXAMPLE_ONLY_VALUES: Dict[Type[BaseModel], st.SearchStrategy] = {
     # Enabling HTTPS needs real key/cert files; a test that makes them passes its own via extra
     HttpsSettings: st.just({"enabled": False}),
     ForwardingSettings: _FORWARDING,
+    AnnouncementSettings: st.fixed_dictionaries({"seen": st.lists(st.text(), max_size=4)}),
     HudSettings: st.fixed_dictionaries({"layout": st.dictionaries(
         st.sampled_from([o.value for o in OverlayId]),
         st.fixed_dictionaries({

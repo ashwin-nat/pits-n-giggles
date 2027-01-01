@@ -1509,7 +1509,8 @@ class SettingsWindow(QDialog):
         )
 
         if reply == QMessageBox.StandardButton.Yes:
-            self.working_settings = PngSettings()
+            # Launcher holds window state, not settings the user can see here
+            self.working_settings = PngSettings(Launcher=self.working_settings.Launcher)
             self._populate_widgets_from_settings()
             self.parent_window.info_log("Settings reset to factory default values")
 
