@@ -24,6 +24,7 @@
 
 import json
 import sys
+import threading
 import time
 import webbrowser
 from datetime import datetime
@@ -39,6 +40,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QGridLayout,
                                QWidget)
 
 from apps.launcher.logger import get_rotating_logger
+from apps.launcher.session_import import get_import_dir
 from apps.launcher.subsystems import (BackendAppMgr, BrokerAppMgr, HudAppMgr,
                                       McpAppMgr, PngAppMgrBase,
                                       PngAppMgrConfig, WebAppMgr)
@@ -197,6 +199,7 @@ class PngLauncherWindow(QMainWindow):
         self.ver_str = ver_str
         self.debug_mode = debug_mode
         self._last_open_dir: Optional[str] = str(get_app_base_dir())
+        self.closing = threading.Event()    # Set once the launcher starts to shut down
         self._start_time = time.time()
 
         self.console = None
@@ -549,7 +552,7 @@ class PngLauncherWindow(QMainWindow):
 
     def _create_session_dirs(self, settings: PngSettings):
         """Create the sessions folder and its import folder. A failure is logged, not raised"""
-        import_dir = Path(resolve_user_file(settings.Capture.session_dir)) / "import"
+        import_dir = get_import_dir(Path(resolve_user_file(settings.Capture.session_dir)))
         try:
             import_dir.mkdir(parents=True, exist_ok=True)
         except OSError as e:
@@ -741,6 +744,7 @@ class PngLauncherWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent):
         self.info_log("Shutting down launcher...")
+        self.closing.set()
 
         self.shutdown_dialog = ShutdownDialog(self)
         self.shutdown_dialog.show()
@@ -875,6 +879,13 @@ class PngLauncherWindow(QMainWindow):
             self._last_open_dir = str(Path(file_path).parent)
             return file_path
         return None
+
+    def select_files(self, title: str, file_filter: str) -> List[str]:
+        """Open a file dialog that takes several files and return their paths. Empty if cancelled."""
+        file_paths, _ = QFileDialog.getOpenFileNames(self, title, self._last_open_dir, file_filter)
+        if file_paths:
+            self._last_open_dir = str(Path(file_paths[0]).parent)
+        return file_paths
 
     def on_settings_clicked(self):
         """Handle settings button click"""

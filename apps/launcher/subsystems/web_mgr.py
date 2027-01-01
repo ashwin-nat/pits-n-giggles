@@ -22,15 +22,17 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
+import threading
 import webbrowser
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-from PySide6.QtCore import QUrl, Signal
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QMessageBox, QPushButton
 
+from apps.launcher.session_import import (ImportResult, find_already_imported,
+                                          import_sessions)
 from lib.child_proc_mgmt import extract_sessions_summary_from_line
 from lib.config import PngSettings
 from lib.error_status import PNG_ERROR_CODE_HTTP_PORT_IN_USE
@@ -52,6 +54,7 @@ class WebAppMgr(PngAppMgrBase):
 
     # Emitted from any thread. Carries nothing: read sessions_summary
     sessions_changed = Signal()
+    _import_finished = Signal(object)   # ImportResult, from the import thread
 
     def __init__(self,
                  common_cfg: PngAppMgrConfig):
@@ -86,6 +89,8 @@ class WebAppMgr(PngAppMgrBase):
         ))
         self._sessions_summary: Optional[Dict[str, Any]] = None
         self.register_line_handler(self._handle_sessions_summary)
+        self._importing = False
+        self._import_finished.connect(self._on_import_finished)
 
     @property
     def sessions_summary(self) -> Optional[Dict[str, Any]]:
@@ -137,14 +142,66 @@ class WebAppMgr(PngAppMgrBase):
         webbrowser.open(f'{self.proto}://localhost:{self.port}/player-stream-overlay', new=2)
 
     def import_callback(self):
-        """Callback for the import button. Opens the import dialog."""
-        self.debug_log(f"{self.DISPLAY_NAME}: Import button pressed")
-        import_dir = Path(resolve_user_file(self.curr_settings.Capture.session_dir)) / "import"
-        self.show_success(
-            "Import Session Data",
-            "Paste your session files into this folder"
-        )
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(import_dir)))
+        """Let the user pick session files, and copy them into the sessions folder in the background."""
+        # A web restart enables the button again while an import is still running
+        if self._importing:
+            return
+        files = [Path(file) for file in self.window.select_files("Import Sessions", "Session files (*.pngt *.json)")]
+        if not files:
+            return
+
+        session_dir = Path(resolve_user_file(self.curr_settings.Capture.session_dir))
+        replace_existing = False
+        if existing := find_already_imported(files, session_dir):
+            answer = self._ask_replace(len(existing), len(files))
+            if answer is None:
+                return
+            replace_existing = answer
+
+        self._importing = True
+        self.set_button_state(self.import_button, False)
+        self.info_log(f"Importing {len(files)} session file(s)...")
+        # Its own thread: saving settings waits for the shared pool. Not a daemon, so a close finishes the current file
+        threading.Thread(target=self._run_import, args=(files, session_dir, replace_existing),
+                         name="Session import").start()
+
+    def _ask_replace(self, num_existing: int, num_files: int) -> Optional[bool]:
+        """Ask what to do with files that were already imported
+
+        Returns:
+            Optional[bool]: True to replace them, False to skip them, None to cancel the import
+        """
+        box = QMessageBox(QMessageBox.Icon.Question, "Import Sessions",
+                          f"Already imported: {num_existing} of the {num_files} chosen file(s). "
+                          "Replace them or skip them?",
+                          parent=self.window)
+        replace_button = box.addButton("Replace", QMessageBox.ButtonRole.AcceptRole)
+        skip_button = box.addButton("Skip", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(skip_button)
+        box.exec()
+        if box.clickedButton() is replace_button:
+            return True
+        return False if box.clickedButton() is skip_button else None
+
+    def _run_import(self, files: List[Path], session_dir: Path, replace_existing: bool):
+        """Import thread: copy the files, then report back to the UI thread"""
+        result = import_sessions(files, session_dir, replace_existing, should_stop=self.window.closing.is_set)
+        for name, reason in result.failed.items():
+            self.error_log(f"Could not import {name}: {reason}")
+        self._import_finished.emit(result)
+
+    def _on_import_finished(self, result: ImportResult):
+        """Tell the user how the import went"""
+        self._importing = False
+        if self.window.closing.is_set():
+            return
+        self.set_button_state(self.import_button, self.is_running)
+
+        box = QMessageBox(QMessageBox.Icon.Warning if result.failed else QMessageBox.Icon.Information,
+                          "Import Sessions", str(result), QMessageBox.StandardButton.Close, self.window)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.exec()
 
     def on_settings_change(self, new_settings: PngSettings) -> bool:
         """Handle changes in settings for the web application
