@@ -37,8 +37,10 @@ from types import SimpleNamespace
 
 import allure
 import pytest
+from watchfiles import Change
 
 import apps.web.save_viewer_routes as routes
+from apps.web import session_discovery
 from apps.web.session_discovery import (CACHE_FILE, _normalize_saved_at,
                                         build_session_list, load_session_json,
                                         parse_filename, to_slug)
@@ -329,6 +331,39 @@ async def test_container_session_data_loads_by_slug(tmp_path, monkeypatch):
     data = await load_session_json(tmp_path, slug_map, to_slug(Path(_GOOD_NAME)))
 
     assert data['session-info']['track-id'] == 'Sakhir'
+
+
+@allure.story("Load")
+@allure.title("A replaced session is read again, and the other loaded ones stay cached")
+async def test_replaced_session_is_read_again(tmp_path, monkeypatch):
+    """Loads two sessions, then replaces both files. The folder watcher reports only the first, as a different
+    spelling of its path.
+
+    Expected: the first now loads its new data. The second still loads what it had, which shows that only the
+    reported file was dropped."""
+    async def _one_change(*_args, **_kwargs):
+        yield {(Change.modified, str(tmp_path / "import" / ".." / "first.json"))}
+
+    async def _no_rebuild(_server):
+        pass
+    monkeypatch.setattr(routes, "awatch", _one_change)
+    monkeypatch.setattr(routes, "rebuild_session_cache", _no_rebuild)
+    monkeypatch.setattr(session_discovery, "check_recompute_json", lambda _data: False)
+    slug_map = {"first": "first.json", "second": "second.json"}
+
+    async def _load_both():
+        return [(await load_session_json(tmp_path, slug_map, slug))["version"] for slug in slug_map]
+
+    def _write_both(version):
+        for name in slug_map.values():
+            (tmp_path / name).write_text(json.dumps({"version": version}), encoding="utf-8")
+
+    _write_both(1)
+    assert await _load_both() == [1, 1]
+    _write_both(2)
+    await routes.sessions_watch_loop(SimpleNamespace(m_session_dir=tmp_path, m_logger=_logger()))
+
+    assert await _load_both() == [2, 1]
 
 
 @allure.story("Containers")

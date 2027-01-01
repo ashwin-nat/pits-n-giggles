@@ -659,6 +659,12 @@ async def load_session_json(
         return None
 
 
+def forget_loaded_session(path: Path) -> None:
+    """Make load_session_json() read this file again the next time. Call when the file changed or is gone."""
+    # Resolved like in load_session_json(), to get the same cache key
+    _cached_load.cache_invalidate(str(path.resolve()))
+
+
 # -------------------------------------- RECOMPUTE HELPERS -------------------------------------------------------------
 
 def check_recompute_json(json_data: Dict[str, Any]) -> bool:

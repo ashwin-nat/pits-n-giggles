@@ -50,8 +50,8 @@ from lib.file_discovery import log_parse_times, watch_filter
 from lib.pngt import PngtError
 
 from .session_discovery import (CACHE_FILE, build_session_list,
-                                formula_group_key, is_container,
-                                read_container_session_data)
+                                forget_loaded_session, formula_group_key,
+                                is_container, read_container_session_data)
 
 if TYPE_CHECKING:
     from .web_server import WebServer
@@ -340,6 +340,8 @@ async def sessions_watch_loop(server: "WebServer") -> None:
             server.m_session_dir, stop_event=_watch_stop,
             watch_filter=lambda change, path: accept_json(change, path) or accept_pngt(change, path)):
         server.m_logger.debug("Session cache: change detected: %s", sorted(changes))
+        for _, path in changes:
+            forget_loaded_session(Path(path))
         try:
             await rebuild_session_cache(server)
         except Exception:  # pylint: disable=broad-exception-caught
