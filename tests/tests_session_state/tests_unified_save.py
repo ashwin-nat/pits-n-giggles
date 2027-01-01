@@ -72,6 +72,7 @@ GATES = pytest.mark.parametrize("autosave, lap_analyzer",
 UNIFIED = pytest.mark.parametrize("unified_save", [True], indirect=True)
 SAVED, SKIPPED, SAVE_END = ("report_session_saved_from_child", "report_session_save_skipped_from_child",
                             "report_pngt_save_end_from_child")
+SAVE_FAILED = "report_session_save_failed_from_child"
 
 pytestmark = allure.feature("Unified save")
 
@@ -326,13 +327,17 @@ async def test_unreachable_session_dir_does_not_break_telemetry(manager: Injecti
                                                                 handler: F1TelemetryHandler, settings: PngSettings,
                                                                 fake_subsystem: FakeSubsystem, user_data_dir: Path,
                                                                 caplog: pytest.LogCaptureFixture,
+                                                                monkeypatch: pytest.MonkeyPatch,
+                                                                tokens: TokenRecorder,
                                                                 unified_save: bool, trigger: str,
                                                                 session: SessionType24) -> None:
     """A race with Capture.session_dir somewhere that cannot be created: below a path that is a file. Then
     FINAL_CLASSIFICATION, or a LAP_DATA on UID 200.
 
-    Expected: the packet is handled without an exception, no .pngt write starts, and every failed write is logged.
-    There is one in the unified format, and two (JSON and .pngt) in separate files."""
+    Expected: the packet is handled without an exception, no .pngt write starts, and every failed write is logged
+    and reported to the launcher. There is one in the unified format, and two (JSON and .pngt) in separate files."""
+    # The just-in-case JSON is written by ManualSaveRsp, which reports for itself
+    monkeypatch.setattr(manual_save_module, SAVE_FAILED, lambda path: tokens.records.append((SAVE_FAILED, path)))
     blocker = user_data_dir / "not_a_folder"
     blocker.write_text("", encoding="utf-8")
     await _session(manager, packets, session)
@@ -348,6 +353,7 @@ async def test_unreachable_session_dir_does_not_break_telemetry(manager: Injecti
     assert fake_subsystem.process_calls == []
     failures = [record.message for record in caplog.records if record.message.startswith("Failed to write")]
     assert len(failures) == (1 if unified_save else 2)
+    assert len(_tokens(tokens, SAVE_FAILED)) == len(failures)
 
 
 # ------------------------- JUST IN CASE -------------------------------------------------------------------------------
@@ -634,6 +640,7 @@ async def test_claim_released_after_a_failed_write(manager: InjectingTelemetryMa
     failed = _writes(fake_subsystem)[0].dest_path
     assert any(record.message.startswith(f"Failed to write {failed}") for record in caplog.records)
     assert _tokens(tokens, SAVE_END) == [str(failed)]
+    assert _tokens(tokens, SAVE_FAILED) == [str(failed)]
     assert handler.m_save_tasks == set()
 
     await _manual_save(handler)

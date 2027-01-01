@@ -43,6 +43,8 @@ from apps.backend.state_mgmt_layer.save_request import (SaveReason,
                                                         release_claim)
 from lib.child_proc_mgmt import (report_pngt_save_end_from_child,
                                  report_pngt_save_start_from_child,
+                                 report_receiving_from_child,
+                                 report_session_save_failed_from_child,
                                  report_session_save_skipped_from_child,
                                  report_session_saved_from_child)
 from lib.config import CaptureSettings
@@ -167,7 +169,7 @@ class F1TelemetryHandler:
         self.m_udp_forwarder: Optional[AsyncUDPForwarder] = None
         self.m_version: str = ctx.subsystem.version
         self.m_wdt: WatchDogTimerAsync = WatchDogTimerAsync(
-            status_callback=self.m_session_state_ref.setConnectedToSim,
+            status_callback=self._onReceivingChanged,
             timeout=float(settings.Network.wdt_interval_sec),
         )
         self.m_menu_wdt: WatchDogTimerAsync = WatchDogTimerAsync(
@@ -291,6 +293,15 @@ class F1TelemetryHandler:
         self.m_session_state_ref.m_pkt_count += 1
         if self.m_should_forward:
             await self.m_packet_forward_queue.put(packet)
+
+    def _onReceivingChanged(self, receiving: bool) -> None:
+        """Called by the watchdog when the game starts or stops sending data.
+
+        Args:
+            receiving (bool): Whether packets are arriving.
+        """
+        self.m_session_state_ref.setConnectedToSim(receiving)
+        report_receiving_from_child(receiving)
 
     def _kick_periodic_packet_timer(self) -> None:
         """Kick the menu-detection watchdog. Called on every periodic (non-EVENT) packet."""
@@ -841,6 +852,7 @@ class F1TelemetryHandler:
         except Exception: # pylint: disable=broad-exception-caught
             # No need to crash the app just because write failed
             self.m_logger.exception("Failed to write %s [%s]", request.dest_path, request)
+            report_session_save_failed_from_child(str(request.dest_path))
         finally:
             report_pngt_save_end_from_child(str(request.dest_path))
             release_claim(request.dest_path)
@@ -920,6 +932,7 @@ class F1TelemetryHandler:
         except Exception: # pylint: disable=broad-exception-caught
             # No need to crash the app just because write failed
             self.m_logger.exception("Failed to write race info to %s [UID: %d]", file_name, session_uid)
+            report_session_save_failed_from_child(file_name)
 
     def prepareLapTelemetryWrite(self) -> Optional[Tuple[Path, tuple]]:
         """Captures everything postGameDumpLapTelemetry() needs from session_state.
@@ -987,6 +1000,7 @@ class F1TelemetryHandler:
         except Exception: # pylint: disable=broad-exception-caught
             # No need to crash the app just because write failed
             self.m_logger.exception("Failed to write telemetry to %s", dest_path)
+            report_session_save_failed_from_child(str(dest_path))
         finally:
             report_pngt_save_end_from_child(str(dest_path))
 

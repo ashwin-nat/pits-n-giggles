@@ -263,6 +263,7 @@ class PngLauncherWindow(QMainWindow):
             assert subsystem.SHORT_NAME
             assert subsystem.SHORT_NAME not in self.subsystems_short_names
             self.subsystems_short_names.add(subsystem.SHORT_NAME)
+            subsystem.crashed.connect(self._on_subsystem_crashed)
 
         self.show_success_signal.connect(self._show_success_safe)
         self.show_error_signal.connect(self._show_error_safe)
@@ -982,6 +983,10 @@ class PngLauncherWindow(QMainWindow):
             self.updates_btn.setStyleSheet(self.BUTTON_STYLESHEET)
 
     def _show_error_safe(self, title: str, message: str):
+        QMessageBox.critical(self, title, message)
+
+    def _on_subsystem_crashed(self, title: str, message: str, _will_restart: bool):
+        """Tell the user a subsystem crashed"""
         QMessageBox.critical(self, title, message)
 
     def _show_success_safe(self, title: str, message: str):

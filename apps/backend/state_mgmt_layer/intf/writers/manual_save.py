@@ -28,7 +28,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from apps.backend.state_mgmt_layer.session_state import SessionState
-from lib.child_proc_mgmt import report_session_saved_from_child
+from lib.child_proc_mgmt import (report_session_save_failed_from_child,
+                                 report_session_saved_from_child)
 from lib.save_to_disk import save_json_to_file
 
 # ------------------------- API - CLASSES ------------------------------------------------------------------------------
@@ -124,6 +125,7 @@ class ManualSaveRsp:
             return {"status": "success", "message": f"Data saved to {path}"}
         except Exception as e:  # pylint: disable=broad-except
             self.m_logger.exception("Failed to write session info to %s", self.m_file_name)
+            report_session_save_failed_from_child(self.m_file_name)
             return {
                 "status": "error",
                 "message": f"Failed to write session info: {e.__class__.__name__}: {e}"

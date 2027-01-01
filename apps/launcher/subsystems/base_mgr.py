@@ -200,7 +200,23 @@ class ExitReason:
     title: str
     message: str
     can_restart: bool
-    settings_field: Optional[str] = None
+    settings_field: Optional[str] = None    # As shown to the user
+    settings_path: Optional[str] = None     # "Section.field" of the setting that fixes it
+
+@dataclass(frozen=True)
+class SubsystemHealth:
+    """A subsystem's lifecycle state, and how it got there.
+
+    Attributes:
+        state: Current lifecycle state.
+        will_restart: It stopped, and a restart follows without the user doing anything.
+        gave_up: It crashed, hung or failed to start, and nothing will restart it.
+        exit_reason: Why the process exited by itself. None for any other transition.
+    """
+    state: AppState
+    will_restart: bool = False
+    gave_up: bool = False
+    exit_reason: Optional[ExitReason] = None
 
 @dataclass(slots=True, frozen=True)
 class PngAppMgrConfig:
@@ -225,6 +241,10 @@ class PngAppMgrBase(QObject):
 
     # Qt signals
     status_changed = Signal(str)
+    # Emitted for every subsystem, displayed or not, from any thread. Carries nothing: read the
+    # health property, since queued values from two threads could arrive out of order
+    health_changed = Signal()
+    crashed = Signal(str, str, bool)    # title, message, whether a restart follows
     post_start_signal = Signal()
     post_stop_signal = Signal()
 
@@ -326,7 +346,7 @@ class PngAppMgrBase(QObject):
         self._process_lock = threading.Lock()
 
         # Lifecycle state. Transitions are made under _process_lock; reads are lock-free.
-        self._state = AppState.STOPPED
+        self._health = SubsystemHealth(AppState.STOPPED)
         # Overrides the state's own display string when set (crash reason, restart counter)
         self._status_label: Optional[str] = None
         # Takes priority over both when set (e.g. "Saving"); None defers to the above
@@ -373,6 +393,15 @@ class PngAppMgrBase(QObject):
         """IPC port reported by the running child, or None if there is no child or it has not
         reported one yet"""
         return self._run.ipc_port if self._run else None
+
+    @property
+    def health(self) -> SubsystemHealth:
+        """Current lifecycle state and how it got there"""
+        return self._health
+
+    @property
+    def _state(self) -> AppState:
+        return self._health.state
 
     @property
     def status(self) -> str:
@@ -475,7 +504,7 @@ class PngAppMgrBase(QObject):
 
             except Exception as e: # pylint: disable=broad-exception-caught
                 self.error_log(f"Failed to start {self.DISPLAY_NAME}: {e}")
-                self._set_state_locked(AppState.CRASHED)
+                self._set_state_locked(AppState.CRASHED, gave_up=True)
                 self._lifecycle_stats.track_event("lifecycle", "start_failed")
                 start_error = f"Failed to start {self.DISPLAY_NAME}: {e}"
 
@@ -530,18 +559,19 @@ class PngAppMgrBase(QObject):
                 name=f"{self.DISPLAY_NAME}-{name}"
             ).start()
 
-    def stop(self, reason: str, final_state: AppState = AppState.STOPPED):
+    def stop(self, reason: str, final_state: AppState = AppState.STOPPED, gave_up: bool = False):
         """Stop the subsystem process
 
         Args:
             reason: Why the subsystem is being stopped
             final_state: State to settle in once the child is gone. RESTARTING keeps the manager
                          marked as shutting down across a restart's stop/start seam.
+            gave_up: The launcher is stopping it because it failed, not because it was asked to
         """
         with self._lifecycle_lock:
-            self._do_stop(reason, final_state)
+            self._do_stop(reason, final_state, gave_up)
 
-    def _do_stop(self, reason: str, final_state: AppState):
+    def _do_stop(self, reason: str, final_state: AppState, gave_up: bool = False):
         """Body of stop(). Caller holds _lifecycle_lock, and holds it for the whole shutdown:
         restart() needs the child to actually be gone when this returns, and _monitor_exit
         needs a settled state to mean that no shutdown is in flight.
@@ -552,7 +582,9 @@ class PngAppMgrBase(QObject):
         Args:
             reason: Why the subsystem is being stopped
             final_state: State to settle in once the child is gone
+            gave_up: The launcher is stopping it because it failed
         """
+        will_restart = final_state is AppState.RESTARTING
         with self._process_lock:
             if self._state not in STOPPABLE_STATES:
                 self.debug_log(f"{self.DISPLAY_NAME} is not running")
@@ -560,7 +592,7 @@ class PngAppMgrBase(QObject):
 
             # Claim the stop while holding the lock: _monitor_exit reads the state to tell an
             # expected exit from a crash, and a concurrent stop() must bail out on it.
-            self._set_state_locked(AppState.STOPPING)
+            self._set_state_locked(AppState.STOPPING, will_restart=will_restart)
             run = self._run
 
         self._publish_status()
@@ -582,9 +614,9 @@ class PngAppMgrBase(QObject):
         else:
             self._terminate_process(run)
 
-        self._finalize_stop(final_state)
+        self._finalize_stop(SubsystemHealth(final_state, will_restart=will_restart, gave_up=gave_up))
 
-    def _finalize_stop(self, state: AppState, label: Optional[str] = None):
+    def _finalize_stop(self, health: SubsystemHealth, label: Optional[str] = None):
         """Clear per-run state, publish the terminal state and fire the post-stop hook.
 
         Shared tail of the expected (stop) and unexpected (crash) shutdown paths. Must be
@@ -592,14 +624,15 @@ class PngAppMgrBase(QObject):
         connected slot, which must never run while the lock is held.
 
         Args:
-            state: State to settle in now that no child process is left
+            health: State to settle in now that no child process is left
             label: Display string, if the state's own name is not specific enough
         """
         with self._process_lock:
             # Dropping the run is the whole cleanup: its threads can still write to it, but
             # nothing reads it any more, and `mgr._run is run` now answers False for all of them
             self._run = None
-            self._set_state_locked(state, label)
+            self._health = health
+            self._status_label = label
 
         self._publish_status()
         if self._post_stop_hook:
@@ -619,7 +652,7 @@ class PngAppMgrBase(QObject):
             if self.is_running:
                 self._do_stop(_reason, final_state=AppState.RESTARTING)
             else:
-                self._set_state(AppState.RESTARTING)
+                self._set_state(AppState.RESTARTING, will_restart=True)
 
         time.sleep(1)  # Brief pause
 
@@ -674,7 +707,8 @@ class PngAppMgrBase(QObject):
         )
         self._set_state(
             AppState.RESTARTING,
-            label=f"Restarting ({self._restart_count}/{self.max_restart_attempts})")
+            label=f"Restarting ({self._restart_count}/{self.max_restart_attempts})",
+            will_restart=True)
 
         # Wait before restarting
         time.sleep(self.restart_delay)
@@ -826,15 +860,17 @@ class PngAppMgrBase(QObject):
         self._integration_fail(err_msg, ret_code)
 
         reason = self.exit_reasons.get(ret_code, self.exit_reasons[PNG_ERROR_CODE_UNKNOWN])
-        self._finalize_stop(AppState.CRASHED, label=reason.status)
+        # Decided before publishing the crash, so nobody takes one that recovers for one that does not
+        will_restart = self._should_auto_restart(ret_code)
+        self._finalize_stop(
+            SubsystemHealth(AppState.CRASHED, will_restart=will_restart, gave_up=not will_restart, exit_reason=reason),
+            label=reason.status)
 
-        if reason.settings_field:
-            self.show_error(reason.title, f"{reason.message}\nField: {reason.settings_field}")
-        else:
-            self.show_error(reason.title, reason.message)
+        message = f"{reason.message}\nField: {reason.settings_field}" if reason.settings_field else reason.message
+        self.crashed.emit(reason.title, message, will_restart)
 
         # Attempt auto-restart if enabled
-        if self._should_auto_restart(ret_code):
+        if will_restart:
             threading.Thread(
                 target=self._auto_restart,
                 daemon=True,
@@ -923,7 +959,7 @@ class PngAppMgrBase(QObject):
                         name=f"{self.DISPLAY_NAME}-hang-restart"
                     ).start()
                 else:
-                    self.stop("Heartbeat failure")
+                    self.stop("Heartbeat failure", gave_up=True)
                 break
 
             run.stop_heartbeat.wait(self.heartbeat_interval)
@@ -1001,18 +1037,20 @@ class PngAppMgrBase(QObject):
         if self._post_start_hook:
             self.post_start_signal.emit()
 
-    def _set_state(self, state: AppState, label: Optional[str] = None):
+    def _set_state(self, state: AppState, label: Optional[str] = None, will_restart: bool = False):
         """Transition to a new state and publish it. Must be called without _process_lock held.
 
         Args:
             state: New state
             label: Display string, if the state's own name is not specific enough
+            will_restart: A restart follows without the user doing anything
         """
         with self._process_lock:
-            self._set_state_locked(state, label)
+            self._set_state_locked(state, label, will_restart=will_restart)
         self._publish_status()
 
-    def _set_state_locked(self, state: AppState, label: Optional[str] = None):
+    def _set_state_locked(self, state: AppState, label: Optional[str] = None,
+                          will_restart: bool = False, gave_up: bool = False):
         """Transition to a new state without publishing it.
 
         For transitions that must be atomic with the surrounding critical section. The caller
@@ -1021,15 +1059,18 @@ class PngAppMgrBase(QObject):
         Args:
             state: New state
             label: Display string, if the state's own name is not specific enough
+            will_restart: A restart follows without the user doing anything
+            gave_up: It failed, and nothing will restart it
         """
-        self._state = state
+        self._health = SubsystemHealth(state, will_restart=will_restart, gave_up=gave_up)
         self._status_label = label
 
     def _publish_status(self):
-        """Emit the current display string. Must be called without _process_lock held, since a
+        """Announce the current state and display string. Must be called without _process_lock held, since a
         directly connected slot would otherwise run under it."""
         if self.SHOULD_DISPLAY:
             self.status_changed.emit(self.status)
+        self.health_changed.emit()
 
     # Logging methods
     def info_log(self, message: str, src: str = ''):

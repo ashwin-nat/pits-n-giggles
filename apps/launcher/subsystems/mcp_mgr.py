@@ -71,7 +71,8 @@ class McpAppMgr(PngAppMgrBase):
             title="MCP server Port conflict",
             message="This TCP port is already in use by another process. Please close the other process and try again or change the port.",
             can_restart=False,
-            settings_field='MCP Settings -> "MCP HTTP Server Port"'
+            settings_field='MCP Settings -> "MCP HTTP Server Port"',
+            settings_path="MCP.mcp_http_port"
         ))
 
     def get_start_by_default(self) -> bool:

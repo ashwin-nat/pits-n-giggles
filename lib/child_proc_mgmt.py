@@ -22,9 +22,10 @@
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
+import json
 import os
 import re
-from typing import Optional
+from typing import Any, Dict, Optional
 # -------------------------------------- CONSTANTS -----------------------------------------------------------------------
 
 _PID_TAG_PREFIX = "<<PNG_LAUNCHER_CHILD_PID:"
@@ -42,6 +43,12 @@ _PNGT_SAVE_START_TAG_PREFIX = "<<PNG_PNGT_SAVE_START:"
 _PNGT_SAVE_START_TAG_REGEX = re.compile(fr"{_PNGT_SAVE_START_TAG_PREFIX}(.+?)>>")
 _PNGT_SAVE_END_TAG_PREFIX = "<<PNG_PNGT_SAVE_END:"
 _PNGT_SAVE_END_TAG_REGEX = re.compile(fr"{_PNGT_SAVE_END_TAG_PREFIX}(.+?)>>")
+_SESSION_SAVE_FAILED_TAG_PREFIX = "<<PNG_SESSION_SAVE_FAILED:"
+_SESSION_SAVE_FAILED_TAG_REGEX = re.compile(fr"{_SESSION_SAVE_FAILED_TAG_PREFIX}(.+?)>>")
+_RECEIVING_TAG_PREFIX = "<<PNG_RECEIVING:"
+_RECEIVING_TAG_REGEX = re.compile(fr"{_RECEIVING_TAG_PREFIX}([01])>>")
+_SESSIONS_SUMMARY_TAG_PREFIX = "<<PNG_SESSIONS_SUMMARY:"
+_SESSIONS_SUMMARY_TAG_REGEX = re.compile(fr"{_SESSIONS_SUMMARY_TAG_PREFIX}(.+)>>")
 
 # Set by the integration runner on the app it spawns, and inherited by every process below
 # it. Gates the two things that exist only for that runner: the session save tokens here,
@@ -51,6 +58,11 @@ _PNGT_SAVE_END_TAG_REGEX = re.compile(fr"{_PNGT_SAVE_END_TAG_PREFIX}(.+?)>>")
 _INTEGRATION_TEST_ENV_VAR = "PNG_INTEGRATION_TEST"
 
 # -------------------------------------- FUNCTIONS ---------------------------------------------------------------------
+
+def _print_token(prefix: str, payload: str) -> None:
+    """Print a token with a free-form payload. Anything outside ASCII is backslash-escaped."""
+    # A path can hold characters the pipe's encoding (cp1252 on Windows) cannot, and print() would raise
+    print(f"{prefix}{payload.encode('ascii', 'backslashreplace').decode('ascii')}>>", flush=True)
 
 def report_pid_from_child():
     """Call this in the child process to print its actual PID to stdout."""
@@ -117,7 +129,7 @@ def report_session_saved_from_child(file_path: str) -> None:
     """
     if not is_integration_test_mode():
         return
-    print(f"{_SESSION_SAVED_TAG_PREFIX}{file_path}>>", flush=True)
+    _print_token(_SESSION_SAVED_TAG_PREFIX, file_path)
 
 def extract_saved_path_from_line(line: str) -> Optional[str]:
     """Parse a written session save path from a line of stdout.
@@ -144,7 +156,7 @@ def report_integration_fail(message: str) -> None:
     """
     if not is_integration_test_mode():
         return
-    print(f"{_INTEGRATION_FAIL_TAG_PREFIX}{message}>>", flush=True)
+    _print_token(_INTEGRATION_FAIL_TAG_PREFIX, message)
 
 def extract_integration_fail_from_line(line: str) -> Optional[str]:
     """Parse an integration test failure reason from a line of stdout.
@@ -170,7 +182,7 @@ def report_session_save_skipped_from_child(reason: str) -> None:
     """
     if not is_integration_test_mode():
         return
-    print(f"{_SESSION_SAVE_SKIPPED_TAG_PREFIX}{reason}>>", flush=True)
+    _print_token(_SESSION_SAVE_SKIPPED_TAG_PREFIX, reason)
 
 def extract_save_skipped_from_line(line: str) -> Optional[str]:
     """Parse a skipped-save reason from a line of stdout.
@@ -193,7 +205,7 @@ def report_pngt_save_start_from_child(file_path: str) -> None:
     Args:
         file_path (str): Path the .pngt file will be written to
     """
-    print(f"{_PNGT_SAVE_START_TAG_PREFIX}{file_path}>>", flush=True)
+    _print_token(_PNGT_SAVE_START_TAG_PREFIX, file_path)
 
 def extract_pngt_save_start_from_line(line: str) -> Optional[str]:
     """Parse a .pngt save-start path from a line of stdout.
@@ -217,7 +229,7 @@ def report_pngt_save_end_from_child(file_path: str) -> None:
     Args:
         file_path (str): Path the .pngt file was written to
     """
-    print(f"{_PNGT_SAVE_END_TAG_PREFIX}{file_path}>>", flush=True)
+    _print_token(_PNGT_SAVE_END_TAG_PREFIX, file_path)
 
 def extract_pngt_save_end_from_line(line: str) -> Optional[str]:
     """Parse a .pngt save-end path from a line of stdout.
@@ -230,3 +242,63 @@ def extract_pngt_save_end_from_line(line: str) -> Optional[str]:
     """
     match = _PNGT_SAVE_END_TAG_REGEX.search(line)
     return match.group(1) if match else None
+
+def report_session_save_failed_from_child(file_path: str) -> None:
+    """Call this in the child process when writing a session save failed, in either save format.
+
+    Args:
+        file_path (str): Path or name of the file that could not be written
+    """
+    _print_token(_SESSION_SAVE_FAILED_TAG_PREFIX, file_path)
+
+def extract_session_save_failed_from_line(line: str) -> Optional[str]:
+    """Parse a failed save's path from a line of stdout.
+
+    Args:
+        line (str): A line of text from the child process's stdout
+
+    Returns:
+        Optional[str]: The path if the line carries the token, else None
+    """
+    match = _SESSION_SAVE_FAILED_TAG_REGEX.search(line)
+    return match.group(1) if match else None
+
+def report_receiving_from_child(receiving: bool) -> None:
+    """Call this in the child process when the game starts or stops sending data.
+
+    Args:
+        receiving (bool): True if data is arriving, False if it stopped
+    """
+    print(f"{_RECEIVING_TAG_PREFIX}{int(receiving)}>>", flush=True)
+
+def extract_receiving_from_line(line: str) -> Optional[bool]:
+    """Parse whether the game is sending data from a line of stdout.
+
+    Args:
+        line (str): A line of text from the child process's stdout
+
+    Returns:
+        Optional[bool]: True or False if the line carries the token, else None
+    """
+    match = _RECEIVING_TAG_REGEX.search(line)
+    return match.group(1) == "1" if match else None
+
+def report_sessions_summary_from_child(summary: Dict[str, Any]) -> None:
+    """Call this in the child process after a scan of the sessions folder.
+
+    Args:
+        summary (Dict[str, Any]): JSON-serialisable summary of the saved sessions
+    """
+    print(f"{_SESSIONS_SUMMARY_TAG_PREFIX}{json.dumps(summary)}>>", flush=True)
+
+def extract_sessions_summary_from_line(line: str) -> Optional[Dict[str, Any]]:
+    """Parse a sessions summary from a line of stdout.
+
+    Args:
+        line (str): A line of text from the child process's stdout
+
+    Returns:
+        Optional[Dict[str, Any]]: The summary if the line carries the token, else None
+    """
+    match = _SESSIONS_SUMMARY_TAG_REGEX.search(line)
+    return json.loads(match.group(1)) if match else None

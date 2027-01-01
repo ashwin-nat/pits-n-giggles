@@ -283,6 +283,22 @@ def define_save_viewer_routes(server: "WebServer") -> None:
         }), HTTPStatus.OK
 
 
+def build_sessions_summary(sessions: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """What the launcher shows about the saved sessions.
+
+    Args:
+        sessions (List[Dict[str, Any]]): The session list, newest first
+
+    Returns:
+        Dict[str, Any]: The number of sessions, and the newest one's type, track and local ISO date (None if there
+            are no sessions)
+    """
+    latest = None
+    if sessions:
+        latest = {"session-type": sessions[0]["sessionType"], "track": sessions[0]["track"], "date": sessions[0]["date"]}
+    return {"count": len(sessions), "latest": latest}
+
+
 async def rebuild_session_cache(server: "WebServer", is_startup: bool = False) -> None:
     """Rebuild session cache from disk, publishing partial results after each batch. The startup scan also logs
     its parse times."""
@@ -304,6 +320,7 @@ async def rebuild_session_cache(server: "WebServer", is_startup: bool = False) -
         )
         if is_startup:
             log_parse_times(server.m_logger, "Session cache", server.m_stats, CACHE_FILE)
+        server.m_on_sessions_scanned(build_sessions_summary(_sessions_cache))
     except Exception:  # pylint: disable=broad-exception-caught
         server.m_logger.exception("Session cache: error building cache")
     finally:

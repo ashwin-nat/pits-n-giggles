@@ -8,6 +8,7 @@ import sys
 # Add the parent directory to the Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+import allure
 import pytest
 from tests_base import F1TelemetryUnitTestsBase
 
@@ -15,6 +16,7 @@ from lib.child_proc_mgmt import (_INTEGRATION_FAIL_TAG_PREFIX,
                                  _INTEGRATION_TEST_ENV_VAR,
                                  _PNGT_SAVE_END_TAG_PREFIX,
                                  _PNGT_SAVE_START_TAG_PREFIX,
+                                 _SESSION_SAVE_FAILED_TAG_PREFIX,
                                  _SESSION_SAVE_SKIPPED_TAG_PREFIX,
                                  _SESSION_SAVED_TAG_PREFIX,
                                  enable_integration_test_mode,
@@ -23,8 +25,11 @@ from lib.child_proc_mgmt import (_INTEGRATION_FAIL_TAG_PREFIX,
                                  extract_pid_from_line,
                                  extract_pngt_save_end_from_line,
                                  extract_pngt_save_start_from_line,
+                                 extract_receiving_from_line,
                                  extract_save_skipped_from_line,
                                  extract_saved_path_from_line,
+                                 extract_session_save_failed_from_line,
+                                 extract_sessions_summary_from_line,
                                  is_init_complete, is_integration_test_mode,
                                  notify_parent_init_complete,
                                  report_integration_fail,
@@ -32,10 +37,13 @@ from lib.child_proc_mgmt import (_INTEGRATION_FAIL_TAG_PREFIX,
                                  report_pid_from_child,
                                  report_pngt_save_end_from_child,
                                  report_pngt_save_start_from_child,
+                                 report_receiving_from_child,
+                                 report_session_save_failed_from_child,
                                  report_session_save_skipped_from_child,
-                                 report_session_saved_from_child)
+                                 report_session_saved_from_child,
+                                 report_sessions_summary_from_child)
 
-pytestmark = pytest.mark.serial
+pytestmark = [pytest.mark.serial, allure.feature("Launcher tokens")]
 
 # ----------------------------------------------------------------------------------------------------------------------
 
@@ -220,6 +228,8 @@ UNCONDITIONAL_TOKENS = [
      extract_pngt_save_start_from_line, "data/2026_01_01/Race_Monza_2026_01_01_12_00_00.pngt"),
     (_PNGT_SAVE_END_TAG_PREFIX, report_pngt_save_end_from_child,
      extract_pngt_save_end_from_line, "data/2026_01_01/Race_Monza_2026_01_01_12_00_00.pngt"),
+    (_SESSION_SAVE_FAILED_TAG_PREFIX, report_session_save_failed_from_child,
+     extract_session_save_failed_from_line, "data/2026_01_01/Race_Monza_2026_01_01_12_00_00.pngt"),
 ]
 
 TOKENS = GATED_TOKENS + UNCONDITIONAL_TOKENS
@@ -283,6 +293,54 @@ def test_unconditional_reporters_emit_outside_integration_mode(monkeypatch, caps
     line = capsys.readouterr().out.strip()
     assert line == f"{prefix}{payload}>>"
     assert extract_fn(line) == payload
+
+
+@allure.story("Encoding")
+@pytest.mark.parametrize("token_id", TOKEN_IDS)
+@allure.title("{token_id} prints on a stdout that cannot encode its path")
+def test_token_survives_a_narrow_stdout_encoding(monkeypatch, token_id):
+    """Reports a path with Japanese characters on a cp1252 stdout, which is what a child's pipe is on Windows.
+
+    Expected: nothing raises, and the token is parsed back with those characters backslash-escaped."""
+    _, report_fn, extract_fn, _ = TOKENS_BY_ID[token_id]
+    monkeypatch.setenv(_INTEGRATION_TEST_ENV_VAR, "1")
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+
+    report_fn("D:/\u30ec\u30fc\u30b9/Race.pngt")
+
+    assert extract_fn(raw.getvalue().decode("cp1252")) == r"D:/\u30ec\u30fc\u30b9/Race.pngt"
+
+
+@allure.story("Receiving")
+@pytest.mark.parametrize("receiving", [True, False])
+@allure.title("Receiving={receiving} round-trips")
+def test_receiving_round_trip(capsys, receiving):
+    """Reports whether the game is sending data.
+
+    Expected: the line parses back to the same bool. Other lines parse to None, which is not the same as False."""
+    report_receiving_from_child(receiving)
+
+    assert extract_receiving_from_line(capsys.readouterr().out) is receiving
+    assert extract_receiving_from_line("a log line") is None
+
+
+@allure.story("Sessions summary")
+@pytest.mark.parametrize("summary", [
+    {"count": 0, "latest": None},
+    {"count": 42, "latest": {"session-type": "Race", "track": "S\u00e3o Paulo >> {x}", "date": "2026-11-15T12:00:00"}},
+], ids=["no sessions", "sessions"])
+@allure.title("A sessions summary with {summary[count]} sessions round-trips")
+def test_sessions_summary_round_trip(capsys, summary):
+    """Reports a summary, including a track name with an accent and the token's own closing characters.
+
+    Expected: one line of output that parses back to the same dict. Other lines parse to None."""
+    report_sessions_summary_from_child(summary)
+    lines = capsys.readouterr().out.splitlines()
+
+    assert len(lines) == 1
+    assert extract_sessions_summary_from_line(lines[0]) == summary
+    assert extract_sessions_summary_from_line("a log line") is None
 
 
 def test_enable_integration_test_mode_is_visible_to_the_reporters(monkeypatch):

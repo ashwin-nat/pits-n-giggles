@@ -74,7 +74,8 @@ class BrokerAppMgr(PngAppMgrBase):
             title="Pit Wall Downstream Port Conflict",
             message="This TCP port is already in use by another process. Please close the other process and try again or change the port.",
             can_restart=False,
-            settings_field='Network -> "PitWall Downstream Port"'
+            settings_field='Network -> "PitWall Downstream Port"',
+            settings_path="Network.broker_xpub_port"
         ))
         self.register_exit_reason(PNG_ERROR_CODE_XSUB_PORT_IN_USE, ExitReason(
             code=PNG_ERROR_CODE_XSUB_PORT_IN_USE,
@@ -82,7 +83,8 @@ class BrokerAppMgr(PngAppMgrBase):
             title="Pit Wall Downstream Port Conflict",
             message="This TCP port is already in use by another process. Please close the other process and try again or change the port.",
             can_restart=False,
-            settings_field='Network -> "PitWall Upstream Port"'
+            settings_field='Network -> "PitWall Upstream Port"',
+            settings_path="Network.broker_xsub_port"
         ))
         self.register_exit_reason(PNG_ERROR_CODE_ROUTER_PORT_IN_USE, ExitReason(
             code=PNG_ERROR_CODE_ROUTER_PORT_IN_USE,
@@ -90,7 +92,8 @@ class BrokerAppMgr(PngAppMgrBase):
             title="Pit Wall ROUTER Port Conflict",
             message="This TCP port is already in use by another process. Please close the other process and try again or change the port.",
             can_restart=False,
-            settings_field='Network -> "PitWall ROUTER Port"'
+            settings_field='Network -> "PitWall ROUTER Port"',
+            settings_path="Network.broker_router_port"
         ))
 
     def get_buttons(self) -> List[QPushButton]:

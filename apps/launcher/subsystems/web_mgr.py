@@ -25,12 +25,13 @@
 import webbrowser
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, List
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QPushButton
 
+from lib.child_proc_mgmt import extract_sessions_summary_from_line
 from lib.config import PngSettings
 from lib.error_status import PNG_ERROR_CODE_HTTP_PORT_IN_USE
 from lib.file_path import resolve_user_file
@@ -48,6 +49,9 @@ class WebAppMgr(PngAppMgrBase):
     MODULE_PATH = "apps.web"
     DISPLAY_NAME = "Web"
     SHORT_NAME = "WEB"
+
+    # Emitted from any thread. Carries nothing: read sessions_summary
+    sessions_changed = Signal()
 
     def __init__(self,
                  common_cfg: PngAppMgrConfig):
@@ -77,8 +81,33 @@ class WebAppMgr(PngAppMgrBase):
             title="HTTP port in use",
             message="The HTTP port is already in use by another process. Please close the other process and try again or change the port.",
             can_restart=False,
-            settings_field='Network -> "Pits n\' Giggles HTTP Server Port"'
+            settings_field='Network -> "Pits n\' Giggles HTTP Server Port"',
+            settings_path="Network.server_port"
         ))
+        self._sessions_summary: Optional[Dict[str, Any]] = None
+        self.register_line_handler(self._handle_sessions_summary)
+
+    @property
+    def sessions_summary(self) -> Optional[Dict[str, Any]]:
+        """The last {"count", "latest": {"session-type", "track", "date"} or None} the web app reported, kept while it
+        is down. None until the first one"""
+        return self._sessions_summary
+
+    def _handle_sessions_summary(self, line: str) -> bool:
+        """Keep the summary of the saved sessions
+
+        Args:
+            line (str): stdout line
+
+        Returns:
+            bool: True if a sessions summary
+        """
+        summary = extract_sessions_summary_from_line(line)
+        if summary is None:
+            return False
+        self._sessions_summary = summary
+        self.sessions_changed.emit()
+        return True
 
     def get_buttons(self) -> List[QPushButton]:
         """Return a list of button objects directly

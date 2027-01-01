@@ -80,6 +80,7 @@ class WebServer(BaseWebServer):
                  viewer_dir: Path,
                  analyzer_dir: Path,
                  on_ready: Callable[[], None],
+                 on_sessions_scanned: Callable[[Dict[str, Any]], None],
                  fire_and_forget: Callable[[Awaitable[Any], str], None],
                  debug_mode: bool = False,
                  headless: bool = False):
@@ -96,6 +97,8 @@ class WebServer(BaseWebServer):
             on_ready (Callable[[], None]): Called once the server is actually listening. This
                 subsystem is only genuinely up at that point, not when it finishes constructing, so
                 it owns the timing of the init-complete token.
+            on_sessions_scanned (Callable[[Dict[str, Any]], None]): Called with a summary of the saved sessions
+                after every scan of session_dir.
             fire_and_forget (Callable[[Awaitable[Any], str], None]): The subsystem's
                 fire_and_forget(), for the session scans and watch loops started once serving.
             debug_mode (bool, optional): Enable or disable debug mode. Defaults to False.
@@ -115,6 +118,7 @@ class WebServer(BaseWebServer):
             key_path=settings.HTTPS.key_path,
             debug_mode=debug_mode)
         self.m_on_ready: Callable[[], None] = on_ready
+        self.m_on_sessions_scanned: Callable[[Dict[str, Any]], None] = on_sessions_scanned
         self.m_fire_and_forget: Callable[[Awaitable[Any], str], None] = fire_and_forget
         self.m_headless: bool = headless
         self.m_dealer: Optional[IpcDealerAsync] = None

@@ -52,6 +52,8 @@ from .harness import (LAP_TRACKS, FakeSubsystem, InjectingTelemetryManager, Play
 
 # The report_*_from_child tokens telemetry_handler imports by name
 HANDLER_TOKENS = [
+    "report_receiving_from_child",
+    "report_session_save_failed_from_child",
     "report_session_save_skipped_from_child",
     "report_session_saved_from_child",
     "report_pngt_save_start_from_child",

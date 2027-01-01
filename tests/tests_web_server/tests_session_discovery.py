@@ -412,19 +412,21 @@ async def test_parse_times_go_into_stats(tmp_path):
 
 
 @allure.story("Parse times")
-@allure.title("The save viewer scan records its parse times in the web server's stats, and logs them once at startup")
+@allure.title("The save viewer scan records its parse times and reports a summary of the sessions")
 async def test_rebuild_records_parse_times_in_server_stats(tmp_path, monkeypatch, caplog):
     """Runs rebuild_session_cache() with a stand-in web server: as at startup, on a directory with one file, then as after a
     second file is saved.
 
     Expected: both sessions get listed, and m_stats, which the get-stats response reports, holds a parse time for
-    each. Only the startup scan logs them, in one line. The function only logs exceptions, so a wrong argument would
+    each. Only the startup scan logs them, in one line. Each scan reports its session count once. The function only logs exceptions, so a wrong argument would
     otherwise show up as an empty list."""
     _write(tmp_path, "one.json", _save())
     monkeypatch.setattr(routes, "_sessions_cache", [])
     monkeypatch.setattr(routes, "_slug_map", {})
     monkeypatch.setattr(routes, "_cache_ready", asyncio.Event())
-    server = SimpleNamespace(m_session_dir=tmp_path, m_logger=_logger(), m_ver_str="0.0.1-test", m_stats=EventCounter())
+    summaries = []
+    server = SimpleNamespace(m_session_dir=tmp_path, m_logger=_logger(), m_ver_str="0.0.1-test", m_stats=EventCounter(),
+                             m_on_sessions_scanned=summaries.append)
 
     def _lines():
         return [r.getMessage() for r in caplog.records if "parsed " in r.getMessage()]
@@ -440,4 +442,23 @@ async def test_rebuild_records_parse_times_in_server_stats(tmp_path, monkeypatch
     assert startup[0].startswith("Session cache: parsed 1 files, process avg ")
     assert _lines() == []
     assert len(routes._sessions_cache) == 2
+    assert [summary["count"] for summary in summaries] == [1, 2]
     assert server.m_stats.get_stats()[PARSE_TIME_STATS][CACHE_FILE]["count"] == 2
+
+
+@allure.story("Summary for the launcher")
+@pytest.mark.parametrize("count", [0, 2])
+@allure.title("The summary of {count} sessions names the newest")
+def test_sessions_summary(count):
+    """Summarises a session list, which is sorted newest first.
+
+    Expected: the count, and the type, track and date of the first entry, or None without sessions."""
+    sessions = [
+        {"sessionType": "Race", "track": "Monza", "date": "2026-11-15T12:00:00", "slug": "b"},
+        {"sessionType": "Short Quali", "track": "Spa", "date": "2026-11-14T12:00:00", "slug": "a"},
+    ][:count]
+
+    assert routes.build_sessions_summary(sessions) == {
+        "count": count,
+        "latest": {"session-type": "Race", "track": "Monza", "date": "2026-11-15T12:00:00"} if count else None,
+    }

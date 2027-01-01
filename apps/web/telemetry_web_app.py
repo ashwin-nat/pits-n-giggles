@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, override
 
+from lib.child_proc_mgmt import report_sessions_summary_from_child
 from lib.error_status import PNG_ERROR_CODE_HTTP_PORT_IN_USE
 from lib.file_path import get_app_base_dir
 from lib.logger import PngLogger, get_logger
@@ -136,6 +137,8 @@ class WebSubsystem(AsyncSubsystem[WebArgs]):
             viewer_dir=viewer_dir,
             analyzer_dir=analyzer_dir,
             on_ready=self._announce_headless if self.args.headless else self.notify_ready,
+            # Headless stdout is for the user, not a launcher
+            on_sessions_scanned=(lambda _summary: None) if self.args.headless else report_sessions_summary_from_child,
             fire_and_forget=self.fire_and_forget,
             debug_mode=self.args.debug,
             headless=self.args.headless)

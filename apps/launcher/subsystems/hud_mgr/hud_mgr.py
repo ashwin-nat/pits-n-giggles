@@ -30,7 +30,7 @@ from typing import (TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple,
                     override)
 
 from pydantic import ValidationError
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtWidgets import QMenu, QMessageBox, QPushButton
 
 from lib.button_debouncer import ButtonDebouncer
@@ -61,6 +61,9 @@ class HudAppMgr(PngAppMgrBase):
     MODULE_PATH = "apps.hud"
     DISPLAY_NAME = "HUD"
     SHORT_NAME = "HUD"
+
+    # Carries nothing: read locked. Also emitted when a lock request failed and nothing changed
+    locked_changed = Signal()
 
     def __init__(self,
                  common_cfg: PngAppMgrConfig):
@@ -290,6 +293,7 @@ class HudAppMgr(PngAppMgrBase):
         else:
             self.set_button_icon(self.buttons["lock"], self.get_icon("lock"))
             self.set_button_tooltip(self.buttons["lock"], "Lock Overlays (right-click an overlay for its settings)")
+        self.locked_changed.emit()
 
     def _reset_to_locked(self) -> None:
         """A HUD process starts locked, and a stopped one cannot be edited: match the launcher to that."""

@@ -23,15 +23,19 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from dataclasses import replace
-from typing import TYPE_CHECKING, List
+from typing import TYPE_CHECKING, List, Optional
 
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QPushButton
 
 from lib.child_proc_mgmt import (extract_pngt_save_end_from_line,
-                                 extract_pngt_save_start_from_line)
+                                 extract_pngt_save_start_from_line,
+                                 extract_receiving_from_line,
+                                 extract_session_save_failed_from_line)
 from lib.error_status import PNG_ERROR_CODE_UDP_TELEMETRY_PORT_IN_USE
 
-from ..base_mgr import ExitReason, PngAppMgrConfig
+from ..base_mgr import (STOPPABLE_STATES, ExitReason, PngAppMgrConfig,
+                        SubsystemHealth)
 from .settings_change import BackendSettingsChangeBase
 
 if TYPE_CHECKING:
@@ -45,6 +49,10 @@ class BackendAppMgr(BackendSettingsChangeBase):
     MODULE_PATH = "apps.backend"
     DISPLAY_NAME = "Core"
     SHORT_NAME = "CORE"
+
+    # Emitted from any thread. They carry nothing: read the properties named here
+    receiving_changed = Signal()    # receiving
+    saves_changed = Signal()        # is_saving, last_save_failed
 
     def __init__(self,
                  common_cfg: PngAppMgrConfig,
@@ -70,15 +78,46 @@ class BackendAppMgr(BackendSettingsChangeBase):
         super().__init__(
             config=config,
         )
+        self._receiving: Optional[bool] = None
+        self._is_saving = False
+        self._last_save_failed = False
         self.register_exit_reason(PNG_ERROR_CODE_UDP_TELEMETRY_PORT_IN_USE, ExitReason(
             code=PNG_ERROR_CODE_UDP_TELEMETRY_PORT_IN_USE,
             status="UDP Port Conflict",
             title="UDP port in use",
             message="The UDP port is already in use by another process. Please close the other process and try again or change the port.",
             can_restart=False,
-            settings_field='Network -> "F1 UDP Telemetry Port"'
+            settings_field='Network -> "F1 UDP Telemetry Port"',
+            settings_path="Network.telemetry_port"
         ))
         self.register_line_handler(self._handle_pngt_write_notification)
+        self.register_line_handler(self._handle_save_failed_notification)
+        self.register_line_handler(self._handle_receiving_notification)
+
+    @property
+    def receiving(self) -> Optional[bool]:
+        """True while the game is sending data, False once it stopped, None if it has not sent any since Core started"""
+        return self._receiving
+
+    @property
+    def is_saving(self) -> bool:
+        """True while a .pngt is being written"""
+        return self._is_saving
+
+    @property
+    def last_save_failed(self) -> bool:
+        """True from a failed save until the next one starts"""
+        return self._last_save_failed
+
+    def _finalize_stop(self, health: SubsystemHealth, label: Optional[str] = None):
+        """Forget what the process that just ended was doing"""
+        super()._finalize_stop(health, label)
+        # After the state left STOPPABLE_STATES, so a late token from the dead process cannot set it again
+        with self._process_lock:
+            self._receiving = None
+        self.receiving_changed.emit()
+        self._is_saving = False
+        self.saves_changed.emit()
 
     def get_buttons(self) -> List[QPushButton]:
         """Return a list of button objects directly
@@ -156,11 +195,54 @@ class BackendAppMgr(BackendSettingsChangeBase):
         if extract_pngt_save_start_from_line(line):
             self.debug_log("Received pngt save start notification")
             self._set_activity_label("Saving")
+            self._is_saving = True
+            self._last_save_failed = False
+            self.saves_changed.emit()
             return True
 
         if extract_pngt_save_end_from_line(line):
             self.debug_log("Received pngt save end notification")
             self._set_activity_label(None)
+            self._is_saving = False
+            self.saves_changed.emit()
             return True
 
         return False
+
+    def _handle_save_failed_notification(self, line: str) -> bool:
+        """Remember that a save failed
+
+        Args:
+            line (str): stdout line
+
+        Returns:
+            bool: True if a failed save notification
+        """
+        file_path = extract_session_save_failed_from_line(line)
+        if file_path is None:
+            return False
+        self.debug_log(f"Received save failed notification: {file_path}")
+        self._last_save_failed = True
+        self.saves_changed.emit()
+        return True
+
+    def _handle_receiving_notification(self, line: str) -> bool:
+        """Track whether the game is sending data
+
+        Args:
+            line (str): stdout line
+
+        Returns:
+            bool: True if a receiving notification
+        """
+        receiving = extract_receiving_from_line(line)
+        if receiving is None:
+            return False
+        self.debug_log(f"Received receiving notification: {receiving}")
+        with self._process_lock:
+            # STARTING counts too: the game may already be sending before Core reports ready
+            if self._state not in STOPPABLE_STATES:
+                return True
+            self._receiving = receiving
+        self.receiving_changed.emit()
+        return True
