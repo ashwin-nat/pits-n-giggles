@@ -26,22 +26,27 @@
 
 import json
 import logging
+import time
 from pathlib import Path
-from typing import Callable, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 from unittest.mock import Mock
 
 import allure
 import pytest
 import qrcode
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor, QIcon, QPixmap
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from apps.launcher import announcements
 from apps.launcher.announcements import Announcement, AnnouncementAction
-from apps.launcher.gui import PngLauncherWindow, main_window, simple_view
+from apps.launcher.gui import (PngLauncherWindow, close_prompt, main_window,
+                               simple_view)
 from apps.launcher.gui.qr_popup import draw_qr_code
+from apps.launcher.gui.settings import SettingsWindow
 from apps.launcher.subsystems.base_mgr import AppState, SubsystemHealth
 from lib.config import PngSettings, save_config_to_json
+from lib.ipc import ShutdownBlocker
 
 pytestmark = allure.feature("Launcher window")
 
@@ -59,6 +64,8 @@ def app() -> Iterator[QApplication]:
         app = QApplication.instance() or QApplication([])
         KEEP_ALIVE.append(app)
         patch.setattr(main_window, "QApplication", lambda _argv: app)
+        # Only for tooltips, but each window would restyle all the ones in KEEP_ALIVE, slower every time
+        patch.setattr(app, "setStyleSheet", Mock())
         # Not the real log file, which a running launcher may have open
         patch.setattr(main_window, "get_rotating_logger",
                       lambda debug_mode: (logging.getLogger("launcher-window-test"), "png.log"))
@@ -453,3 +460,233 @@ def test_qr_code(url: str):
             if x not in centre or y not in centre:
                 assert _color(x, y) == QColor("black" if is_dark else "white"), (x, y)
     assert _color(count // 2, count // 2) == QColor("red")
+
+# ------------------------- CLOSE PROMPT -------------------------------------------------------------------------------
+
+UNSAVED = "unsaved-session"
+SAVING = "save-in-progress"
+UNSAVED_TEXT = "Race at Baku has not been saved."
+SAVE_AND_QUIT, QUIT_WITHOUT_SAVING, CANCEL = "Save and quit", "Quit without saving", "Cancel"
+
+
+class FakeCore:
+    """Stands in for Core behind the window's real BackendAppMgr.
+
+    Attributes:
+        answers: Blocker codes for each shutdown check, in order. The last one repeats.
+        reply: What a manual save replies.
+        on_save: Called on a manual save, to write its file or report a failure.
+        num_saves: How many manual saves were requested.
+    """
+
+    def __init__(self, window: PngLauncherWindow, path: Path) -> None:
+        self.answers: List[List[str]] = [[]]
+        self.reply: Dict[str, str] = {"status": "success", "path": str(path)}
+        self.on_save: Callable[[], Any] = path.touch
+        self.num_saves = 0
+        self._mgr = window.backend_mgr
+        self._mgr.query_shutdown_blockers = self._query
+        self._mgr.mgmt_request = self._save
+
+    def _query(self, _reason: str) -> list:
+        codes = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        detail = {"session_uid": 1, "session_type": "Race", "circuit": "Baku", "was_saved": False}
+        return [(ShutdownBlocker(code, detail), self._mgr._shutdown_blocker_handlers[code]) for code in codes]
+
+    def _save(self, command: str) -> Dict[str, str]:
+        assert command == "manual-save"
+        self.num_saves += 1
+        self.on_save()
+        return self.reply
+
+
+@pytest.fixture
+def window(make_window, app: QApplication, monkeypatch: pytest.MonkeyPatch) -> PngLauncherWindow:
+    """A window that can be closed for real."""
+    app.setQuitOnLastWindowClosed(False)
+    monkeypatch.setattr(main_window, "save_session_stats", Mock())
+    monkeypatch.setattr(close_prompt, "_POLL_SEC", 0.02)
+    return make_window()
+
+
+@pytest.fixture
+def core(window: PngLauncherWindow, tmp_path: Path) -> FakeCore:
+    """The window's Core. A manual save writes its file straight away, unless a test changes that."""
+    return FakeCore(window, tmp_path / "session.pngt")
+
+
+@pytest.fixture
+def boxes(monkeypatch: pytest.MonkeyPatch) -> Dict[str, list]:
+    """Answers each question with the next of "answers", and records what it said in "shown"."""
+    state = {"answers": [], "shown": []}
+
+    def _exec(box: QMessageBox) -> None:
+        state["shown"].append((box.text(), box.informativeText(), {button.text() for button in box.buttons()}))
+        answer = state["answers"].pop(0)
+        next(button for button in box.buttons() if button.text() == answer).click()
+    monkeypatch.setattr(QMessageBox, "exec", _exec)
+    return state
+
+
+def _pump_until(window: PngLauncherWindow, condition: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline
+        window.process_events()
+        time.sleep(0.01)
+
+
+@allure.story("Close prompt")
+@pytest.mark.parametrize("answer, closes, num_saves", [
+    (SAVE_AND_QUIT, True, 1), (QUIT_WITHOUT_SAVING, True, 0), (CANCEL, False, 0)])
+@allure.title("Closing with an unsaved session: {answer}")
+def test_close_prompt(window, core: FakeCore, boxes, answer: str, closes: bool, num_saves: int):
+    """The window is closed during a race, and the user picks one of the three buttons. The save takes a moment.
+
+    Expected: one question that names the race. Save and quit saves, waits and closes, Quit without saving just
+    closes. Cancel leaves the window open, and closing it again asks again."""
+    boxes["answers"] = [answer]
+    core.answers = [[UNSAVED], [SAVING], [UNSAVED]] if answer == SAVE_AND_QUIT else [[UNSAVED]]
+
+    with allure.step("Close the window"):
+        window.close()
+        _pump_until(window, lambda: boxes["shown"] and not window.close_prompt.is_open)
+        window.process_events()
+        assert boxes["shown"] == [(UNSAVED_TEXT, "", {SAVE_AND_QUIT, QUIT_WITHOUT_SAVING, CANCEL})]
+        assert window.isVisible() is not closes
+        assert window.closing.is_set() is closes
+        assert core.num_saves == num_saves
+
+    if not closes:
+        with allure.step("Close it again"):
+            boxes["answers"] = [QUIT_WITHOUT_SAVING]
+            window.close()
+            _pump_until(window, lambda: not window.isVisible())
+            assert len(boxes["shown"]) == 2
+
+
+@allure.story("Close prompt")
+@pytest.mark.parametrize("answers", [[[]], [[SAVING], [SAVING], []]], ids=["nothing", "save running"])
+@allure.title("Closing without a question: {answers}")
+def test_close_without_question(window, core: FakeCore, boxes, answers: List[List[str]]):
+    """The window is closed when nothing would be lost, or while a save is running that ends soon after.
+
+    Expected: it closes without a question, after the last save."""
+    core.answers = answers
+    window.close()
+    _pump_until(window, lambda: not window.isVisible())
+    assert boxes["shown"] == []
+    assert core.answers == [[]]
+
+
+@allure.story("Close prompt")
+@pytest.mark.parametrize("failure", ["refused", "no file", "write failed"])
+@allure.title("The question comes back if Save and quit fails: {failure}")
+def test_failed_save(window, core: FakeCore, boxes, failure: str):
+    """Save and quit, but Core refuses, the file never appears, or the .pngt next to it fails. The next try works.
+
+    Expected: the same question with the error, then the window closes."""
+    write_file = core.on_save
+    def _fail() -> None:
+        core.on_save = write_file
+        if failure == "refused":
+            core.reply = {"status": "error", "message": "disk full"}
+        elif failure == "write failed":
+            write_file()
+            window.backend_mgr._last_save_failed = True
+    good_reply, core.on_save = core.reply, _fail
+    core.answers = [[UNSAVED]]
+    boxes["answers"] = [SAVE_AND_QUIT, SAVE_AND_QUIT]
+    get_error = window.backend_mgr.mgmt_request
+    def _reply(command: str) -> Dict[str, str]:
+        reply = get_error(command)
+        core.reply = good_reply
+        return reply
+    window.backend_mgr.mgmt_request = _reply
+
+    assert window.close_prompt.confirm_close() is True
+
+    assert core.num_saves == 2
+    assert [text for text, _, _ in boxes["shown"]] == [UNSAVED_TEXT] * 2
+    assert boxes["shown"][0][1] == ""
+    assert "could not be saved" in boxes["shown"][1][1]
+
+
+@allure.story("Close prompt")
+@allure.title("A save that never ends can be given up on")
+def test_endless_save(window, core: FakeCore, boxes, monkeypatch: pytest.MonkeyPatch):
+    """The window is closed while a save is running that does not end.
+
+    Expected: the wait screen names it and "Quit anyway" closes at once. Left alone for the longest wait, it becomes
+    a question, without an offer to save."""
+    core.answers = [[SAVING]]
+    dialog = window.close_prompt.dialog
+
+    with allure.step("The longest wait passes"):
+        monkeypatch.setattr(close_prompt, "_MAX_WAIT_SEC", 0.1)
+        boxes["answers"] = [CANCEL]
+        assert window.close_prompt.confirm_close() is False
+        assert boxes["shown"] == [("Saving Race at Baku...", "", {QUIT_WITHOUT_SAVING, CANCEL})]
+        assert not dialog.isVisible()
+
+    with allure.step("Quit anyway"):
+        monkeypatch.setattr(close_prompt, "_MAX_WAIT_SEC", 60)
+        window.close()
+        _pump_until(window, lambda: True)
+        QTimer.singleShot(100, dialog.quit_button.click)
+        _pump_until(window, lambda: not window.isVisible())
+        assert len(boxes["shown"]) == 1
+
+
+@allure.story("Close prompt")
+@pytest.mark.parametrize("asking", [False, True])
+@allure.title("A shutdown request never waits for an answer (question open: {asking})")
+def test_request_shutdown(window, core: FakeCore, asking: bool):
+    """The integration runner asks the launcher to shut down during a race, before or while the question is open.
+
+    Expected: the window closes, and so does the question. The log says what was lost."""
+    core.answers = [[UNSAVED]]
+    window.warning_log = Mock()
+    if asking:
+        # The real question, whose own event loop delivers this
+        QTimer.singleShot(300, window.request_shutdown)
+        window.close()
+    else:
+        window.request_shutdown()
+    _pump_until(window, lambda: not window.isVisible() and not window.close_prompt.is_open)
+
+    assert window.close_prompt._box is None
+    window.warning_log.assert_called_once_with(f"Closing without asking: {UNSAVED_TEXT}")
+    assert core.num_saves == 0
+
+
+@allure.story("Settings that restart Core")
+@pytest.mark.parametrize("field, unsaved, answer, applied", [
+    ("telemetry_port", True, "Apply anyway", True),
+    ("telemetry_port", True, CANCEL, False),
+    ("telemetry_port", False, None, True),
+    ("udp_tyre_delta_action_code", True, None, True),
+])
+@allure.title("Saving {field} (unsaved session: {unsaved}, answer: {answer})")
+def test_settings_restart(window, core: FakeCore, boxes, config_file: Path, monkeypatch: pytest.MonkeyPatch,
+                          field: str, unsaved: bool, answer: Optional[str], applied: bool):
+    """A setting is saved in the Settings window. The UDP port restarts Core, the wheel button does not.
+
+    Expected: a question only for the port during an unsaved session. After Cancel, the file and the settings in use
+    are untouched, and the Settings window still has the change as unsaved."""
+    monkeypatch.setattr(main_window, "SettingsChangeTask", Mock(return_value=Mock()))
+    window.thread_pool = Mock()
+    window.show_success = Mock()
+    core.answers = [[UNSAVED] if unsaved else []]
+    boxes["answers"] = [answer]
+    before = getattr(window.settings.Network, field)
+    settings_window = SettingsWindow(window, window.settings, window.icons, window.on_settings_changed)
+    setattr(settings_window.working_settings.Network, field, 7)
+
+    settings_window.on_save()
+
+    assert len(boxes["shown"]) == (answer is not None)
+    expected = 7 if applied else before
+    assert getattr(window.settings.Network, field) == expected
+    assert _saved(config_file, "Network", field) == expected
+    assert settings_window._has_unsaved_changes() is not applied

@@ -35,11 +35,11 @@ from apps.backend.intf_layer.ipc.command_handlers import handleManualSave
 from apps.backend.state_mgmt_layer.intf.writers import manual_save as manual_save_module
 from apps.backend.telemetry_layer.telemetry_handler import F1TelemetryHandler
 from lib.config import PngSettings
-from lib.f1_types import SessionType24, TrackID
+from lib.f1_types import PacketEventData, SessionType24, TrackID
 from lib.ipc import ShutdownBlocker
 
 from .harness import (ALL_SESSIONS, FP, QUALI, RACE, SAVE_FORMATS, TT, FakeSubsystem, InjectingTelemetryManager,
-                      TokenRecorder, racing_status, saves_finished)
+                      TokenRecorder, flashback, racing_status, saves_finished)
 from .packet_helpers import Packets, car, classified, lap_time, player
 
 # ------------------------- CONSTANTS ----------------------------------------------------------------------------------
@@ -80,6 +80,16 @@ def _detail(session: SessionType24, session_uid: int = UID) -> Dict[str, Any]:
     return {"session_uid": session_uid, "session_type": str(session), "circuit": str(TrackID.Silverstone)}
 
 
+def _unsaved(session: SessionType24, session_uid: int = UID, was_saved: bool = False) -> ShutdownBlocker:
+    return ShutdownBlocker("unsaved-session", {**_detail(session, session_uid), "was_saved": was_saved})
+
+
+async def _save_by_hand(handler: F1TelemetryHandler) -> Dict[str, Any]:
+    reply = await handleManualSave(handler.m_logger, handler.m_session_state_ref, handler)
+    await asyncio.wait_for(saves_finished(handler), timeout=2.0)
+    return reply
+
+
 def _codes(handler: F1TelemetryHandler) -> List[str]:
     return [blocker.code for blocker in handler.getShutdownBlockers()]
 
@@ -107,7 +117,7 @@ async def test_mid_session(manager: InjectingTelemetryManager, packets: Packets,
     tokens.records.clear()
 
     for _ in range(2):
-        assert handler.getShutdownBlockers() == [ShutdownBlocker("unsaved-session", _detail(session))]
+        assert handler.getShutdownBlockers() == [_unsaved(session)]
     assert tokens.records == []
 
 
@@ -158,12 +168,145 @@ async def test_back_in_the_menu(manager: InjectingTelemetryManager, packets: Pac
 
     assert _codes(handler) == ["unsaved-session"]
 
+# ------------------------- SAVED BY HAND ------------------------------------------------------------------------------
+
+@allure.story("Saved by hand")
+@SAVE_FORMATS
+@pytest.mark.parametrize("session", ALL_SESSIONS)
+@pytest.mark.parametrize("then, blocks", [
+    ("nothing", False), ("paused", False), ("menu", False), ("drives on", True), ("rewinds", True)])
+@allure.title("{session} saved by hand, then: {then} (unified: {unified_save})")
+async def test_saved_by_hand(manager: InjectingTelemetryManager, packets: Packets, handler: F1TelemetryHandler,
+                             unified_save: bool, session: SessionType24, then: str, blocks: bool) -> None:
+    """A session in progress is saved by hand. Then no more packets arrive, as when the game is closed, or one of:
+    packets whose session clock stands still, as in the pause menu, packets with session UID 0, as in the main menu,
+    the car drives on, or it rewinds.
+
+    Expected: it is unsaved again only once it has moved on or back, and then marked as saved before."""
+    with allure.step("Save a session in progress"):
+        await _drive(manager, packets, session)
+        assert handler.getShutdownBlockers() == [_unsaved(session)]
+        assert (await _save_by_hand(handler))["status"] == "success"
+        assert handler.getShutdownBlockers() == []
+
+    with allure.step(f"Then: {then}"):
+        header = manager.injected[-1].m_header
+        here = car(0, lap=1, lap_distance=3000.0, status=racing_status(session))
+        if then == "paused":
+            await manager.inject(packets.lap(here, session_uid=UID, session_time=header.m_sessionTime))
+        elif then == "menu":
+            await manager.inject(packets.lap(here, session_uid=0))
+        elif then == "drives on":
+            await manager.inject(packets.lap(car(0, lap=1, lap_distance=3100.0, status=racing_status(session)),
+                                             session_uid=UID))
+        elif then == "rewinds":
+            await flashback(manager, packets, car(0, lap=1, lap_distance=3000.0, status=racing_status(session)), UID)
+        assert handler.getShutdownBlockers() == ([_unsaved(session, was_saved=True)] if blocks else [])
+
+
+@allure.story("Saved by hand")
+@SAVE_FORMATS
+@allure.title("Driving on while the save is written (unified: {unified_save})")
+async def test_drives_on_during_the_save(manager: InjectingTelemetryManager, packets: Packets,
+                                         handler: F1TelemetryHandler, fake_subsystem: FakeSubsystem,
+                                         unified_save: bool) -> None:
+    """A race is saved by hand, and the car drives on while the .pngt is still being written.
+
+    Expected: unsaved again once the write is done, as the file only has the race up to the save."""
+    fake_subsystem.block()
+    await _drive(manager, packets, RACE)
+    await handleManualSave(handler.m_logger, handler.m_session_state_ref, handler)
+    await _wait_until(lambda: bool(fake_subsystem.process_calls))
+    await manager.inject(packets.lap(car(0, lap=1, lap_distance=3100.0), session_uid=UID))
+
+    fake_subsystem.release()
+    await asyncio.wait_for(saves_finished(handler), timeout=2.0)
+
+    assert handler.getShutdownBlockers() == [_unsaved(RACE, was_saved=True)]
+
+
+@allure.story("Saved by hand")
+@pytest.mark.parametrize("unified_save, part", [(True, "pngt"), (False, "pngt"), (False, "json")],
+                         indirect=["unified_save"])
+@allure.title("A save by hand whose {part} fails does not count (unified: {unified_save})")
+async def test_failed_save_by_hand(manager: InjectingTelemetryManager, packets: Packets, handler: F1TelemetryHandler,
+                                   fake_subsystem: FakeSubsystem, monkeypatch: pytest.MonkeyPatch,
+                                   unified_save: bool, part: str) -> None:
+    """A race is saved by hand, but one of its files cannot be written. Then it is saved again, and that works.
+
+    Expected: it stays unsaved, with no mention of an earlier save, until the second one."""
+    await _drive(manager, packets, RACE)
+    with allure.step("The save fails"), monkeypatch.context() as patch:
+        if part == "json":
+            async def _raise(*_args: Any) -> str:
+                raise OSError("disk full")
+            patch.setattr(manual_save_module, "save_json_to_file", _raise)
+        else:
+            fake_subsystem.fail_with(OSError("disk full"))
+        await _save_by_hand(handler)
+        assert handler.getShutdownBlockers() == [_unsaved(RACE)]
+
+    with allure.step("The next one works"):
+        await _save_by_hand(handler)
+        assert handler.getShutdownBlockers() == []
+
+
+@allure.story("Saved by hand")
+@pytest.mark.parametrize("unified_save", [False], indirect=True)
+@allure.title("Separate files with the lap analyzer off: the JSON alone counts as saved")
+async def test_saved_without_lap_telemetry(manager: InjectingTelemetryManager, packets: Packets,
+                                           handler: F1TelemetryHandler, settings: PngSettings,
+                                           fake_subsystem: FakeSubsystem) -> None:
+    """The lap analyzer is off, so a save by hand in separate files writes no .pngt.
+
+    Expected: nothing is unsaved once the JSON is written."""
+    handler.m_session_state_ref.updateLapAnalyzerSettings(settings.LapAnalyzer.model_copy(update={"enable": False}))
+    await _drive(manager, packets, RACE)
+
+    await _save_by_hand(handler)
+
+    assert fake_subsystem.process_calls == []
+    assert handler.getShutdownBlockers() == []
+
+
+@allure.story("Saved by hand")
+@SAVE_FORMATS
+@pytest.mark.parametrize("session_uid", [UID, NEXT_UID], ids=["restarted", "next session"])
+@pytest.mark.parametrize("just_in_case", [True, False])
+@allure.title("A save does not cover the session after it (UID {session_uid}, just-in-case: {just_in_case}, "
+              "unified: {unified_save})")
+async def test_next_session_after_a_save(manager: InjectingTelemetryManager, packets: Packets,
+                                         handler: F1TelemetryHandler, settings: PngSettings,
+                                         fake_subsystem: FakeSubsystem, unified_save: bool,
+                                         session_uid: int, just_in_case: bool) -> None:
+    """A race is saved by hand. Then it is restarted on the same session UID, or another race starts. A just-in-case
+    save of the old race, if they are on, ends after the new one has started.
+
+    Expected: the new race is unsaved, and not marked as saved before."""
+    handler.updateCaptureSettings(settings.Capture.model_copy(update={"just_in_case_autosave": just_in_case}))
+    await _drive(manager, packets, RACE)
+    await _save_by_hand(handler)
+    assert handler.getShutdownBlockers() == []
+
+    fake_subsystem.block()
+    if session_uid == UID:
+        await manager.inject(packets.event(PacketEventData.EventPacketType.SESSION_ENDED, None, session_uid=UID))
+        packets.restart_frames()
+        # The first LAP_DATA after it is what gives the restart away
+        await manager.inject(packets.lap(car(0, lap=1, lap_distance=0), session_uid=UID))
+    await _drive(manager, packets, RACE, session_uid=session_uid)
+    fake_subsystem.release()
+    await asyncio.wait_for(saves_finished(handler), timeout=2.0)
+
+    assert bool(fake_subsystem.process_calls[1:]) is just_in_case
+    assert handler.getShutdownBlockers() == [_unsaved(RACE, session_uid)]
+
 # ------------------------- SAVE IN PROGRESS ---------------------------------------------------------------------------
 
 @allure.story("Save in progress")
 @SAVE_FORMATS
 @pytest.mark.parametrize("trigger, after", [
-    ("final_classification", []), ("just_in_case", []), ("manual", ["unsaved-session"])])
+    ("final_classification", []), ("just_in_case", []), ("manual", [])])
 @allure.title("A {trigger} save blocks until it is written (unified: {unified_save})")
 async def test_save_in_progress(manager: InjectingTelemetryManager, packets: Packets, handler: F1TelemetryHandler,
                                 fake_subsystem: FakeSubsystem, unified_save: bool, trigger: str,
@@ -172,7 +315,7 @@ async def test_save_in_progress(manager: InjectingTelemetryManager, packets: Pac
     .pngt write is held, then released.
 
     Expected: one save in progress while it is held, naming the race even when the next session has started.
-    Afterwards nothing, except that a session saved by hand is not over, so it is unsaved again."""
+    Afterwards nothing, also for the save by hand, as the race has not gone on since."""
     fake_subsystem.block()
     with allure.step("Race in progress"):
         await _drive(manager, packets, RACE)

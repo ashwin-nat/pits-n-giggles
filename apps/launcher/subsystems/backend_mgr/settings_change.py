@@ -87,7 +87,16 @@ class BackendSettingsChangeBase(PngAppMgrBase):
         if self.curr_settings.diff(new_settings, {"LapAnalyzer": []}):
             lap_analyzer_send_failed = not self.send_lap_analyzer_config_change(new_settings.LapAnalyzer)
 
-        if restart_required_fields_diff := self.curr_settings.diff(new_settings, {
+        needs_restart = self.needs_restart(new_settings)
+
+        # Restart if a field requires it, or a live push failed. A stopped backend is not started just to apply settings
+        return (needs_restart
+                or not udp_action_codes_applied
+                or ((capture_send_failed or lap_analyzer_send_failed) and self.is_running))
+
+    def needs_restart(self, new_settings: PngSettings) -> bool:
+        """Whether a field changed that the backend only reads when it starts. Changes nothing"""
+        diff = self.curr_settings.diff(new_settings, {
             "Network": [
                 "telemetry_port",
                 "wdt_interval_sec",
@@ -107,16 +116,12 @@ class BackendSettingsChangeBase(PngAppMgrBase):
             "HUD": [
                 "menu_silence_threshold_sec",
             ],
-        }):
-            self.debug_log(f"{self.DISPLAY_NAME} Restart required fields change: "
-                           f"{json.dumps(restart_required_fields_diff, indent=2)}")
+        })
+        if diff:
+            self.debug_log(f"{self.DISPLAY_NAME} Restart required fields change: {json.dumps(diff, indent=2)}")
         else:
             self.debug_log(f"{self.DISPLAY_NAME} Restart required fields NO CHANGE")
-
-        # Restart if diff is not empty, or a live push failed. A stopped backend is not started just to apply settings
-        return (bool(restart_required_fields_diff)
-                or not udp_action_codes_applied
-                or ((capture_send_failed or lap_analyzer_send_failed) and self.is_running))
+        return bool(diff)
 
     def send_forwarding_config_change(self, targets: List[Tuple[str, int]]) -> None:
         """Send updated forwarding targets to the backend without restarting it."""

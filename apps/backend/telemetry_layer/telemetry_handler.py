@@ -75,7 +75,8 @@ from lib.wdt import WatchDogTimerAsync
 
 class BlockerCode(StrEnum):
     """Why shutting down now would lose data. BackendAppMgr in the launcher handles each of these strings. The detail
-    is getSessionDetail()'s, of the session concerned."""
+    is getSessionDetail()'s, of the session concerned. An unsaved session also has "was_saved" (bool): an earlier
+    state of it was saved."""
     SAVE_IN_PROGRESS = "save-in-progress"
     UNSAVED_SESSION = "unsaved-session"
 
@@ -166,6 +167,11 @@ class F1TelemetryHandler:
         self.m_save_task_stop_timeout_s: float = save_task_stop_timeout_s
 
         self.m_last_session_uid: Optional[int] = None
+        self.m_last_session_time: Optional[float] = None        # of the last packet with a UID. Stops while paused
+        # Counts up with every clear. Unlike the UID, it also tells a restart from the attempt before it
+        self.m_session_number: int = 0
+        # getSessionProgress() as of the last complete save
+        self.m_saved_progress: Optional[Tuple[int, Optional[float]]] = None
         self.m_session_ended: bool = False                      # SEND seen for the current UID
         self.m_last_lap_data_frame: Optional[int] = None        # overall frame of the last LAP_DATA
         self.m_final_classification_processed: bool = False
@@ -384,6 +390,7 @@ class F1TelemetryHandler:
             old_uid = self.m_last_session_uid
             if new_uid == 0:
                 return  # menu packet
+            self.m_last_session_time = packet.m_header.m_sessionTime
             self.m_session_state_ref.setFrame(packet.m_header.m_frameIdentifier,
                                               packet.m_header.m_overallFrameIdentifier)
             if new_uid == old_uid:
@@ -768,6 +775,7 @@ class F1TelemetryHandler:
         self.m_session_state_ref.setRaceOngoing()
         self.m_final_classification_processed = False
         self.m_session_ended = False
+        self.m_session_number += 1
         self.m_last_lap_data_frame = None
 
     def _checkSessionRestart(self, packet: F1PacketBase) -> None:
@@ -832,7 +840,8 @@ class F1TelemetryHandler:
             final_json=final_json)
         if request is None:
             return None
-        self._startSaveTask(self._runSave(request), name=f"Save Session Data ({reason.name})")
+        self._startSaveTask(self._rememberSaved(self._runSave(request), self.getSessionProgress()),
+                            name=f"Save Session Data ({reason.name})")
         return request
 
     def _startSaveTask(self, save: Coroutine, name: str, session: Optional[Dict[str, Any]] = None) -> asyncio.Task:
@@ -849,12 +858,21 @@ class F1TelemetryHandler:
         task.add_done_callback(self.m_save_tasks.pop)
         return task
 
-    async def _runSave(self, request: SaveRequest) -> None:
+    async def _rememberSaved(self, save: Coroutine[Any, Any, bool],
+                             progress: Tuple[int, Optional[float]]) -> None:
+        """Run a save, and remember that the session is saved up to progress if it succeeds"""
+        if await save:
+            self.m_saved_progress = progress
+
+    async def _runSave(self, request: SaveRequest) -> bool:
         """Writes one SaveRequest as a single container, via a .tmp file and one atomic replace.
         Run as a task in m_save_tasks. Must not read session_state: request is already a snapshot.
 
         Args:
             request (SaveRequest): What to write.
+
+        Returns:
+            bool: True if it was written
         """
         report_pngt_save_start_from_child(str(request.dest_path))
         try:
@@ -867,10 +885,12 @@ class F1TelemetryHandler:
             self.m_logger.info("Wrote %s [%s]. Session UID %d. took %.3f sec", request.dest_path, request,
                                request.session_uid, time.perf_counter() - start_time)
             report_session_saved_from_child(str(request.dest_path))
+            return True
         except Exception: # pylint: disable=broad-exception-caught
             # No need to crash the app just because write failed
             self.m_logger.exception("Failed to write %s [%s]", request.dest_path, request)
             report_session_save_failed_from_child(str(request.dest_path))
+            return False
         finally:
             report_pngt_save_end_from_child(str(request.dest_path))
             release_claim(request.dest_path)
@@ -979,24 +999,28 @@ class F1TelemetryHandler:
         return dest_path, args
 
     def fireLapTelemetryWrite(self, lap_telemetry_write: Optional[Tuple[Path, tuple]],
-                              session: Dict[str, Any]) -> None:
-        """Writes the .pngt of a separate-files manual save in the background, tracked in m_save_tasks
+                              session: Dict[str, Any], progress: Tuple[int, Optional[float]]) -> None:
+        """Writes the .pngt of a separate-files manual save in the background, tracked in m_save_tasks. Call it once
+        the JSON is written: the session counts as saved as soon as this is done too.
 
         Args:
             lap_telemetry_write (Optional[Tuple[Path, tuple]]): prepareLapTelemetryWrite()'s result, or
                 None if there was nothing to write.
             session (Dict[str, Any]): getSessionDetail() from when lap_telemetry_write was prepared.
+            progress (Tuple[int, Optional[float]]): getSessionProgress() from the same moment.
         """
         if lap_telemetry_write is None:
+            self.m_saved_progress = progress
             return
         dest_path, args = lap_telemetry_write
         self._startSaveTask(
-            self.postGameDumpLapTelemetry(dest_path, args, session_uid=session["session_uid"]),
+            self._rememberSaved(
+                self.postGameDumpLapTelemetry(dest_path, args, session_uid=session["session_uid"]), progress),
             name="Manual Save Lap Telemetry Write",
             session=session,
         )
 
-    async def postGameDumpLapTelemetry(self, dest_path: Path, args: tuple, session_uid: Optional[int]) -> None:
+    async def postGameDumpLapTelemetry(self, dest_path: Path, args: tuple, session_uid: Optional[int]) -> bool:
         """
         Write the session's recorded telemetry to a .pngt file, from args
         prepareLapTelemetryWrite() already captured synchronously. Must not read session_state
@@ -1006,6 +1030,9 @@ class F1TelemetryHandler:
             dest_path (Path): Where to write -- from prepareLapTelemetryWrite().
             args (tuple): write_session()'s args -- from prepareLapTelemetryWrite().
             session_uid (Optional[int]): UID of the session being saved, for the log message.
+
+        Returns:
+            bool: True if it was written
         """
 
         report_pngt_save_start_from_child(str(dest_path))
@@ -1017,10 +1044,12 @@ class F1TelemetryHandler:
             elapsed_sec = time.perf_counter() - start_time
             self.m_logger.info("Wrote telemetry to %s. Session UID %s. took %.3f sec",
                                dest_path, session_uid, elapsed_sec)
+            return True
         except Exception: # pylint: disable=broad-exception-caught
             # No need to crash the app just because write failed
             self.m_logger.exception("Failed to write telemetry to %s", dest_path)
             report_session_save_failed_from_child(str(dest_path))
+            return False
         finally:
             report_pngt_save_end_from_child(str(dest_path))
 
@@ -1051,7 +1080,15 @@ class F1TelemetryHandler:
         # After the final classification, autosave has already decided
         if self.m_final_classification_processed or not self._isAutosaveOn() or not self._hasDataToSave():
             return []
-        return [ShutdownBlocker(BlockerCode.UNSAVED_SESSION, self.getSessionDetail())]
+        if self.m_saved_progress == self.getSessionProgress():
+            return []
+        was_saved = self.m_saved_progress is not None and self.m_saved_progress[0] == self.m_session_number
+        return [ShutdownBlocker(BlockerCode.UNSAVED_SESSION, {**self.getSessionDetail(), "was_saved": was_saved})]
+
+    def getSessionProgress(self) -> Tuple[int, Optional[float]]:
+        """How far the current session has got, as its number and its clock. Two equal ones mean nothing happened in
+        between. Call it before any await, as getSessionDetail()."""
+        return self.m_session_number, self.m_last_session_time
 
     def getSessionDetail(self) -> Dict[str, Any]:
         """Name the current session, JSON-safe. Call it before any await: the session may change during one.

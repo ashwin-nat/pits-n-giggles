@@ -338,7 +338,8 @@ class FakeChild:
 
 
 BAKU_RACE = {"session_uid": 1, "session_type": "Race", "circuit": "Baku"}
-UNSAVED = {"code": "unsaved-session", "detail": BAKU_RACE}
+UNSAVED = {"code": "unsaved-session", "detail": {**BAKU_RACE, "was_saved": False}}
+CHANGED = {"code": "unsaved-session", "detail": {**BAKU_RACE, "was_saved": True}}
 SAVING = {"code": "save-in-progress", "detail": BAKU_RACE}
 
 
@@ -346,6 +347,8 @@ SAVING = {"code": "save-in-progress", "detail": BAKU_RACE}
 @pytest.mark.parametrize("case, replies, expected", [
     ("safe", [{"status": "success", "blockers": []}], []),
     ("unsaved session", [{"status": "success", "blockers": [UNSAVED]}], [("Race at Baku has not been saved.", False)]),
+    ("changed since a save", [{"status": "success", "blockers": [CHANGED]}],
+     [("Race at Baku has changed since it was last saved.", False)]),
     ("save running", [{"status": "success", "blockers": [SAVING]}], [("Saving Race at Baku...", True)]),
     ("unknown code", [{"status": "success", "blockers": [{"code": "new", "detail": {}}]}], []),
     ("error", [{"status": "error", "message": "boom"}], []),

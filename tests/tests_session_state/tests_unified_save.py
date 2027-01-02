@@ -772,7 +772,7 @@ async def test_unified_off_manual_pngt_is_snapshotted_before_the_write(manager: 
     with allure.step("Turn just-in-case off, and capture the .pngt write"):
         handler.updateCaptureSettings(settings.Capture.model_copy(update={"just_in_case_autosave": False}))
         monkeypatch.setattr(ManualSaveRsp, "saveToDisk", write_across_a_uid_change)
-        monkeypatch.setattr(handler, "fireLapTelemetryWrite", lambda write, _session: fired.append(write))
+        monkeypatch.setattr(handler, "fireLapTelemetryWrite", lambda write, _session, _progress: fired.append(write))
 
     with allure.step(f"Both cars complete lap 1 on UID {UID}"):
         await _session(manager, packets, session)

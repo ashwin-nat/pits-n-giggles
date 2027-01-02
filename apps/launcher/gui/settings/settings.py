@@ -60,13 +60,13 @@ class SettingsWindow(QDialog):
                  parent_window: "PngLauncherWindow",
                  settings: PngSettings,
                  icons_dict: Dict[str, QIcon],
-                 on_settings_change: Optional[Callable[[PngSettings], None]] = None):
+                 on_settings_change: Optional[Callable[[PngSettings], bool]] = None):
         """Initialize the settings window
 
         Args:
             parent_window: The parent window
             settings: The current settings
-            on_settings_change: A callback function to handle settings changes
+            on_settings_change: Applies the settings. Returns False if the user decided against it
         """
         super().__init__(parent_window)
         self.parent_window = parent_window
@@ -1622,8 +1622,9 @@ class SettingsWindow(QDialog):
 
             # Call the callback if provided
             self.parent_window.debug_log(f"Settings changed: {json.dumps(diff, indent=2)}")
-            if self.on_settings_change:
-                self.on_settings_change(validated_settings)
+            if self.on_settings_change and not self.on_settings_change(validated_settings):
+                self.parent_window.debug_log("Settings not applied, the user cancelled")
+                return
 
             # Update original_settings to the newly saved settings
             self.original_settings = validated_settings.model_copy(deep=True)

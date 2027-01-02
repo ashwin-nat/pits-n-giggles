@@ -279,7 +279,7 @@ class SaveRecorder:
             return {"status": "success", "message": save_rsp.m_file_name}
 
         def manual_lap_telemetry(_handler: F1TelemetryHandler, lap_telemetry_write: Optional[Tuple[Path, tuple]],
-                                 session: Dict[str, Any]) -> None:
+                                 session: Dict[str, Any], _progress: tuple) -> None:
             if lap_telemetry_write is not None:
                 recorder.requests.append(SaveRequestRecord("manual", "pngt", session["session_uid"]))
                 recorder.pngt_args.append(lap_telemetry_write[1])
@@ -298,11 +298,11 @@ class SaveRecorder:
                     recorder.pngt_args.append(request.lap_telemetry_args)
             return request
 
-        async def run_save(handler: F1TelemetryHandler, request: SaveRequest) -> None:
+        async def run_save(handler: F1TelemetryHandler, request: SaveRequest) -> bool:
             recorder.json_debug.append(dict(request.session_data["debug"]))
             if request.lap_telemetry_args is not None:
                 recorder.pngt_names.append(request.dest_path.name)
-            await real_run_save(handler, request)
+            return await real_run_save(handler, request)
 
         monkeypatch.setattr(F1TelemetryHandler, "startUnifiedSave", start_unified_save)
         monkeypatch.setattr(F1TelemetryHandler, "_runSave", run_save)

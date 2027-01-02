@@ -23,6 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from PySide6.QtCore import Signal
@@ -81,6 +82,7 @@ class BackendAppMgr(BackendSettingsChangeBase):
         self._receiving: Optional[bool] = None
         self._is_saving = False
         self._last_save_failed = False
+        self._exit_save_path: Optional[Path] = None
         self.register_exit_reason(PNG_ERROR_CODE_UDP_TELEMETRY_PORT_IN_USE, ExitReason(
             code=PNG_ERROR_CODE_UDP_TELEMETRY_PORT_IN_USE,
             status="UDP Port Conflict",
@@ -91,7 +93,8 @@ class BackendAppMgr(BackendSettingsChangeBase):
             settings_path="Network.telemetry_port"
         ))
         self.register_shutdown_blocker_handler("unsaved-session", ShutdownBlockerHandler(
-            describe=self._describe_unsaved_session))
+            describe=self._describe_unsaved_session, remedy=self._start_exit_save,
+            get_remedy_error=self._get_exit_save_error))
         self.register_shutdown_blocker_handler("save-in-progress", ShutdownBlockerHandler(
             describe=self._describe_save_in_progress, wait=True))
         self.register_line_handler(self._handle_pngt_write_notification)
@@ -114,12 +117,33 @@ class BackendAppMgr(BackendSettingsChangeBase):
         return self._last_save_failed
 
     def _describe_unsaved_session(self, detail: Dict[str, Any]) -> str:
-        """Line for the user about a session that has not been saved"""
-        return f"{detail['session_type']} at {detail['circuit']} has not been saved."
+        """Line for the user about a session that has not been saved, or has gone on since"""
+        session = f"{detail['session_type']} at {detail['circuit']}"
+        if detail["was_saved"]:
+            return f"{session} has changed since it was last saved."
+        return f"{session} has not been saved."
 
     def _describe_save_in_progress(self, detail: Dict[str, Any]) -> str:
         """Line for the user about a session that is being saved"""
         return f"Saving {detail['session_type']} at {detail['circuit']}..."
+
+    def _start_exit_save(self) -> Optional[str]:
+        """Save the session because the launcher is closing. Returns what went wrong, if anything"""
+        # With the lap analyzer off there may be no .pngt write to clear an earlier failure
+        self._last_save_failed = False
+        rsp = self.mgmt_request("manual-save")
+        if rsp["status"] != "success":
+            return f"The session could not be saved: {rsp.get('message') or 'unknown error'}"
+        self._exit_save_path = Path(rsp["path"])
+        self.info_log(f"Saving before closing: {self._exit_save_path}")
+        return None
+
+    def _get_exit_save_error(self) -> Optional[str]:
+        """What went wrong with _start_exit_save()'s save, if anything. Call it once the save has ended"""
+        # Core replies before the files are complete, so its reply does not say whether they ever were
+        if self._last_save_failed or not self._exit_save_path.exists():
+            return f"The session could not be saved to {self._exit_save_path.parent}."
+        return None
 
     def _finalize_stop(self, health: SubsystemHealth, label: Optional[str] = None):
         """Forget what the process that just ended was doing"""

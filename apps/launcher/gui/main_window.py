@@ -35,7 +35,7 @@ from pydantic import ValidationError
 from PySide6.QtCore import (QEvent, QMetaObject, QObject, QSize, Qt,
                             QThreadPool, QTimer, Signal)
 from PySide6.QtGui import QCloseEvent, QColor, QFont, QIcon
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QGridLayout,
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QPushButton, QSplitter, QToolTip,
                                QVBoxLayout, QWidget)
@@ -57,6 +57,7 @@ from meta.meta import APP_NAME
 from ..perf_db import get_db_path, save_session_stats
 from .announcement_line import AnnouncementLine
 from .changelog_window import ChangelogWindow
+from .close_prompt import ClosePrompt
 from .console import ConsoleWidget, LogSignals
 from .settings import SettingsWindow
 from .settings.toggle_switch import ToggleSwitchWidget
@@ -87,21 +88,6 @@ _ADVANCED_SIZE = QSize(1000, 700)   # The smallest
 _MAX_SIZE = 16777215                # Qt's own limit, which means no limit
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
-
-class ShutdownDialog(QDialog):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Please wait")
-        self.setModal(True)
-        self.setWindowFlags(self.windowFlags() & ~Qt.WindowCloseButtonHint)
-
-        layout = QVBoxLayout(self)
-        label = QLabel("Shutting down ...")
-        label.setFont(QFont("Formula1"))
-        label.setAlignment(Qt.AlignCenter)
-        layout.addWidget(label)
-
-        self.setFixedSize(220, 80)
 
 class StableTooltipController(QObject):
     """
@@ -222,6 +208,8 @@ class PngLauncherWindow(QMainWindow):
         self.debug_mode = debug_mode
         self._last_open_dir: Optional[str] = str(get_app_base_dir())
         self.closing = threading.Event()    # Set once the launcher starts to shut down
+        self._close_confirmed = False       # The user was asked, or there is nobody to ask
+        self._close_unattended = False      # request_shutdown() was called
         self._start_time = time.time()
 
         self.console = None
@@ -306,6 +294,9 @@ class PngLauncherWindow(QMainWindow):
 
         self._tooltip_filter = StableTooltipController()
         self.setup_ui()
+        self.close_prompt = ClosePrompt(self)
+        # Windows is logging off or shutting down. It would not wait for an answer
+        self.app.commitDataRequest.connect(lambda _session: self.request_shutdown())
 
     def _load_icon(self, relative_path: Path) -> QIcon:
         """
@@ -912,13 +903,29 @@ class PngLauncherWindow(QMainWindow):
         # Write to rotating file logger
         log_func(log_msg)
 
+    def _ask_before_closing(self):
+        """Close the launcher, unless the user decides otherwise because of unsaved data"""
+        if self.close_prompt.is_open:
+            return
+        if self.close_prompt.confirm_close():
+            self._close_confirmed = True
+            self.close()
+
     def closeEvent(self, event: QCloseEvent):
+        """Stop the subsystems and close. Closes only once _ask_before_closing() allowed it"""
+        if not self._close_confirmed:
+            event.ignore()
+            # Not from in here: Qt drops a request_shutdown() that arrives while a close event is being handled
+            QTimer.singleShot(0, self._ask_before_closing)
+            return
+
         self.info_log("Shutting down launcher...")
         self.closing.set()
-
-        self.shutdown_dialog = ShutdownDialog(self)
-        self.shutdown_dialog.show()
+        self.close_prompt.abort()
+        self.close_prompt.dialog.show_message("Shutting down ...")
         self.process_events()
+        if self._close_unattended:
+            self.close_prompt.log_blockers()
 
         for subsystem in self.subsystems:
             self.info_log(f"Shutting down {APP_NAME} {self.ver_str} - Stopping subsystem {subsystem.DISPLAY_NAME}...")
@@ -1143,8 +1150,14 @@ class PngLauncherWindow(QMainWindow):
         """Handle GitHub button click"""
         webbrowser.open("https://github.com/ashwin-nat/pits-n-giggles")
 
-    def on_settings_changed(self, new_settings: PngSettings):
-        """Handle settings changed event"""
+    def on_settings_changed(self, new_settings: PngSettings) -> bool:
+        """Save and apply new settings, unless that loses data and the user decides against it
+
+        Returns:
+            bool: False if the user cancelled. Nothing has changed then.
+        """
+        if self.backend_mgr.needs_restart(new_settings) and not self.close_prompt.confirm_restart(self.backend_mgr):
+            return False
 
         # Save to disk before restarting subsystems so that the new settings are available
         self.save_settings_to_disk(new_settings)
@@ -1162,6 +1175,7 @@ class PngLauncherWindow(QMainWindow):
 
         self.update_settings(new_settings)
         self.show_success("Settings Changed", "The settings have been saved and applied successfully.")
+        return True
 
     def update_settings(self, new_settings: PngSettings):
         """Update the local settings and propagate to all subsystems"""
@@ -1215,8 +1229,10 @@ class PngLauncherWindow(QMainWindow):
 
     def request_shutdown(self):
         """
-        Thread-safe request to shutdown by injecting a close event
+        Thread-safe request to shutdown by injecting a close event. Nobody is asked about unsaved data
         """
+        self._close_unattended = True
+        self._close_confirmed = True
         QMetaObject.invokeMethod(self, "close", Qt.ConnectionType.QueuedConnection)
 
     def on_update_data(self, newer_versions: List[Dict[str, Any]]):

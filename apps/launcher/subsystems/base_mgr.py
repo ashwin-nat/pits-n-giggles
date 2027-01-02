@@ -210,9 +210,15 @@ class ShutdownBlockerHandler:
     Attributes:
         describe: Turns the blocker's detail into a line for the user
         wait: It clears on its own, so wait for it instead of asking the user
+        remedy: Starts to clear it, e.g. by saving, and returns what went wrong, if anything. May block. None if
+            the launcher cannot clear it
+        get_remedy_error: Returns what went wrong, if anything, once nothing is left to wait for after the remedy.
+            Required with a remedy
     """
     describe: Callable[[Dict[str, Any]], str]
     wait: bool = False
+    remedy: Optional[Callable[[], Optional[str]]] = None
+    get_remedy_error: Optional[Callable[[], Optional[str]]] = None
 
 @dataclass(frozen=True)
 class SubsystemHealth:
