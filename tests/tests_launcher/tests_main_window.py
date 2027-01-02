@@ -27,7 +27,7 @@
 import json
 import logging
 from pathlib import Path
-from typing import Callable, Iterator, List
+from typing import Callable, Iterator, List, Optional
 from unittest.mock import Mock
 
 import allure
@@ -36,10 +36,12 @@ import qrcode
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import QApplication
 
+from apps.launcher import announcements
+from apps.launcher.announcements import Announcement, AnnouncementAction
 from apps.launcher.gui import PngLauncherWindow, main_window, simple_view
 from apps.launcher.gui.qr_popup import draw_qr_code
 from apps.launcher.subsystems.base_mgr import AppState, SubsystemHealth
-from lib.config import PngSettings
+from lib.config import PngSettings, save_config_to_json
 
 pytestmark = allure.feature("Launcher window")
 
@@ -193,6 +195,144 @@ def test_debug_mode(make_window, config_file: Path):
     assert window.simple_view.isHidden()
     assert window.advanced_toggle.isChecked()
     assert _saved(config_file, "Launcher", "advanced_mode") is False
+
+# ------------------------- ANNOUNCEMENTS ------------------------------------------------------------------------------
+
+@pytest.fixture
+def updating_user(config_file: Path) -> None:
+    """Someone who already has a config file, from a version without announcements."""
+    save_config_to_json(PngSettings(), str(config_file))
+
+
+def _seen(config_file: Path) -> List[str]:
+    return json.loads(config_file.read_text(encoding="utf-8"))["Launcher"]["Announcements"]["seen"]
+
+
+@pytest.fixture
+def three_announcements(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Three announcements, "a", "b" and "c". Only "b" has a "Show me"."""
+    actions = {"b": AnnouncementAction.HIGHLIGHT_ADVANCED_TOGGLE}
+    monkeypatch.setattr(announcements, "ANNOUNCEMENTS",
+                        tuple(Announcement(id_, id_, "text", actions.get(id_)) for id_ in "abc"))
+
+
+@allure.story("Announcements")
+@allure.title("No two announcements share an id")
+def test_announcement_ids():
+    """Looks at the real announcements.
+
+    Expected: unique ids, or dismissing one would hide another."""
+    ids = Announcement.get_all_ids()
+    assert len(set(ids)) == len(ids)
+
+
+@allure.story("Announcements")
+@allure.title("A new user sees no announcement")
+def test_new_user(make_window, config_file: Path):
+    """Starts without a config file, then again with the one that the first start saved.
+
+    Expected: no announcement either time, and every current one is saved as seen."""
+    assert make_window().announcement_line.isHidden()
+    assert _seen(config_file) == Announcement.get_all_ids()
+    assert make_window().announcement_line.isHidden()
+
+
+@allure.story("Announcements")
+@allure.title("Got it goes through the announcements, with a counter")
+@pytest.mark.usefixtures("updating_user", "three_announcements")
+def test_got_it(make_window, config_file: Path):
+    """Someone with three unseen announcements clicks Show me and Got it until they are through.
+
+    Expected: 1/3 to 3/3 in order. Only Got it marks one as seen. The last one has no Dismiss all, and after it
+    the line is gone, also at the next start."""
+    window = make_window()
+    line = window.announcement_line
+    for number, id_ in enumerate("abc", start=1):
+        assert not line.isHidden()
+        assert window.announcements[0].id == id_
+        assert line.counter.text() == f"{number}/3"
+        assert line.show_me_button.isHidden() is (id_ != "b")
+        assert line.dismiss_all_button.isHidden() is (id_ == "c")
+
+        line.show_me_button.click()
+        assert _seen(config_file) == list("abc"[:number - 1])
+        line.got_it_button.click()
+        assert _seen(config_file) == list("abc"[:number])
+
+    window.simple_view.banner_changed.emit()
+    assert line.isHidden()
+    assert make_window().announcement_line.isHidden()
+
+
+@allure.story("Announcements")
+@allure.title("Show me on the Lap Analyzer announcement opens its settings page")
+@pytest.mark.usefixtures("updating_user")
+def test_show_lap_analyzer(make_window, config_file: Path, monkeypatch: pytest.MonkeyPatch):
+    """Someone goes on to the real Lap Analyzer announcement and clicks Show me.
+
+    Expected: Settings opens at the Lap Analyzer page, and the announcement is not marked as seen."""
+    opened = []
+    monkeypatch.setattr(main_window.SettingsWindow, "exec", lambda dialog: opened.append(
+        dialog.category_field_names[dialog.category_list.currentRow()]))
+    window = make_window()
+    while window.announcements[0].id != "lap-analyzer":
+        window.announcement_line.got_it_button.click()
+
+    window.announcement_line.show_me_button.click()
+
+    assert opened == ["LapAnalyzer"]
+    assert "lap-analyzer" not in _seen(config_file)
+
+
+@allure.story("Announcements")
+@allure.title("Dismiss all hides the rest for good")
+@pytest.mark.usefixtures("updating_user", "three_announcements")
+def test_dismiss_all_announcements(make_window, config_file: Path):
+    """Someone with three unseen announcements reads one and restarts the launcher, then clicks Dismiss all.
+
+    Expected: the second start counts only the two left. After the click all three are seen, next to an id from a
+    newer version that was already in the config."""
+    settings = PngSettings()
+    settings.Launcher.Announcements.seen = ["newer"]
+    save_config_to_json(settings, str(config_file))
+    make_window().announcement_line.got_it_button.click()
+    line = make_window().announcement_line
+    assert line.counter.text() == "1/2"
+
+    line.dismiss_all_button.click()
+
+    assert line.isHidden()
+    assert _seen(config_file) == ["newer", "a", "b", "c"]
+
+
+@allure.story("Announcements")
+@pytest.mark.parametrize("receiving, crashed, shown", [
+    (None, False, True),
+    (True, False, False),
+    (False, False, True),
+    (None, True, False),
+])
+@allure.title("With receiving={receiving} and crashed={crashed}, an announcement is shown: {shown}")
+@pytest.mark.usefixtures("updating_user")
+def test_announcement_waits(make_window, receiving: Optional[bool], crashed: bool, shown: bool):
+    """Everything runs, then the game sends data or stops, or the web app crashes.
+
+    Expected: the announcement is hidden while data arrives or something is wrong, and is back afterwards."""
+    window = make_window()
+    for mgr in window.subsystems:
+        mgr._health = SubsystemHealth(AppState.RUNNING)
+    window.simple_view.refresh()
+
+    window.backend_mgr._receiving = receiving
+    if crashed:
+        window.web_mgr._health = SubsystemHealth(AppState.CRASHED, gave_up=True)
+    window.simple_view.refresh()
+    assert window.announcement_line.isHidden() is not shown
+
+    window.backend_mgr._receiving = None
+    window.web_mgr._health = SubsystemHealth(AppState.RUNNING)
+    window.simple_view.refresh()
+    assert not window.announcement_line.isHidden()
 
 # ------------------------- DASHBOARD CARD -----------------------------------------------------------------------------
 

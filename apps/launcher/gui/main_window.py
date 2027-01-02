@@ -35,11 +35,13 @@ from pydantic import ValidationError
 from PySide6.QtCore import (QEvent, QMetaObject, QObject, QSize, Qt,
                             QThreadPool, QTimer, Signal)
 from PySide6.QtGui import QCloseEvent, QColor, QFont, QIcon
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QGridLayout,
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QPushButton, QSplitter, QToolTip,
                                QVBoxLayout, QWidget)
 
+from apps.launcher.announcements import (Announcement, AnnouncementAction,
+                                         get_unseen_announcements)
 from apps.launcher.logger import get_rotating_logger
 from apps.launcher.session_import import get_import_dir
 from apps.launcher.subsystems import (BackendAppMgr, BrokerAppMgr, HudAppMgr,
@@ -53,6 +55,7 @@ from lib.file_path import get_app_base_dir, resolve_user_file
 from meta.meta import APP_NAME
 
 from ..perf_db import get_db_path, save_session_stats
+from .announcement_line import AnnouncementLine
 from .changelog_window import ChangelogWindow
 from .console import ConsoleWidget, LogSignals
 from .settings import SettingsWindow
@@ -77,7 +80,9 @@ _DEBUG_MODE_LEVEL_PROMOTIONS = {
 }
 
 _SIMPLE_WIDTH = 820
-_MAX_TITLE_WIDTH = 340
+_MAX_TITLE_WIDTH = 325
+_NUM_BLINKS = 4
+_BLINK_MS = 400
 _ADVANCED_SIZE = QSize(1000, 700)   # The smallest
 _MAX_SIZE = 16777215                # Qt's own limit, which means no limit
 
@@ -251,6 +256,10 @@ class PngLauncherWindow(QMainWindow):
         # Checked before loading, which creates the file
         self.is_new_user = not Path(self.config_file_path).exists()
         self.settings: PngSettings = load_config_from_json(self.config_file_path, logger=self.logger)
+        if self.is_new_user:
+            # Everything is new to them
+            self.settings = self._with_seen_announcements(Announcement.get_all_ids())
+            self.save_settings_to_disk(self.settings)
 
         # Update button blink timer
         self.update_blink_timer = QTimer(self)
@@ -405,13 +414,18 @@ class PngLauncherWindow(QMainWindow):
         top_bar_layout.addLayout(app_info_layout)
         top_bar_layout.addStretch()
 
+        self.mode_frame = QFrame(objectName="mode_frame")
+        mode_layout = QHBoxLayout(self.mode_frame)
+        mode_layout.setContentsMargins(8, 4, 8, 4)
         mode_label = QLabel("Advanced mode")
         mode_label.setStyleSheet("font-family: 'Formula1'; font-size: 14px; color: #a0a0a0;")
-        top_bar_layout.addWidget(mode_label)
+        mode_layout.addWidget(mode_label)
         self.advanced_toggle = _ModeToggle()
         self.advanced_toggle.toggled.connect(self._on_advanced_toggled)
-        top_bar_layout.addWidget(self.advanced_toggle)
-        top_bar_layout.addSpacing(6)
+        mode_layout.addWidget(self.advanced_toggle)
+        self._highlight_mode_toggle(False)
+        top_bar_layout.addWidget(self.mode_frame)
+        top_bar_layout.addSpacing(2)
 
         # Right side - Global buttons
         global_buttons_widget = QWidget()
@@ -461,6 +475,17 @@ class PngLauncherWindow(QMainWindow):
         top_bar_layout.addWidget(simple_buttons_widget)
         top_bar_layout.addWidget(global_buttons_widget)
         main_layout.addLayout(top_bar_layout)
+
+        self.announcements = get_unseen_announcements(self.settings.Launcher.Announcements.seen)
+        self._num_announcements = len(self.announcements)
+        self.announcement_line = AnnouncementLine()
+        self.announcement_line.show_me_clicked.connect(self._on_show_announcement)
+        self.announcement_line.got_it_clicked.connect(lambda: self._dismiss_announcements(1))
+        self.announcement_line.dismiss_all_clicked.connect(
+            lambda: self._dismiss_announcements(len(self.announcements)))
+        main_layout.addWidget(self.announcement_line)
+        self.simple_view.banner_changed.connect(self._refresh_announcement)
+        self._refresh_announcement()
 
         # Create console first
         self.console = ConsoleWidget()
@@ -546,6 +571,45 @@ class PngLauncherWindow(QMainWindow):
         self._show_mode(advanced)
         self._move_onto_screen()
         self.save_launcher_settings(self.settings.Launcher.model_copy(update={"advanced_mode": advanced}))
+
+    def _refresh_announcement(self):
+        """Show the next announcement, if there is one and the user has time for it"""
+        if self.announcements:
+            self.announcement_line.set_announcement(
+                self.announcements[0], self._num_announcements - len(self.announcements) + 1, self._num_announcements)
+        self.announcement_line.setVisible(bool(self.announcements) and self.simple_view.is_quiet)
+
+    def _dismiss_announcements(self, count: int):
+        """Remember the first ones left as seen, and go on to the one after them"""
+        dismissed = self.announcements[:count]
+        self.announcements = self.announcements[count:]
+        self._refresh_announcement()
+        seen = self.settings.Launcher.Announcements.seen
+        self.save_launcher_settings(self._with_seen_announcements(
+            [*seen, *(announcement.id for announcement in dismissed)]).Launcher)
+
+    def _on_show_announcement(self):
+        """Point at what the announcement is about. It stays, so that the user can read on"""
+        action = self.announcements[0].action
+        if action is AnnouncementAction.HIGHLIGHT_ADVANCED_TOGGLE:
+            for blink in range(_NUM_BLINKS):
+                QTimer.singleShot(2 * blink * _BLINK_MS, lambda: self._highlight_mode_toggle(True))
+                QTimer.singleShot((2 * blink + 1) * _BLINK_MS, lambda: self._highlight_mode_toggle(False))
+        elif action is AnnouncementAction.OPEN_LAP_ANALYZER_SETTINGS:
+            self.open_settings("LapAnalyzer")
+
+    def _with_seen_announcements(self, seen: List[str]) -> PngSettings:
+        """A copy of the settings with these announcement ids as seen"""
+        launcher = self.settings.Launcher
+        announcements = launcher.Announcements.model_copy(update={"seen": seen})
+        return self.settings.model_copy(update={
+            "Launcher": launcher.model_copy(update={"Announcements": announcements})})
+
+    def _highlight_mode_toggle(self, highlighted: bool):
+        """Draw a frame around the Advanced mode toggle"""
+        # Always a border, or the header would move
+        colour = "#4ec9b0" if highlighted else "transparent"
+        self.mode_frame.setStyleSheet(f"QFrame#mode_frame {{ border: 2px solid {colour}; border-radius: 8px; }}")
 
     def _move_onto_screen(self):
         """Advanced mode is bigger, so near a screen edge it would open partly outside"""

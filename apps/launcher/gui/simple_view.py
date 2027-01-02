@@ -26,7 +26,7 @@ import webbrowser
 from datetime import datetime
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QMenu,
                                QPushButton, QVBoxLayout, QWidget)
@@ -51,7 +51,7 @@ _UDP_SETUP_URL = "https://pitsngiggles.com/blog/setting-up-udp-telemetry-f1"
 _REFRESH_MS = 30_000
 _COPIED_MS = 1500
 
-_STYLESHEET = """
+STYLESHEET = """
     QLabel, QPushButton, QMenu { font-family: 'Formula1'; font-size: 14px; }
     QLabel { background: transparent; border: none; }
     QLabel[role="muted"] { color: #a0a0a0; }
@@ -92,6 +92,8 @@ class SimpleView(QWidget):
     Owns its widgets. All state and actions come from the managers and the window.
     """
 
+    banner_changed = Signal()
+
     def __init__(self, window: "PngLauncherWindow", broker: BrokerAppMgr, backend: BackendAppMgr, web: WebAppMgr,
                  hud: HudAppMgr):
         super().__init__()
@@ -108,7 +110,7 @@ class SimpleView(QWidget):
         self._tips_open = False
         self._urls: List[str] = []
 
-        self.setStyleSheet(_STYLESHEET)
+        self.setStyleSheet(STYLESHEET)
         self.settings_button = self._build_button("Settings", window.on_settings_clicked)
         self.help_button = self._build_help_button()
 
@@ -151,6 +153,13 @@ class SimpleView(QWidget):
         self._refresh_overlays()
         self._refresh_sessions()
 
+    @property
+    def is_quiet(self) -> bool:
+        """True while nothing is wrong and no data arrives, so a feature announcement does not get in the way.
+        Changes with banner_changed"""
+        return not self._backend.receiving and not any(
+            mgr.health.gave_up or mgr.health.will_restart for mgr in self._parts.values())
+
     def show_update(self, version: str):
         """Say that a newer version is available."""
         self._update_label.setText(f"Version {version} is available")
@@ -182,6 +191,7 @@ class SimpleView(QWidget):
         self._banner = banner
         self._banner_frame.setProperty("tone", banner.tone.value)
         self._banner_title.setText(f"{'○' if banner.tone is Tone.NEUTRAL else '●'} {banner.title}")
+        self.banner_changed.emit()
         self._banner_tips.setText(f'<div style="line-height: 125%">{banner.tips}</div>')
         self._show_tips(bool(banner.tips) and self._tips_open)
         for action, button in self._banner_buttons.items():
@@ -322,7 +332,7 @@ class SimpleView(QWidget):
         button = QPushButton(text)
         button.setObjectName(name)
         # The header's buttons are not children of this view
-        button.setStyleSheet(_STYLESHEET)
+        button.setStyleSheet(STYLESHEET)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         if icon:
             button.setIcon(self._window.get_icon(icon))
@@ -379,7 +389,7 @@ class SimpleView(QWidget):
         # Beside the text, so that a state with buttons is no taller than one without
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
-        self._banner_buttons = {}
+        self._banner_buttons: Dict[BannerAction, QPushButton] = {}
         for action in BannerAction:
             button = self._build_button(action.value, lambda _checked=False, action=action:
                                         self._on_banner_action(action))
