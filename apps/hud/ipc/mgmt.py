@@ -22,8 +22,8 @@
 
 """Management routes - the launcher's overlay control commands.
 
-Shutdown, get-stats and heartbeat-missed are not here: those are owned by lib/subsystem, and
-registering a second handler for any of them now raises rather than silently replacing it.
+Shutdown, shutdown-check, get-stats and heartbeat-missed are not here: those are owned by
+lib/subsystem, and registering a second handler for any of them now raises rather than silently replacing it.
 """
 
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------

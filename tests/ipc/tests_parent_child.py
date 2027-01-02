@@ -32,7 +32,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from .base import TestIPC
 
-from lib.ipc import IpcClientSync, IpcServerAsync, IpcServerSync, get_free_tcp_port
+from lib.ipc import IpcClientSync, IpcServerAsync, IpcServerSync, ShutdownBlocker, get_free_tcp_port
 
 import allure
 import pytest
@@ -653,3 +653,81 @@ class TestReservedCallbackSlots(TestIPC):
                 server.register_heartbeat_missed_callback(hb_cb)
         finally:
             server.close()
+
+# ------------------------- SHUTDOWN CHECK -----------------------------------------------------------------------------
+
+def _free(server) -> None:
+    """Close a server that is not serving. Its close() does nothing then if it is a sync one."""
+    server.sock.close(linger=0)
+    server.ctx.term()
+
+
+def _ask_shutdown_check(server_type: str, callback=None) -> dict:
+    """Run a server of this type with this (sync) callback, ask it once and stop it."""
+    if server_type == "async":
+        server = IpcServerAsync(name="shutdown-check")
+        if callback:
+            async def async_callback(args):
+                return callback(args)
+            server.on_shutdown_check(async_callback)
+        thread = threading.Thread(target=lambda: asyncio.run(server.run()), daemon=True)
+    else:
+        server = IpcServerSync(name="shutdown-check")
+        if callback:
+            server.on_shutdown_check(callback)
+        thread = threading.Thread(target=server.serve, daemon=True)
+    thread.start()
+    with IpcClientSync(server.port, timeout_ms=3000) as client:
+        reply = client.check_shutdown("launcher-exit")
+        assert client.ping()["reply"] == "__pong__", "a check must not stop the server"
+        client.shutdown_child("test over")
+    thread.join(timeout=3)
+    assert not thread.is_alive()
+    _free(server)
+    return reply
+
+
+@allure.story("Shutdown check")
+@pytest.mark.parametrize("server_type", ["async", "sync"])
+@allure.title("A server without a shutdown check callback replies that it is safe ({server_type})")
+def test_shutdown_check_defaults_to_safe(server_type: str):
+    """Asks a server that registered nothing whether it can be shut down.
+
+    Expected: success with no blockers, and the server keeps running."""
+    assert _ask_shutdown_check(server_type) == {"status": "success", "blockers": []}
+
+
+@allure.story("Shutdown check")
+@pytest.mark.parametrize("server_type", ["async", "sync"])
+@allure.title("A blocker arrives as it was sent ({server_type})")
+def test_shutdown_check_carries_blockers(server_type: str):
+    """The callback returns one blocker with a 64-bit session UID in its detail.
+
+    Expected: the callback gets the reason, and the parent rebuilds an equal blocker from the reply."""
+    sent = ShutdownBlocker("unsaved-session", {"session_uid": 2**64 - 1, "circuit": "Baku"})
+    reasons = []
+
+    def callback(args):
+        reasons.append(args["reason"])
+        return {"status": "success", "blockers": [sent.to_dict()]}
+
+    reply = _ask_shutdown_check(server_type, callback)
+
+    assert reasons == ["launcher-exit"]
+    assert [ShutdownBlocker.from_dict(blocker) for blocker in reply["blockers"]] == [sent]
+
+
+@allure.story("Shutdown check")
+@pytest.mark.parametrize("server_type", ["async", "sync"])
+@allure.title("A second shutdown check callback is refused ({server_type})")
+def test_shutdown_check_slot_is_reserved(server_type: str):
+    """Registers two callbacks on one server.
+
+    Expected: ValueError naming the subsystem hook to use instead."""
+    server = (IpcServerAsync if server_type == "async" else IpcServerSync)(name="shutdown-check")
+    try:
+        server.register_shutdown_check_callback(lambda _args: {})
+        with pytest.raises(ValueError, match="get_shutdown_blockers"):
+            server.register_shutdown_check_callback(lambda _args: {})
+    finally:
+        _free(server)

@@ -27,6 +27,7 @@ from .pubsub.content_types import IpcContentType
 from .pubsub.publisher import IpcPublisherAsync
 from .pubsub.subscriber import IpcSubscriberAsync, IpcSubscriberSync
 from .reqrep.async_server import IpcServerAsync
+from .reqrep.shutdown_blocker import ShutdownBlocker
 from .reqrep.sync_client import IpcClientSync
 from .reqrep.sync_server import IpcServerSync
 from .router_dealer.dealer.async_client import IpcDealerAsync
@@ -40,6 +41,7 @@ __all__ = [
     'IpcClientSync',
     'IpcServerAsync',
     'IpcServerSync',
+    'ShutdownBlocker',
     'IpcContentType',
     'IpcPublisherAsync',
     'IpcSubscriberAsync',

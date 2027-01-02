@@ -28,6 +28,7 @@ import asyncio
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import (Any, Awaitable, Callable, Coroutine, Dict, List, Optional,
                     Set, Tuple)
@@ -59,6 +60,7 @@ from lib.f1_types import (F1PacketBase, F1PacketType, PacketCarDamageData,
                           PacketTimeTrialData, PacketTyreSetsData,
                           SafetyCarType)
 from lib.file_path import resolve_user_file
+from lib.ipc import ShutdownBlocker
 from lib.logger import PngLogger
 from lib.packet_forwarder import AsyncUDPForwarder
 from lib.pngt import write_container, write_session
@@ -70,6 +72,12 @@ from lib.telemetry_manager import (AsyncF1TelemetryManager,
 from lib.wdt import WatchDogTimerAsync
 
 # -------------------------------------- UTIL CLASSES ------------------------------------------------------------------
+
+class BlockerCode(StrEnum):
+    """Why shutting down now would lose data. BackendAppMgr in the launcher handles each of these strings."""
+    SAVE_IN_PROGRESS = "save-in-progress"   # no detail
+    UNSAVED_SESSION = "unsaved-session"     # detail: session_uid, session_type, circuit
+
 
 @dataclass(frozen=True)
 class UdpAction:
@@ -196,7 +204,7 @@ class F1TelemetryHandler:
         self.m_lap_telemetry_save_task: Optional[asyncio.Task] = None
         # With Capture.unified_save_format on, both halves go into one container written by one task
         # instead, so the two slots above stay empty.
-        # Unified saves in flight. Several can overlap (manual during an auto-save, etc.)
+        # Every save in flight, in either format. Several can overlap (manual during an auto-save, etc.)
         self.m_save_tasks: Set[asyncio.Task] = set()
         self.registerCallbacks()
 
@@ -315,16 +323,12 @@ class F1TelemetryHandler:
             self.m_manager_task.cancel()
         self.m_wdt.stop()
         self.m_menu_wdt.stop()
-        await self._waitForSaveTask(self.m_json_save_task, "JSON")
-        await self._waitForSaveTask(self.m_lap_telemetry_save_task, "lap_telemetry")
-        await asyncio.gather(*(self._waitForSaveTask(task, "unified") for task in list(self.m_save_tasks)))
+        await asyncio.gather(*(self._waitForSaveTask(task) for task in list(self.m_save_tasks)))
         self.m_logger.debug("Telemetry handler stopped. manager and wdt stopped.")
 
-    async def _waitForSaveTask(self, task: Optional[asyncio.Task], label: str) -> None:
-        """Waits up to m_save_task_stop_timeout_s for a save task to finish, cancelling it if it doesn't.
-        No-op if task is None (nothing was in flight)."""
-        if not task:
-            return
+    async def _waitForSaveTask(self, task: asyncio.Task) -> None:
+        """Waits up to m_save_task_stop_timeout_s for a save task to finish, cancelling it if it doesn't."""
+        label = task.get_name()
         self.m_logger.debug("Waiting for %s save task to complete...", label)
         try:
             await asyncio.wait_for(task, timeout=self.m_save_task_stop_timeout_s)
@@ -522,7 +526,7 @@ class F1TelemetryHandler:
             final_json = self.m_session_state_ref.processFinalClassificationUpdate(packet)
             self.m_final_classification_processed = True
 
-            # Tracked via m_json_save_task/m_lap_telemetry_save_task (not fire_and_forget) so
+            # Tracked in m_save_tasks (not fire_and_forget) so
             # stop() can wait for them - a lap telemetry write especially is heavy enough (a
             # full session's telemetry) to still be running when the app is closed,
             # and an untracked task would just be killed mid-write with no error, no
@@ -540,14 +544,14 @@ class F1TelemetryHandler:
                 else:
                     # Named now: the next session's UID change can clear the state before the task runs
                     if json_file_name := self.prepareJsonWrite(final_json):
-                        self.m_json_save_task = asyncio.create_task(
+                        self.m_json_save_task = self._startSaveTask(
                             self._autoSaveJsonTask(final_json, json_file_name, packet.m_header.m_sessionUID),
                             name="Auto-save Session Data (JSON)",
                         )
                     lap_telemetry_write = self.prepareLapTelemetryWrite()
                     if lap_telemetry_write is not None:
                         dest_path, args = lap_telemetry_write
-                        self.m_lap_telemetry_save_task = asyncio.create_task(
+                        self.m_lap_telemetry_save_task = self._startSaveTask(
                             self._autoSaveLapTelemetryTask(dest_path, args, packet.m_header.m_sessionUID),
                             name="Auto-save Session Data (lap telemetry)",
                         )
@@ -826,10 +830,15 @@ class F1TelemetryHandler:
             final_json=final_json)
         if request is None:
             return None
-        task = asyncio.create_task(self._runSave(request), name=f"Save Session Data ({reason.name})")
+        self._startSaveTask(self._runSave(request), name=f"Save Session Data ({reason.name})")
+        return request
+
+    def _startSaveTask(self, save: Coroutine, name: str) -> asyncio.Task:
+        """Run a save in the background, tracked in m_save_tasks until it is done. Every save goes through here."""
+        task = asyncio.create_task(save, name=name)
         self.m_save_tasks.add(task)
         task.add_done_callback(self.m_save_tasks.discard)
-        return request
+        return task
 
     async def _runSave(self, request: SaveRequest) -> None:
         """Writes one SaveRequest as a single container, via a .tmp file and one atomic replace.
@@ -961,7 +970,7 @@ class F1TelemetryHandler:
         return dest_path, args
 
     def fireLapTelemetryWrite(self, lap_telemetry_write: Optional[Tuple[Path, tuple]], session_uid: int) -> None:
-        """Writes the .pngt in the background via fire_and_forget()
+        """Writes the .pngt of a separate-files manual save in the background, tracked in m_save_tasks
 
         Args:
             lap_telemetry_write (Optional[Tuple[Path, tuple]]): prepareLapTelemetryWrite()'s result, or
@@ -971,7 +980,7 @@ class F1TelemetryHandler:
         if lap_telemetry_write is None:
             return
         dest_path, args = lap_telemetry_write
-        self.m_subsystem.fire_and_forget(
+        self._startSaveTask(
             self.postGameDumpLapTelemetry(dest_path, args, session_uid=session_uid),
             name="Manual Save Lap Telemetry Write",
         )
@@ -1015,10 +1024,49 @@ class F1TelemetryHandler:
             "manager": self.m_manager.getStats(),
         }
 
+    def getShutdownBlockers(self) -> List[ShutdownBlocker]:
+        """What would be lost if the backend shut down now.
+
+        Returns:
+            List[ShutdownBlocker]: Empty if nothing. A running save comes first: what is unsaved can only be
+                judged once it is done.
+        """
+        if any(not task.done() for task in self.m_save_tasks):
+            return [ShutdownBlocker(BlockerCode.SAVE_IN_PROGRESS)]
+
+        # Even with just-in-case saves off: quitting the app mid-session must not silently lose the data.
+        # After the final classification, autosave has already decided
+        if self.m_final_classification_processed or not self._isAutosaveOn() or not self._hasDataToSave():
+            return []
+        info = self.m_session_state_ref.m_session_info
+        return [ShutdownBlocker(BlockerCode.UNSAVED_SESSION, {
+            "session_uid": info.m_session_uid,
+            "session_type": str(info.m_session_type),
+            "circuit": str(info.m_track),
+        })]
+
+    def _hasDataToSave(self) -> bool:
+        """Whether an unfinished session is worth saving. A race needs only a session history, so a lap 1 DNF counts
+        but not a UID blip of a dozen packets. Any other session needs a completed lap."""
+        state = self.m_session_state_ref
+        return state.has_lap_data if state.is_race_session else state.has_completed_lap
+
+    def _isAutosaveOn(self) -> bool:
+        """Whether the Capture settings autosave the current session's type. False without a session, and for the
+        modes that are never saved (movie, story)."""
+        session_type = self.m_session_state_ref.m_session_info.m_session_type
+        settings = self.m_capture_settings
+        return bool(session_type) and (
+            (session_type.isFpTypeSession() and settings.post_fp_data_autosave) or
+            (session_type.isQualiTypeSession() and settings.post_quali_data_autosave) or
+            (session_type.isRaceTypeSession() and settings.post_race_data_autosave) or
+            (session_type.isTimeTrialTypeSession() and settings.post_tt_data_autosave))
+
     def _shouldAutosave(self) -> bool:
         """
         Check if the current session type should be auto-saved, based on Capture settings.
-        Covers the session data and the lap telemetry alike.
+        Covers the session data and the lap telemetry alike. Logs and reports a skip, so call it only when about
+        to save. _isAutosaveOn() only answers.
 
         Returns:
             bool: True if the session should be saved, False otherwise.
@@ -1030,10 +1078,7 @@ class F1TelemetryHandler:
             report_session_save_skipped_from_child("session-type-unknown")
             return False
 
-        if ((curr_session_type.isFpTypeSession() and self.m_capture_settings.post_fp_data_autosave) or
-            (curr_session_type.isQualiTypeSession() and self.m_capture_settings.post_quali_data_autosave) or
-            (curr_session_type.isRaceTypeSession() and self.m_capture_settings.post_race_data_autosave) or
-            (curr_session_type.isTimeTrialTypeSession() and self.m_capture_settings.post_tt_data_autosave)):
+        if self._isAutosaveOn():
             return True
 
         # Either autosave is off for this session type, or it is a mode we never save (movie,
@@ -1116,10 +1161,7 @@ class F1TelemetryHandler:
         if not self._shouldAutosave():
             return
 
-        # A race needs only a session history, so a lap 1 DNF is saved but not a UID blip of a dozen packets.
-        # Any other session needs a completed lap.
-        state = self.m_session_state_ref
-        if not (state.has_lap_data if state.is_race_session else state.has_completed_lap):
+        if not self._hasDataToSave():
             self.m_logger.debug("Session %d has no lap data. Not saving just in case.", outgoing_session_uid)
             report_session_save_skipped_from_child("no-lap-data")
             return
@@ -1146,9 +1188,9 @@ class F1TelemetryHandler:
                 reason="Just_in_case")
         except ValueError as e:
             # Lap telemetry is never saved without the session data
-            self.m_logger.warning("Not saving just in case data for session %d: %s", outgoing_session_uid, e)
+            self.m_logger.error("Not saving just in case data for session %d: %s", outgoing_session_uid, e)
             return
-        self.m_json_save_task = asyncio.create_task(
+        self.m_json_save_task = self._startSaveTask(
             self._saveJustInCaseJsonTask(outgoing_session_uid, save_rsp),
             name="Just in case save task (JSON)")
 
@@ -1157,7 +1199,7 @@ class F1TelemetryHandler:
         lap_telemetry_write = self.prepareLapTelemetryWrite()
         if lap_telemetry_write is not None:
             dest_path, args = lap_telemetry_write
-            self.m_lap_telemetry_save_task = asyncio.create_task(
+            self.m_lap_telemetry_save_task = self._startSaveTask(
                 self._autoSaveLapTelemetryTask(dest_path, args, outgoing_session_uid),
                 name="Just in case save task (lap telemetry)")
 

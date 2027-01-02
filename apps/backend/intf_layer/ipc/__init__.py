@@ -22,8 +22,8 @@
 
 """Handlers for the launcher's management IPC commands.
 
-The server itself, and the shutdown / get-stats / heartbeat-missed handlers, are owned by
-`lib/subsystem`. What is left here is the backend's own commands, which it registers on
+The server itself, and the shutdown / shutdown-check / get-stats / heartbeat-missed handlers, are
+owned by `lib/subsystem`. What is left here is the backend's own commands, which it registers on
 `self.mgmt` in `BackendSubsystem.__init__`.
 """
 

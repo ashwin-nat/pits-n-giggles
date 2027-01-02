@@ -191,6 +191,10 @@ class FakeSubsystem:
                 future.set_result(None)
         self._blocked_futures.clear()
 
+    def release_first(self) -> None:
+        """Complete only the oldest held run_in_process() call."""
+        self._blocked_futures.pop(0).set_result(None)
+
     def fail_with(self, exc: BaseException) -> None:
         """Make the next run_in_process() call raise exc."""
         self._fail_next = exc
@@ -318,9 +322,8 @@ async def _clear_task_slot(handler: F1TelemetryHandler, slot: str,
 
 
 async def saves_finished(handler: F1TelemetryHandler) -> None:
-    """Wait for every save task handler has started: the separate-files JSON and .pngt tasks, and the unified ones."""
-    tasks = [handler.m_json_save_task, handler.m_lap_telemetry_save_task, *handler.m_save_tasks]
-    await asyncio.gather(*(task for task in tasks if task is not None))
+    """Wait for every save task handler has started, in either save format."""
+    await asyncio.gather(*handler.m_save_tasks)
 
 
 class TokenRecorder:

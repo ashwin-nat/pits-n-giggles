@@ -99,3 +99,12 @@ class IpcClientSync:
     def get_stats(self) -> dict:
         """Requests runtime stats from the child process."""
         return self.request("__get_stats__")
+
+    def check_shutdown(self, reason: str) -> dict:
+        """
+        Asks the child whether shutting it down now would lose anything. Does not shut it down.
+
+        :param reason: Why it would be shut down, e.g. "launcher-exit".
+        :return: A dict with 'status' and 'blockers', a list of ShutdownBlocker.to_dict(). Empty means safe.
+        """
+        return self.request("__shutdown_check__", {"reason": reason})

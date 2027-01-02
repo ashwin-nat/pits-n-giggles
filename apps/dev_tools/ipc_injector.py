@@ -36,7 +36,8 @@ or a list of messages, sent in order:
         {"cmd": "next-page"}
     ]
 
-"cmd" (str, required) is __ping__, __get_stats__ or a name the subsystem registers with mgmt.on().
+"cmd" (str, required) is __ping__, __get_stats__, __shutdown_check__ (args: "reason") or a name the subsystem
+registers with mgmt.on().
 "args" (object, optional, default {}) takes whatever keys that command's handler reads.
 
 __shutdown__ and __terminate__ need --force. __heartbeat__ is always refused.

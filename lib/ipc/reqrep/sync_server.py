@@ -36,6 +36,7 @@ from ._errors import reserved_slot_error
 RouteCallback = Callable[[dict], dict[str, Any]]
 ShutdownCallback = Callable[[dict], dict[str, Any]]
 GetStatsCallback = Callable[[dict], dict[str, Any]]
+ShutdownCheckCallback = Callable[[dict], dict[str, Any]]
 HeartbeatCallback = Callable[[int], None]
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
@@ -77,6 +78,7 @@ class IpcServerSync:
         self._running = False
         self._shutdown_callback: Optional[ShutdownCallback] = None
         self._get_stats_callback: Optional[GetStatsCallback] = None
+        self._shutdown_check_callback: Optional[ShutdownCheckCallback] = None
         self._route_handlers: dict[str, RouteCallback] = {}
 
         # Heartbeat parameters
@@ -119,6 +121,19 @@ class IpcServerSync:
                 "returns in the response envelope the launcher expects.")
         self._get_stats_callback = callback
 
+    def register_shutdown_check_callback(self, callback: ShutdownCheckCallback) -> None:
+        """
+        Registers a callback that says whether a shutdown now would lose anything.
+        Callback receives the args dict ('reason') and must return a dict with 'status' and 'blockers'.
+        Without one, the server replies that it is safe.
+        """
+        if self._shutdown_check_callback is not None:
+            raise reserved_slot_error(
+                self.name, "shutdown-check", "the parent's question before a shutdown",
+                "override get_shutdown_blockers(reason) on your subsystem - the base wraps whatever it "
+                "returns in the response envelope the launcher expects.")
+        self._shutdown_check_callback = callback
+
     def register_heartbeat_missed_callback(self, callback: HeartbeatCallback) -> None:
         """
         Registers a callback to be called when max consecutive heartbeats are missed.
@@ -150,6 +165,10 @@ class IpcServerSync:
 
     def on_get_stats(self, func: GetStatsCallback) -> GetStatsCallback:
         self.register_get_stats_callback(func)
+        return func
+
+    def on_shutdown_check(self, func: ShutdownCheckCallback) -> ShutdownCheckCallback:
+        self.register_shutdown_check_callback(func)
         return func
 
     def on_heartbeat_missed(self, func: HeartbeatCallback) -> HeartbeatCallback:
@@ -274,6 +293,12 @@ class IpcServerSync:
                         response = self._get_stats_callback(msg.get("args", {}))
                     else:
                         response = {"status": "success", "stats": {}}
+
+                elif cmd == "__shutdown_check__":
+                    if self._shutdown_check_callback:
+                        response = self._shutdown_check_callback(msg.get("args", {}))
+                    else:
+                        response = {"status": "success", "blockers": []}
 
                 else:
                     if handler_fn is not None:

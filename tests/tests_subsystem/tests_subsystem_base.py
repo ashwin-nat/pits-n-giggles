@@ -19,6 +19,7 @@ import allure
 import pytest
 
 from lib.error_status import PNG_LOST_CONN_TO_PARENT, PngError
+from lib.ipc import ShutdownBlocker
 from lib.subsystem import (AsyncSubsystem, PngSubsysId, PubSubRole, SubsystemArgs,
                            SyncSubsystem, arg, run_subsystem)
 from lib.subsystem.args import add_dataclass_args
@@ -573,6 +574,43 @@ def test_stats_envelope_preserves_empty_body():
     assert response["status"] == "success"
     assert set(response["stats"]) == {"__gc__"}
 
+# -------------------------------------- SHUTDOWN CHECK ----------------------------------------------------------------
+
+@allure.story("Shutdown check")
+@pytest.mark.parametrize("overrides", [False, True])
+@allure.title("The shutdown check replies with get_shutdown_blockers() (overridden: {overrides})")
+def test_shutdown_check_response(overrides):
+    """Asks a subsystem that keeps the default hook, and one that returns a blocker.
+
+    Expected: success both times. The default has no blockers, the other one's arrives in its wire form, and its
+    hook was told the reason."""
+    class _Blocking(_StubSync):
+        def get_shutdown_blockers(self, reason):
+            return [ShutdownBlocker("busy", {"reason": reason})]
+
+    app = (_Blocking if overrides else _StubSync)()
+
+    blockers = [{"code": "busy", "detail": {"reason": "launcher-exit"}}] if overrides else []
+    assert app.build_shutdown_check_response({"reason": "launcher-exit"}) == {
+        "status": "success", "blockers": blockers}
+
+@allure.story("Shutdown check")
+@pytest.mark.parametrize("stub", ["sync", "async"])
+@allure.title("The base fills the management server's shutdown check slot ({stub})")
+def test_shutdown_check_slot_is_filled(stub, monkeypatch):
+    """Constructs a launcher-managed subsystem of each kind.
+
+    Expected: its management server already has a shutdown check callback."""
+    base = _StubSync if stub == "sync" else _StubAsync
+    monkeypatch.setattr(base, "should_run_mgmt_ipc", lambda _self: True)
+    app = base()
+    try:
+        assert app.mgmt._shutdown_check_callback is not None
+    finally:
+        # Not close(), which leaves a sync server that never served open. Freeing that later hangs or crashes
+        app.mgmt.sock.close(linger=0)
+        app.mgmt.ctx.term()
+
 @allure.story("GC monitor")
 @allure.title("Constructing a subsystem doesn't start the GC monitor")
 def test_construction_does_not_start_the_gc_monitor():
@@ -640,8 +678,8 @@ def test_heartbeat_missed_logs_and_exits(monkeypatch, caplog):
 def test_mgmt_exposes_the_management_server():
     """self.mgmt is the server itself, so @self.mgmt.on(...) registers a launcher command.
 
-    The three reserved slots on it are protected at the library level now: registering a second
-    shutdown / get-stats / heartbeat-missed handler raises rather than silently replacing the
+    The four reserved slots on it are protected at the library level now: registering a second
+    shutdown / shutdown-check / get-stats / heartbeat-missed handler raises rather than silently replacing the
     base's. See tests/ipc/tests_parent_child.py::TestReservedCallbackSlots.
     """
 

@@ -149,7 +149,7 @@ poetry run python -m apps.dev_tools.ipc_injector --port <port> <msg.json>
 lines aren't written: take the subsystem's listening ports from `netstat -ano` and ping them. The reply's
 `source` names the owner (`backend`, `pit_wall` for the broker, `web`, `hud`, `mcp`).
 
-**Commands.** `__ping__` and `__get_stats__` work on every subsystem; redirect stats to a file, as the HUD's run
+**Commands.** `__ping__`, `__get_stats__` and `__shutdown_check__` (args: `reason`) work on every subsystem; redirect stats to a file, as the HUD's run
 to tens of KB. The rest are the `mgmt.on("<cmd>")` handlers: grep `apps/` for them and read the handler for
 its args.
 

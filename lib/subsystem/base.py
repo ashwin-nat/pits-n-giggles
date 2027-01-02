@@ -29,7 +29,7 @@ import sys
 from abc import ABC, abstractmethod
 from enum import Enum, auto
 from types import ModuleType
-from typing import (Any, ClassVar, Dict, Generic, NoReturn, Optional, TypeVar,
+from typing import (Any, ClassVar, Dict, Generic, List, NoReturn, Optional, TypeVar,
                     get_args)
 
 from lib.child_proc_mgmt import (notify_parent_init_complete,
@@ -37,6 +37,7 @@ from lib.child_proc_mgmt import (notify_parent_init_complete,
                                  report_pid_from_child)
 from lib.config import PngSettings, load_config_from_json
 from lib.error_status import PNG_LOST_CONN_TO_PARENT, PngError
+from lib.ipc import ShutdownBlocker
 from lib.logger import PngLogger, get_logger
 from lib.version import get_version
 
@@ -70,7 +71,7 @@ class PngSubsystem(ABC, Generic[ArgsT]):
     """Base class for the child side of a launcher-managed subsystem.
 
     Owns everything the launcher's contract requires - argument parsing, the logger, config
-    loading, the handshake tokens, the management IPC server and its three built-in handlers,
+    loading, the handshake tokens, the management IPC server and its four built-in handlers,
     the stats envelope and the entry-point exception funnel - so that a subsystem only has to
     fill in what is actually specific to it.
 
@@ -266,6 +267,19 @@ class PngSubsystem(ABC, Generic[ArgsT]):
 
         return True
 
+    def get_shutdown_blockers(self, _reason: str) -> List[ShutdownBlocker]:
+        """What would be lost if this subsystem were shut down now. The launcher asks before it stops anything,
+        and says why it would, e.g. "launcher-exit".
+
+        A state read: no I/O, no waiting. Called on the event loop in an AsyncSubsystem, and on the management
+        IPC thread in a SyncSubsystem. The subsystem's manager needs a handler for each code returned here.
+
+        Returns:
+            List[ShutdownBlocker]: Empty if it is safe, which is the default
+        """
+
+        return []
+
     def pre_boot(self) -> None:
         """Run before the logger exists, for anything the rest of the boot depends on.
 
@@ -311,6 +325,19 @@ class PngSubsystem(ABC, Generic[ArgsT]):
         """
 
         return {"status": "success", "stats": {**self.collect_stats(), "__gc__": self.gc_monitor.get_stats()}}
+
+    def build_shutdown_check_response(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Wrap get_shutdown_blockers() in the envelope the launcher expects.
+
+        Args:
+            args (Dict[str, Any]): The command args, {"reason": str}
+
+        Returns:
+            Dict[str, Any]: {"status": "success", "blockers": [<ShutdownBlocker.to_dict()>, ...]}
+        """
+
+        return {"status": "success",
+                "blockers": [blocker.to_dict() for blocker in self.get_shutdown_blockers(args["reason"])]}
 
     def handle_heartbeat_missed(self, count: int) -> None:
         """Terminate immediately - this process has outlived its parent.

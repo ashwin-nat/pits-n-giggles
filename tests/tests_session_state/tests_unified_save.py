@@ -267,7 +267,7 @@ async def test_unified_save_format_hot_swaps(manager: InjectingTelemetryManager,
     updateCaptureSettings before FINAL_CLASSIFICATION.
 
     Expected: the final classification save follows the new setting. Flipped on, one container is written. Flipped
-    off, no container is written."""
+    off, a separate .pngt is written instead."""
     await _session(manager, packets, session)
     handler.updateCaptureSettings(settings.Capture.model_copy(update={"unified_save_format": not unified_save}))
     assert handler.unified_save_enabled is (not unified_save)
@@ -275,7 +275,8 @@ async def test_unified_save_format_hot_swaps(manager: InjectingTelemetryManager,
     await _final_classification(manager, packets)
     await _writes_finish(handler)
 
-    assert len(_writes(fake_subsystem)) == (0 if unified_save else 1)
+    expected = "write_session" if unified_save else "write_container"
+    assert [call.fn_name for call in fake_subsystem.process_calls] == [expected]
 
 
 @allure.story("Hot swap")
@@ -311,9 +312,8 @@ async def test_session_dir_hot_swaps(manager: InjectingTelemetryManager, packets
         await _manual_save(handler)
     await asyncio.wait_for(saves_finished(handler), timeout=2.0)
 
-    # Every .pngt write goes through the process pool, except a separate-files manual one, which is only fired
     pngt_dirs = [call.args[0].parent.parent for call in fake_subsystem.process_calls]
-    assert pngt_dirs == ([] if trigger == "manual" and not unified_save else [expected_dir])
+    assert pngt_dirs == [expected_dir]
     assert len(list(expected_dir.glob("*/*.json"))) == (0 if unified_save else 1)
     assert not (user_data_dir / "data").exists()
 
@@ -515,7 +515,7 @@ async def test_manual_save_response_and_settings(manager: InjectingTelemetryMana
     await _writes_finish(handler)
 
     [write] = _writes(fake_subsystem)
-    assert response == {"status": "success", "message": str(write.dest_path)}
+    assert response == {"status": "success", "message": str(write.dest_path), "path": str(write.dest_path)}
     assert write.holds == (lap_analyzer, True)
 
 
@@ -736,7 +736,7 @@ async def test_unified_off_failed_json_write_skips_the_pngt(manager: InjectingTe
                                                             session: SessionType24) -> None:
     """Unified save off. A race, then a manual save whose JSON write raises OSError.
 
-    Expected: the reply is an error, and no .pngt write is fired."""
+    Expected: the reply is an error, and no .pngt write is started."""
     async def disk_full(*_args: Any) -> None:
         raise OSError("disk full")
     monkeypatch.setattr(manual_save_module, "save_json_to_file", disk_full)
@@ -745,7 +745,7 @@ async def test_unified_off_failed_json_write_skips_the_pngt(manager: InjectingTe
     response = await _manual_save(handler)
 
     assert response["status"] == "error"
-    assert "Manual Save Lap Telemetry Write" not in fake_subsystem.fired_names
+    assert not handler.m_save_tasks and not fake_subsystem.process_calls
 
 
 @allure.story("Unified save off")
@@ -800,7 +800,7 @@ async def test_unified_off_uses_the_separate_files_writers(manager: InjectingTel
     """Unified save off (the default). Any session type, then FINAL_CLASSIFICATION, a LAP_DATA on UID 200, or a
     manual save.
 
-    Expected: no unified write and no save task in m_save_tasks. A separate JSON and .pngt are requested, and the
+    Expected: no unified write. A separate JSON and .pngt are requested, and the
     .pngt goes flat in data/<date>/."""
     await _session(manager, packets, session)
     if trigger == "final_classification":
@@ -811,7 +811,6 @@ async def test_unified_off_uses_the_separate_files_writers(manager: InjectingTel
         await _manual_save(handler)
 
     assert fake_subsystem.process_calls == []
-    assert handler.m_save_tasks == set()
     assert saves.requests == [SaveRequestRecord(trigger, "json", UID), SaveRequestRecord(trigger, "pngt", UID)]
     assert saves.pngt_args[0][0].parent.parent == user_data_dir / "data"
 
@@ -831,8 +830,8 @@ async def test_unified_off_save_tasks_write_their_files(manager: InjectingTeleme
     FINAL_CLASSIFICATION, a LAP_DATA on UID 200, or a manual save.
 
     Expected: the JSON is written under data/<date>/, named for the session and the save's token, with UID 100 in
-    its debug block. Final classification and just-in-case write the .pngt through run_in_process(write_session) and
-    clear both task slots. A manual save fires its .pngt write instead."""
+    its debug block. The .pngt is written through run_in_process(write_session), and both task slots are clear
+    afterwards. A manual save's .pngt is tracked in m_save_tasks."""
     await _session(manager, packets, session)
     name = state.getEventInfoStr()
     if trigger == "final_classification":
@@ -841,15 +840,12 @@ async def test_unified_off_save_tasks_write_their_files(manager: InjectingTeleme
         await _uid_change(manager, packets)
     else:
         await _manual_save(handler)
-    await asyncio.wait_for(asyncio.gather(*(task for task in (handler.m_json_save_task,
-                                                              handler.m_lap_telemetry_save_task) if task)), 2.0)
+        assert len(handler.m_save_tasks) == 1
+    await asyncio.wait_for(saves_finished(handler), timeout=2.0)
 
     [json_file] = user_data_dir.glob("data/*/*.json")
     assert json_file.name.startswith(f"{name}{token}")
     assert json.loads(json_file.read_text(encoding="utf-8"))["debug"]["session-uid"] == UID
-    if trigger == "manual":
-        assert "Manual Save Lap Telemetry Write" in fake_subsystem.fired_names
-        return
     [call] = fake_subsystem.process_calls
     assert (call.fn_name, call.args[0].suffix, call.args[0].parent) == ("write_session", ".pngt", json_file.parent)
     assert (handler.m_json_save_task, handler.m_lap_telemetry_save_task) == (None, None)

@@ -35,7 +35,7 @@ from lib.child_proc_mgmt import (extract_pngt_save_end_from_line,
 from lib.error_status import PNG_ERROR_CODE_UDP_TELEMETRY_PORT_IN_USE
 
 from ..base_mgr import (STOPPABLE_STATES, ExitReason, PngAppMgrConfig,
-                        SubsystemHealth)
+                        ShutdownBlockerHandler, SubsystemHealth)
 from .settings_change import BackendSettingsChangeBase
 
 if TYPE_CHECKING:
@@ -90,6 +90,10 @@ class BackendAppMgr(BackendSettingsChangeBase):
             settings_field='Network -> "F1 UDP Telemetry Port"',
             settings_path="Network.telemetry_port"
         ))
+        self.register_shutdown_blocker_handler("unsaved-session", ShutdownBlockerHandler(
+            describe=lambda detail: f"{detail['session_type']} at {detail['circuit']} has not been saved."))
+        self.register_shutdown_blocker_handler("save-in-progress", ShutdownBlockerHandler(
+            describe=lambda _detail: "A session is still being saved.", wait=True))
         self.register_line_handler(self._handle_pngt_write_notification)
         self.register_line_handler(self._handle_save_failed_notification)
         self.register_line_handler(self._handle_receiving_notification)

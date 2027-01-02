@@ -174,7 +174,7 @@ These files define step-by-step procedures for common dev tasks. Read the releva
 
 The launcher manages its five children like systemd units — spawn, handshake, heartbeat, shutdown, stats. `apps/launcher/subsystems/base_mgr.py` (`PngAppMgrBase`) is the parent side of that contract; `lib/subsystem/` is the child side. **Changes to either must not alter the wire contract with the other.**
 
-Every subsystem subclasses `AsyncSubsystem` (backend, web, mcp_server) or `SyncSubsystem` (broker, hud), and the base owns arg parsing, the logger, config loading, the handshake tokens, the management IPC server and its three built-in handlers, the stats envelope, the task/thread registry and the exception funnel. A subsystem fills in hooks — `collect_stats()`, `on_shutdown()`, and `run_forever()` for the sync variant — and declares what it needs:
+Every subsystem subclasses `AsyncSubsystem` (backend, web, mcp_server) or `SyncSubsystem` (broker, hud), and the base owns arg parsing, the logger, config loading, the handshake tokens, the management IPC server and its four built-in handlers, the stats envelope, the task/thread registry and the exception funnel. A subsystem fills in hooks — `collect_stats()`, `on_shutdown()`, `get_shutdown_blockers()` if stopping it can lose data, and `run_forever()` for the sync variant — and declares what it needs:
 
 ```python
 class WebSubsystem(AsyncSubsystem[SubsystemArgs]):
@@ -205,7 +205,7 @@ The three IPC flavours are exposed under their own names, each keeping its own v
 @self.dealer.route("driver-info")            # router/dealer, between apps
 ```
 
-The management server arrives with three of its slots already filled by the base — shutdown, get-stats and heartbeat-missed are single callback values rather than route-table entries — so `lib/ipc/` refuses a second registration for any of them rather than letting it silently *replace* the base's. `publisher`/`subscriber`/`dealer` are properties returning the library objects themselves — their `route()` writes into a dict keyed by topic that the base never touches — so they can be wrapped or handed onward (as `apps/mcp_server` does for its watchdog). The underlying handles are private; the properties assert if you reach for one the subsystem never declared.
+The management server arrives with four of its slots already filled by the base — shutdown, shutdown-check, get-stats and heartbeat-missed are single callback values rather than route-table entries — so `lib/ipc/` refuses a second registration for any of them rather than letting it silently *replace* the base's. `publisher`/`subscriber`/`dealer` are properties returning the library objects themselves — their `route()` writes into a dict keyed by topic that the base never touches — so they can be wrapped or handed onward (as `apps/mcp_server` does for its watchdog). The underlying handles are private; the properties assert if you reach for one the subsystem never declared.
 
 Notes:
 - **`READY_ON_START = False` is the common case** (web, hud, mcp_server). The launcher only reaches `AppState.RUNNING` on the init-complete token, so a subsystem that is not usable until a socket is listening or windows are shown injects `notify_ready` into whatever owns that moment, as a mandatory callback.

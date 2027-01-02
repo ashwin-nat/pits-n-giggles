@@ -30,7 +30,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Callable, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
 import psutil
 from PySide6.QtCore import QObject, Signal
@@ -46,7 +46,7 @@ from lib.error_status import (PNG_ERROR_CODE_UNKNOWN,
                               PNG_ERROR_CODE_UNSUPPORTED_OS,
                               PNG_LOST_CONN_TO_PARENT)
 from lib.event_counter import EventCounter
-from lib.ipc import IpcClientSync
+from lib.ipc import IpcClientSync, ShutdownBlocker
 
 if TYPE_CHECKING:
     from apps.launcher.gui import PngLauncherWindow
@@ -204,6 +204,17 @@ class ExitReason:
     settings_path: Optional[str] = None     # "Section.field" of the setting that fixes it
 
 @dataclass(frozen=True)
+class ShutdownBlockerHandler:
+    """What the launcher makes of one shutdown blocker code.
+
+    Attributes:
+        describe: Turns the blocker's detail into a line for the user
+        wait: It clears on its own, so wait for it instead of asking the user
+    """
+    describe: Callable[[Dict[str, Any]], str]
+    wait: bool = False
+
+@dataclass(frozen=True)
 class SubsystemHealth:
     """A subsystem's lifecycle state, and how it got there.
 
@@ -320,6 +331,7 @@ class PngAppMgrBase(QObject):
         super().__init__()
         # ExitReason is frozen, so a shallow copy is enough to give this instance its own map
         self.exit_reasons = dict(self.BASE_EXIT_REASONS)
+        self._shutdown_blocker_handlers: Dict[str, ShutdownBlockerHandler] = {}
 
         self.window = config.window
         self.args = config.args or []
@@ -372,6 +384,7 @@ class PngAppMgrBase(QObject):
         self.heartbeat_interval: float = 5.0  # seconds
         self.heartbeat_timeout_ms: int = 3000
         self.num_missable_heartbeats: int = 3
+        self.shutdown_check_timeout_ms: int = 1000
 
         # A beat that can outlive its own interval would stack up behind itself. Checked here
         # rather than where the beats are sent: that runs on a worker thread, where an assert
@@ -433,6 +446,46 @@ class PngAppMgrBase(QObject):
             reason: Exit reason
         """
         self.exit_reasons[code] = reason
+
+    def register_shutdown_blocker_handler(self, code: str, handler: ShutdownBlockerHandler):
+        """Say what to do about a blocker this manager's child can report
+
+        Args:
+            code: The blocker's code, as the child sends it
+            handler: How to present it
+        """
+        self._shutdown_blocker_handlers[code] = handler
+
+    def query_shutdown_blockers(self, reason: str) -> List[Tuple[ShutdownBlocker, ShutdownBlockerHandler]]:
+        """Ask the child what would be lost if it were stopped now. Blocks for up to two timeouts, so call it off
+        the GUI thread.
+
+        Args:
+            reason: Why it would be stopped, e.g. "launcher-exit"
+
+        Returns:
+            Each blocker with its registered handler. Empty if it is safe, not running, or does not answer.
+        """
+        port = self.ipc_port
+        if port is None:
+            return []
+
+        rsp = self._send_shutdown_check(port, reason)
+        if rsp.get("status") == "ipc-error":
+            # One retry, for a child that was only busy. One that is stuck could not save anything either
+            rsp = self._send_shutdown_check(port, reason)
+        if rsp.get("status") != "success":
+            self.warning_log(f"{self.DISPLAY_NAME} did not answer the shutdown check: {rsp}")
+            return []
+
+        blockers = [ShutdownBlocker.from_dict(data) for data in rsp["blockers"]]
+        # A code without a handler means launcher and child are from different versions: only while developing
+        return [(blocker, self._shutdown_blocker_handlers[blocker.code]) for blocker in blockers
+                if blocker.code in self._shutdown_blocker_handlers]
+
+    def _send_shutdown_check(self, port: int, reason: str) -> Dict[str, Any]:
+        with IpcClientSync(port, timeout_ms=self.shutdown_check_timeout_ms) as client:
+            return client.check_shutdown(reason)
 
     def register_line_handler(self, handler: Callable[[str], bool]):
         """Register a handler tried against every non-token stdout line before it falls

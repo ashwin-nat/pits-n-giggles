@@ -54,13 +54,18 @@ async def handleManualSave(
 
     With unified saves on, both go into one container that is written in the background, so the
     response only says where it will land.
+
+    Returns:
+        dict: "status" and "message". On success also "path", the file with the session data. It only exists once
+            complete. With separate files it already does, while the .pngt is still being written.
     """
 
     if telemetry_handler.unified_save_enabled:
         request = telemetry_handler.startUnifiedSave(SaveReason.MANUAL)
         if request is None:
             return {"status": "error", "message": "No data available to save"}
-        return {"status": "success", "message": str(request.dest_path)}
+        path = str(request.dest_path)
+        return {"status": "success", "message": path, "path": path}
 
     # Captured now, synchronously, before ManualSaveRsp's own await -- a session change
     # landing on the ingress task mid-save must not be able to corrupt this write.
@@ -76,7 +81,7 @@ async def handleManualSave(
         return {"status": "error", "message": f"{e.__class__.__name__}: {e}"}
 
     # This write can hog the IPC/mgmt task. This will cause heartbeats to miss and the
-    # launcher to kill the core subsystem. Hence fire and forget in process worker pool
+    # launcher to kill the core subsystem. Hence a background task, in the process pool
     # saveToDisk() reports a failed write in rsp rather than raising
     if rsp["status"] == "success":
         telemetry_handler.fireLapTelemetryWrite(lap_telemetry_write, session_uid)

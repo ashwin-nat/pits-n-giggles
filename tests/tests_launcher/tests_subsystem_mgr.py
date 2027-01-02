@@ -27,7 +27,8 @@
 import random
 import sys
 import threading
-from typing import Callable, List
+import time
+from typing import Callable, List, Optional
 from unittest.mock import Mock
 
 import allure
@@ -39,6 +40,7 @@ from apps.launcher.subsystems import (BackendAppMgr, BrokerAppMgr, McpAppMgr,
 from apps.launcher.subsystems.base_mgr import AppState, SubsystemHealth
 from lib.config import PngSettings
 from lib.error_status import PNG_ERROR_CODE_UDP_TELEMETRY_PORT_IN_USE
+from lib.ipc import IpcServerSync
 
 pytestmark = [pytest.mark.serial, allure.feature("Launcher subsystem managers")]
 
@@ -302,3 +304,77 @@ def test_exit_reason_settings_exist():
     for reason in reasons:
         section, field = reason.settings_path.split(".")
         assert field in type(getattr(settings, section)).model_fields
+
+
+# ------------------------- SHUTDOWN CHECK -----------------------------------------------------------------------------
+
+class FakeChild:
+    """Answers a manager's shutdown checks over real IPC, each with the next of replies. None is no answer in time."""
+
+    def __init__(self, mgr: PngAppMgrBase, replies: List[Optional[dict]]) -> None:
+        self.reasons: List[str] = []
+        self._replies = replies
+        self._server = IpcServerSync(name="fake-child")
+        self._server.on_shutdown_check(self._reply)
+        self._thread = self._server.serve_in_thread(timeout=0.1)
+        mgr._run = Mock(ipc_port=self._server.port)
+        mgr.shutdown_check_timeout_ms = 600
+
+    def _reply(self, args: dict) -> dict:
+        self.reasons.append(args["reason"])
+        reply = self._replies.pop(0)
+        if reply is None:
+            time.sleep(0.7)     # Just past the first timeout, which leaves the retry most of its own
+            return {"status": "success", "blockers": []}
+        return reply
+
+    def stop(self) -> None:
+        """End the server's thread and close its socket."""
+        self._server._running = False
+        self._thread.join(TIMEOUT_S)
+        # Not close(), which does nothing once the server stopped serving. Freeing it later hangs or crashes
+        self._server.sock.close(linger=0)
+        self._server.ctx.term()
+
+
+UNSAVED = {"code": "unsaved-session", "detail": {"session_uid": 1, "session_type": "Race", "circuit": "Baku"}}
+SAVING = {"code": "save-in-progress", "detail": {}}
+
+
+@allure.story("Shutdown check")
+@pytest.mark.parametrize("case, replies, expected", [
+    ("safe", [{"status": "success", "blockers": []}], []),
+    ("unsaved session", [{"status": "success", "blockers": [UNSAVED]}], [("Race at Baku has not been saved.", False)]),
+    ("save running", [{"status": "success", "blockers": [SAVING]}], [("A session is still being saved.", True)]),
+    ("unknown code", [{"status": "success", "blockers": [{"code": "new", "detail": {}}]}], []),
+    ("error", [{"status": "error", "message": "boom"}], []),
+    ("busy once", [None, {"status": "success", "blockers": [UNSAVED]}], [("Race at Baku has not been saved.", False)]),
+    ("stuck", [None, None], []),
+])
+@allure.title("The manager's reading of a shutdown check: {case}")
+def test_shutdown_check(case: str, replies: List[Optional[dict]], expected: List[tuple]):
+    """Core answers the check with no blocker, a known or unknown one, an error, or not in time.
+
+    Expected: each known blocker with its text and whether to wait for it. One late answer is asked for again. Two
+    late ones, an error or an unknown code count as safe, so a stuck child cannot keep the launcher open. The log
+    warns when there was no usable answer."""
+    mgr = _backend("")
+    mgr.warning_log = Mock()
+    child = FakeChild(mgr, list(replies))
+    try:
+        blockers = mgr.query_shutdown_blockers("launcher-exit")
+    finally:
+        child.stop()
+
+    assert [(handler.describe(blocker.detail), handler.wait) for blocker, handler in blockers] == expected
+    assert set(child.reasons) == {"launcher-exit"}
+    assert mgr.warning_log.called is (case in ("error", "stuck"))
+
+
+@allure.story("Shutdown check")
+@allure.title("A subsystem that is not running blocks nothing")
+def test_shutdown_check_not_running():
+    """Asks a manager that never started its child.
+
+    Expected: no blockers, straight away."""
+    assert _backend("").query_shutdown_blockers("launcher-exit") == []

@@ -346,7 +346,7 @@ class AsyncSubsystem(PngSubsystem[ArgsT], Generic[ArgsT]):
     # -------------------------------------- MANAGEMENT IPC ------------------------------------------------------------
 
     def _build_mgmt_ipc(self) -> Optional[IpcServerAsync]:
-        """Stand up the management IPC server and wire the three base-owned handlers.
+        """Stand up the management IPC server and wire the four base-owned handlers.
 
         Returns:
             Optional[IpcServerAsync]: The server, or None when this run has no launcher
@@ -374,6 +374,10 @@ class AsyncSubsystem(PngSubsystem[ArgsT], Generic[ArgsT]):
         @server.on_get_stats
         async def _get_stats(args: dict) -> Dict[str, Any]:
             return self.build_stats_response(args)
+
+        @server.on_shutdown_check
+        async def _shutdown_check(args: dict) -> Dict[str, Any]:
+            return self.build_shutdown_check_response(args)
 
         return server
 

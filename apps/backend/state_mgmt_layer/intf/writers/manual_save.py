@@ -113,7 +113,7 @@ class ManualSaveRsp:
         """Write the prepared data to disk.
 
         Returns:
-            Dict[str, Any]: The response JSON
+            Dict[str, Any]: The response JSON. On success, "path" is the file written
         """
 
         try:
@@ -122,7 +122,7 @@ class ManualSaveRsp:
             # Every save - manual, post-session autosave and just-in-case - lands here, so this
             # is the one place that has to announce it
             report_session_saved_from_child(str(path))
-            return {"status": "success", "message": f"Data saved to {path}"}
+            return {"status": "success", "message": f"Data saved to {path}", "path": str(path)}
         except Exception as e:  # pylint: disable=broad-except
             self.m_logger.exception("Failed to write session info to %s", self.m_file_name)
             report_session_save_failed_from_child(self.m_file_name)

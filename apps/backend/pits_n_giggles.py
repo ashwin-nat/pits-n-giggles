@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from dataclasses import dataclass
-from typing import Any, Dict, override
+from typing import Any, Dict, List, override
 
 from apps.backend.app_ctx import AppCtx
 from apps.backend.intf_layer import (highFreqLocalUpdateTask,
@@ -39,6 +39,7 @@ from apps.backend.state_mgmt_layer import (SessionState,
                                            initStateManagementLayer)
 from apps.backend.state_mgmt_layer.intf import RaceInfoData
 from apps.backend.telemetry_layer import F1TelemetryHandler, initTelemetryLayer
+from lib.ipc import ShutdownBlocker
 from lib.subsystem import (AsyncSubsystem, PngSubsysId, PubSubRole, SubsystemArgs,
                            arg, run_subsystem)
 
@@ -183,6 +184,12 @@ class BackendSubsystem(AsyncSubsystem[BackendArgs]):
                 "dealer": self.dealer.get_stats(),
             },
         }
+
+    @override
+    def get_shutdown_blockers(self, _reason: str) -> List[ShutdownBlocker]:
+        """An unsaved session, or a save still being written."""
+
+        return self.telemetry_handler.getShutdownBlockers()
 
     @override
     async def on_shutdown(self, reason: str) -> None:
