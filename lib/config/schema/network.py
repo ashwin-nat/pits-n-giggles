@@ -174,6 +174,11 @@ class NetworkSettings(ConfigDiffMixin, BaseModel):
 
         return self
 
+    @property
+    def local_host(self) -> str:
+        """The host to open the web pages with on this PC. Bound to one adapter, the server does not answer localhost."""
+        return "localhost" if self.bind_address in ("0.0.0.0", "127.0.0.1") else self.bind_address
+
     @field_validator("bind_address")
     @classmethod
     def validate_bind_address(cls, v: str) -> str:

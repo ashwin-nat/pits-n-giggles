@@ -482,6 +482,22 @@ async def test_rebuild_records_parse_times_in_server_stats(tmp_path, monkeypatch
 
 
 @allure.story("Summary for the launcher")
+@allure.title("A missing sessions folder is reported as no sessions")
+async def test_missing_folder_reports_no_sessions(tmp_path, monkeypatch):
+    """Scans a sessions folder that does not exist, e.g. on an unplugged drive.
+
+    Expected: an empty summary, or the launcher would say that it is looking for sessions forever."""
+    monkeypatch.setattr(routes, "_cache_ready", asyncio.Event())
+    summaries = []
+    server = SimpleNamespace(m_session_dir=tmp_path / "missing", m_logger=_logger(),
+                             m_on_sessions_scanned=summaries.append)
+
+    await routes.rebuild_session_cache(server)
+
+    assert summaries == [{"count": 0, "latest": None}]
+
+
+@allure.story("Summary for the launcher")
 @pytest.mark.parametrize("count", [0, 2])
 @allure.title("The summary of {count} sessions names the newest")
 def test_sessions_summary(count):

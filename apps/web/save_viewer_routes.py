@@ -307,6 +307,8 @@ async def rebuild_session_cache(server: "WebServer", is_startup: bool = False) -
         server.m_logger.debug("Session cache: scanning %s", server.m_session_dir)
         if not server.m_session_dir.exists():
             server.m_logger.warning("Session directory does not exist: %s", server.m_session_dir)
+            # Or the launcher would wait for it forever
+            server.m_on_sessions_scanned(build_sessions_summary([]))
             return
         t0 = time.perf_counter()
         async for sessions, slug_map in build_session_list(

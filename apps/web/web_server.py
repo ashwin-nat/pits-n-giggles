@@ -119,6 +119,7 @@ class WebServer(BaseWebServer):
             debug_mode=debug_mode)
         self.m_on_ready: Callable[[], None] = on_ready
         self.m_on_sessions_scanned: Callable[[Dict[str, Any]], None] = on_sessions_scanned
+        self.m_local_host: str = settings.Network.local_host
         self.m_fire_and_forget: Callable[[Awaitable[Any], str], None] = fire_and_forget
         self.m_headless: bool = headless
         self.m_dealer: Optional[IpcDealerAsync] = None
@@ -284,4 +285,4 @@ class WebServer(BaseWebServer):
         if not self.m_headless and self.m_auto_open_dashboard != AutoOpenDashboardMode.DISABLED:
             proto = 'https' if self.m_cert_path else 'http'
             path = _AUTO_OPEN_DASHBOARD_PATHS[self.m_auto_open_dashboard]
-            webbrowser.open(f'{proto}://localhost:{self.m_port}{path}', new=2)
+            webbrowser.open(f'{proto}://{self.m_local_host}:{self.m_port}{path}', new=2)
