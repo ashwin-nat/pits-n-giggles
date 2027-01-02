@@ -21,6 +21,10 @@
 # SOFTWARE.
 
 
+# -------------------------------------- IMPORTS -----------------------------------------------------------------------
+
+import sys
+
 # -------------------------------------- CONSTANTS ---------------------------------------------------------------------
 
 PNG_ERROR_CODE_HTTP_PORT_IN_USE = 100
@@ -77,7 +81,7 @@ def is_port_in_use_error(errno: int) -> bool:
     Windows:
         10048 -> WSAEADDRINUSE (Address already in use)
 
-        10013 -> WSAEACCES (Permission denied)
+        10013 -> WSAEACCES (Permission denied). OSError.errno has it as 13 (EACCES)
                  ⚠️ Important:
                  On Windows, this can ALSO occur when another process has bound
                  the port with exclusive access (e.g., SO_EXCLUSIVEADDRUSE).
@@ -90,4 +94,5 @@ def is_port_in_use_error(errno: int) -> bool:
     Because of this behavior, we treat 10013 as a "port unavailable" error
     for better cross-platform consistency and user experience.
     """
-    return errno in {48, 98, 10048, 10013}
+    # Elsewhere 13 is a real permission error, such as a port below 1024 on Linux
+    return errno in {48, 98, 10048, 10013} or (errno == 13 and sys.platform == "win32")
