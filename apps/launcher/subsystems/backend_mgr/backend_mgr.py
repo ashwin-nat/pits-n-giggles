@@ -23,7 +23,7 @@
 # -------------------------------------- IMPORTS -----------------------------------------------------------------------
 
 from dataclasses import replace
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QPushButton
@@ -91,9 +91,9 @@ class BackendAppMgr(BackendSettingsChangeBase):
             settings_path="Network.telemetry_port"
         ))
         self.register_shutdown_blocker_handler("unsaved-session", ShutdownBlockerHandler(
-            describe=lambda detail: f"{detail['session_type']} at {detail['circuit']} has not been saved."))
+            describe=self._describe_unsaved_session))
         self.register_shutdown_blocker_handler("save-in-progress", ShutdownBlockerHandler(
-            describe=lambda _detail: "A session is still being saved.", wait=True))
+            describe=self._describe_save_in_progress, wait=True))
         self.register_line_handler(self._handle_pngt_write_notification)
         self.register_line_handler(self._handle_save_failed_notification)
         self.register_line_handler(self._handle_receiving_notification)
@@ -112,6 +112,14 @@ class BackendAppMgr(BackendSettingsChangeBase):
     def last_save_failed(self) -> bool:
         """True from a failed save until the next one starts"""
         return self._last_save_failed
+
+    def _describe_unsaved_session(self, detail: Dict[str, Any]) -> str:
+        """Line for the user about a session that has not been saved"""
+        return f"{detail['session_type']} at {detail['circuit']} has not been saved."
+
+    def _describe_save_in_progress(self, detail: Dict[str, Any]) -> str:
+        """Line for the user about a session that is being saved"""
+        return f"Saving {detail['session_type']} at {detail['circuit']}..."
 
     def _finalize_stop(self, health: SubsystemHealth, label: Optional[str] = None):
         """Forget what the process that just ended was doing"""

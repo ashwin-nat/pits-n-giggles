@@ -561,7 +561,7 @@ async def test_manual_save_does_not_wait_for_the_write(manager: InjectingTelemet
     assert len(handler.m_save_tasks) == 1
     fake_subsystem.release()
     await _writes_finish(handler)
-    assert handler.m_save_tasks == set()
+    assert not handler.m_save_tasks
 
 # ------------------------- CONCURRENCY AND NAMES ----------------------------------------------------------------------
 
@@ -644,7 +644,7 @@ async def test_claim_released_after_a_failed_write(manager: InjectingTelemetryMa
     assert any(record.message.startswith(f"Failed to write {failed}") for record in caplog.records)
     assert _tokens(tokens, SAVE_END) == [str(failed)]
     assert _tokens(tokens, SAVE_FAILED) == [str(failed)]
-    assert handler.m_save_tasks == set()
+    assert not handler.m_save_tasks
 
     await _manual_save(handler)
     await _writes_finish(handler)
@@ -662,7 +662,7 @@ async def test_final_classification_while_a_manual_save_is_writing(manager: Inje
                                                                    session: SessionType24) -> None:
     """Race. A manual save's write is held, then FINAL_CLASSIFICATION.
 
-    Expected: both save tasks are in m_save_tasks. Both finish on release, and the set ends empty."""
+    Expected: both save tasks are in m_save_tasks. Both finish on release, and none are left."""
     await _session(manager, packets, session)
     fake_subsystem.block()
     await _manual_save(handler)
@@ -672,7 +672,7 @@ async def test_final_classification_while_a_manual_save_is_writing(manager: Inje
     fake_subsystem.release()
     await _writes_finish(handler)
     assert len(_writes(fake_subsystem)) == 2
-    assert handler.m_save_tasks == set()
+    assert not handler.m_save_tasks
 
 
 @allure.story("Concurrency and names")
@@ -697,7 +697,7 @@ async def test_stop_waits_for_every_save(manager: InjectingTelemetryManager, pac
     fake_subsystem.release()
     await asyncio.wait_for(stopping, timeout=2.0)
     assert len(_tokens(tokens, SAVE_END)) == 2
-    assert handler.m_save_tasks == set()
+    assert not handler.m_save_tasks
 
 
 @allure.story("Concurrency and names")
@@ -720,7 +720,7 @@ async def test_stop_cancels_a_save_that_exceeds_the_wait(manager: InjectingTelem
     await asyncio.wait_for(handler.stop(), timeout=2.0)
 
     assert task.cancelled()
-    assert handler.m_save_tasks == set()
+    assert not handler.m_save_tasks
     assert len(_tokens(tokens, SAVE_END)) == 1
 
 # ------------------------- UNIFIED SAVE OFF (THE DEFAULT) -------------------------------------------------------------
@@ -772,7 +772,7 @@ async def test_unified_off_manual_pngt_is_snapshotted_before_the_write(manager: 
     with allure.step("Turn just-in-case off, and capture the .pngt write"):
         handler.updateCaptureSettings(settings.Capture.model_copy(update={"just_in_case_autosave": False}))
         monkeypatch.setattr(ManualSaveRsp, "saveToDisk", write_across_a_uid_change)
-        monkeypatch.setattr(handler, "fireLapTelemetryWrite", lambda write, _uid: fired.append(write))
+        monkeypatch.setattr(handler, "fireLapTelemetryWrite", lambda write, _session: fired.append(write))
 
     with allure.step(f"Both cars complete lap 1 on UID {UID}"):
         await _session(manager, packets, session)

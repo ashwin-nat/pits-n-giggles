@@ -337,15 +337,16 @@ class FakeChild:
         self._server.ctx.term()
 
 
-UNSAVED = {"code": "unsaved-session", "detail": {"session_uid": 1, "session_type": "Race", "circuit": "Baku"}}
-SAVING = {"code": "save-in-progress", "detail": {}}
+BAKU_RACE = {"session_uid": 1, "session_type": "Race", "circuit": "Baku"}
+UNSAVED = {"code": "unsaved-session", "detail": BAKU_RACE}
+SAVING = {"code": "save-in-progress", "detail": BAKU_RACE}
 
 
 @allure.story("Shutdown check")
 @pytest.mark.parametrize("case, replies, expected", [
     ("safe", [{"status": "success", "blockers": []}], []),
     ("unsaved session", [{"status": "success", "blockers": [UNSAVED]}], [("Race at Baku has not been saved.", False)]),
-    ("save running", [{"status": "success", "blockers": [SAVING]}], [("A session is still being saved.", True)]),
+    ("save running", [{"status": "success", "blockers": [SAVING]}], [("Saving Race at Baku...", True)]),
     ("unknown code", [{"status": "success", "blockers": [{"code": "new", "detail": {}}]}], []),
     ("error", [{"status": "error", "message": "boom"}], []),
     ("busy once", [None, {"status": "success", "blockers": [UNSAVED]}], [("Race at Baku has not been saved.", False)]),

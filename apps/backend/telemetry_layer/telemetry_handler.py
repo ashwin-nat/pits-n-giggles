@@ -74,9 +74,10 @@ from lib.wdt import WatchDogTimerAsync
 # -------------------------------------- UTIL CLASSES ------------------------------------------------------------------
 
 class BlockerCode(StrEnum):
-    """Why shutting down now would lose data. BackendAppMgr in the launcher handles each of these strings."""
-    SAVE_IN_PROGRESS = "save-in-progress"   # no detail
-    UNSAVED_SESSION = "unsaved-session"     # detail: session_uid, session_type, circuit
+    """Why shutting down now would lose data. BackendAppMgr in the launcher handles each of these strings. The detail
+    is getSessionDetail()'s, of the session concerned."""
+    SAVE_IN_PROGRESS = "save-in-progress"
+    UNSAVED_SESSION = "unsaved-session"
 
 
 @dataclass(frozen=True)
@@ -204,8 +205,9 @@ class F1TelemetryHandler:
         self.m_lap_telemetry_save_task: Optional[asyncio.Task] = None
         # With Capture.unified_save_format on, both halves go into one container written by one task
         # instead, so the two slots above stay empty.
-        # Every save in flight, in either format. Several can overlap (manual during an auto-save, etc.)
-        self.m_save_tasks: Set[asyncio.Task] = set()
+        # Every save in flight, in either format, with getSessionDetail() of the session it writes. Several can
+        # overlap (manual during an auto-save, etc.)
+        self.m_save_tasks: Dict[asyncio.Task, Dict[str, Any]] = {}
         self.registerCallbacks()
 
     def register_tasks(self, subsys: AsyncSubsystem) -> None:
@@ -833,11 +835,18 @@ class F1TelemetryHandler:
         self._startSaveTask(self._runSave(request), name=f"Save Session Data ({reason.name})")
         return request
 
-    def _startSaveTask(self, save: Coroutine, name: str) -> asyncio.Task:
-        """Run a save in the background, tracked in m_save_tasks until it is done. Every save goes through here."""
+    def _startSaveTask(self, save: Coroutine, name: str, session: Optional[Dict[str, Any]] = None) -> asyncio.Task:
+        """Run a save in the background, tracked in m_save_tasks until it is done. Every save goes through here.
+
+        Args:
+            save (Coroutine): Writes the file.
+            name (str): Task name, as it appears in logs.
+            session (Optional[Dict[str, Any]]): getSessionDetail() of the session being saved. The current one if
+                omitted.
+        """
         task = asyncio.create_task(save, name=name)
-        self.m_save_tasks.add(task)
-        task.add_done_callback(self.m_save_tasks.discard)
+        self.m_save_tasks[task] = session or self.getSessionDetail()
+        task.add_done_callback(self.m_save_tasks.pop)
         return task
 
     async def _runSave(self, request: SaveRequest) -> None:
@@ -969,23 +978,25 @@ class F1TelemetryHandler:
             return None
         return dest_path, args
 
-    def fireLapTelemetryWrite(self, lap_telemetry_write: Optional[Tuple[Path, tuple]], session_uid: int) -> None:
+    def fireLapTelemetryWrite(self, lap_telemetry_write: Optional[Tuple[Path, tuple]],
+                              session: Dict[str, Any]) -> None:
         """Writes the .pngt of a separate-files manual save in the background, tracked in m_save_tasks
 
         Args:
             lap_telemetry_write (Optional[Tuple[Path, tuple]]): prepareLapTelemetryWrite()'s result, or
                 None if there was nothing to write.
-            session_uid (int): Session UID, for the write's own log messages.
+            session (Dict[str, Any]): getSessionDetail() from when lap_telemetry_write was prepared.
         """
         if lap_telemetry_write is None:
             return
         dest_path, args = lap_telemetry_write
         self._startSaveTask(
-            self.postGameDumpLapTelemetry(dest_path, args, session_uid=session_uid),
+            self.postGameDumpLapTelemetry(dest_path, args, session_uid=session["session_uid"]),
             name="Manual Save Lap Telemetry Write",
+            session=session,
         )
 
-    async def postGameDumpLapTelemetry(self, dest_path: Path, args: tuple, session_uid: int) -> None:
+    async def postGameDumpLapTelemetry(self, dest_path: Path, args: tuple, session_uid: Optional[int]) -> None:
         """
         Write the session's recorded telemetry to a .pngt file, from args
         prepareLapTelemetryWrite() already captured synchronously. Must not read session_state
@@ -994,7 +1005,7 @@ class F1TelemetryHandler:
         Arguments:
             dest_path (Path): Where to write -- from prepareLapTelemetryWrite().
             args (tuple): write_session()'s args -- from prepareLapTelemetryWrite().
-            session_uid (int): Session UID for which the final classification was received.
+            session_uid (Optional[int]): UID of the session being saved, for the log message.
         """
 
         report_pngt_save_start_from_child(str(dest_path))
@@ -1004,7 +1015,7 @@ class F1TelemetryHandler:
             await asyncio.to_thread(dest_path.parent.mkdir, parents=True, exist_ok=True)
             await self.m_subsystem.run_in_process(write_session, *args)
             elapsed_sec = time.perf_counter() - start_time
-            self.m_logger.info("Wrote telemetry to %s. Session UID %d. took %.3f sec",
+            self.m_logger.info("Wrote telemetry to %s. Session UID %s. took %.3f sec",
                                dest_path, session_uid, elapsed_sec)
         except Exception: # pylint: disable=broad-exception-caught
             # No need to crash the app just because write failed
@@ -1028,22 +1039,33 @@ class F1TelemetryHandler:
         """What would be lost if the backend shut down now.
 
         Returns:
-            List[ShutdownBlocker]: Empty if nothing. A running save comes first: what is unsaved can only be
-                judged once it is done.
+            List[ShutdownBlocker]: Empty if nothing. One per session being saved, if any: what is unsaved can only
+                be judged once that is done.
         """
-        if any(not task.done() for task in self.m_save_tasks):
-            return [ShutdownBlocker(BlockerCode.SAVE_IN_PROGRESS)]
+        # By session: with separate files, its JSON and its .pngt are two tasks
+        saving = {session["session_uid"]: session for task, session in self.m_save_tasks.items() if not task.done()}
+        if saving:
+            return [ShutdownBlocker(BlockerCode.SAVE_IN_PROGRESS, session) for session in saving.values()]
 
         # Even with just-in-case saves off: quitting the app mid-session must not silently lose the data.
         # After the final classification, autosave has already decided
         if self.m_final_classification_processed or not self._isAutosaveOn() or not self._hasDataToSave():
             return []
+        return [ShutdownBlocker(BlockerCode.UNSAVED_SESSION, self.getSessionDetail())]
+
+    def getSessionDetail(self) -> Dict[str, Any]:
+        """Name the current session, JSON-safe. Call it before any await: the session may change during one.
+
+        Returns:
+            Dict[str, Any]: "session_uid" (int, None before the first session packet), "session_type" and
+                "circuit" (str)
+        """
         info = self.m_session_state_ref.m_session_info
-        return [ShutdownBlocker(BlockerCode.UNSAVED_SESSION, {
+        return {
             "session_uid": info.m_session_uid,
             "session_type": str(info.m_session_type),
             "circuit": str(info.m_track),
-        })]
+        }
 
     def _hasDataToSave(self) -> bool:
         """Whether an unfinished session is worth saving. A race needs only a session history, so a lap 1 DNF counts

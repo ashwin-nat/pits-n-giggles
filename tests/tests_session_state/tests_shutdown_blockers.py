@@ -26,12 +26,13 @@
 
 import asyncio
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import allure
 import pytest
 
 from apps.backend.intf_layer.ipc.command_handlers import handleManualSave
+from apps.backend.state_mgmt_layer.intf.writers import manual_save as manual_save_module
 from apps.backend.telemetry_layer.telemetry_handler import F1TelemetryHandler
 from lib.config import PngSettings
 from lib.f1_types import SessionType24, TrackID
@@ -75,6 +76,10 @@ async def _wait_until(condition: Callable[[], bool]) -> None:
             await asyncio.sleep(0.01)
 
 
+def _detail(session: SessionType24, session_uid: int = UID) -> Dict[str, Any]:
+    return {"session_uid": session_uid, "session_type": str(session), "circuit": str(TrackID.Silverstone)}
+
+
 def _codes(handler: F1TelemetryHandler) -> List[str]:
     return [blocker.code for blocker in handler.getShutdownBlockers()]
 
@@ -102,8 +107,7 @@ async def test_mid_session(manager: InjectingTelemetryManager, packets: Packets,
     tokens.records.clear()
 
     for _ in range(2):
-        assert handler.getShutdownBlockers() == [ShutdownBlocker("unsaved-session", {
-            "session_uid": UID, "session_type": str(session), "circuit": str(TrackID.Silverstone)})]
+        assert handler.getShutdownBlockers() == [ShutdownBlocker("unsaved-session", _detail(session))]
     assert tokens.records == []
 
 
@@ -167,8 +171,8 @@ async def test_save_in_progress(manager: InjectingTelemetryManager, packets: Pac
     """A race is saved at its final classification, when the next session starts, or by hand mid-session. The
     .pngt write is held, then released.
 
-    Expected: a save in progress and nothing else while it is held. Afterwards nothing, except that a session saved
-    by hand is not over, so it is unsaved again."""
+    Expected: one save in progress while it is held, naming the race even when the next session has started.
+    Afterwards nothing, except that a session saved by hand is not over, so it is unsaved again."""
     fake_subsystem.block()
     with allure.step("Race in progress"):
         await _drive(manager, packets, RACE)
@@ -181,7 +185,7 @@ async def test_save_in_progress(manager: InjectingTelemetryManager, packets: Pac
         else:
             await handleManualSave(handler.m_logger, handler.m_session_state_ref, handler)
         await _wait_until(lambda: bool(fake_subsystem.process_calls))
-        assert handler.getShutdownBlockers() == [ShutdownBlocker("save-in-progress")]
+        assert handler.getShutdownBlockers() == [ShutdownBlocker("save-in-progress", _detail(RACE))]
 
     with allure.step("The write finishes"):
         fake_subsystem.release()
@@ -193,11 +197,13 @@ async def test_save_in_progress(manager: InjectingTelemetryManager, packets: Pac
 @SAVE_FORMATS
 @allure.title("The second of two overlapping saves still blocks once the first is done (unified: {unified_save})")
 async def test_overlapping_saves(manager: InjectingTelemetryManager, packets: Packets, handler: F1TelemetryHandler,
-                                 fake_subsystem: FakeSubsystem, tokens: TokenRecorder, unified_save: bool) -> None:
+                                 fake_subsystem: FakeSubsystem, unified_save: bool) -> None:
     """A race finishes, and a qualifying session after it finishes while the race's .pngt is still being written.
     Then the race's write ends, and later the other one. Constructed: no recording has two sessions this close.
 
-    Expected: a save in progress until the second write is done too, in either save format."""
+    Expected: one blocker for each session while both are written, then only qualifying's, then none."""
+    race = ShutdownBlocker("save-in-progress", _detail(RACE))
+    quali = ShutdownBlocker("save-in-progress", _detail(QUALI, NEXT_UID))
     fake_subsystem.block()
     with allure.step("The race finishes, and its write is held"):
         await _drive(manager, packets, RACE)
@@ -208,17 +214,45 @@ async def test_overlapping_saves(manager: InjectingTelemetryManager, packets: Pa
         await _drive(manager, packets, QUALI, session_uid=NEXT_UID)
         await _finish(manager, packets, session_uid=NEXT_UID)
         await _wait_until(lambda: len(fake_subsystem.process_calls) == 2)
+        assert handler.getShutdownBlockers() == [race, quali]
 
     with allure.step("Only the race's write finishes"):
         fake_subsystem.release_first()
-        await _wait_until(lambda: "report_pngt_save_end_from_child" in [name for name, _ in tokens.records])
-        await asyncio.sleep(0.05)
-        assert _codes(handler) == ["save-in-progress"]
+        # Not the .pngt's end token: with separate files, the race's JSON can still be on its way to disk
+        await _wait_until(lambda: handler.getShutdownBlockers() == [quali])
 
     with allure.step("Qualifying's write finishes"):
         fake_subsystem.release()
         await asyncio.wait_for(saves_finished(handler), timeout=2.0)
         assert _codes(handler) == []
+
+
+@allure.story("Save in progress")
+@pytest.mark.parametrize("unified_save", [False], indirect=True)
+@allure.title("A manual save names its own session when the next one starts during its JSON write")
+async def test_session_changes_during_a_manual_save(manager: InjectingTelemetryManager, packets: Packets,
+                                                    handler: F1TelemetryHandler, fake_subsystem: FakeSubsystem,
+                                                    settings: PngSettings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Separate files, just-in-case saves off. A race is saved by hand, and the next session's first packet arrives
+    while its JSON is being written. Its .pngt write only starts after that, and is held.
+
+    Expected: the save in progress names the race."""
+    async def next_session_starts(*_args: Any) -> str:
+        await manager.inject(packets.lap(car(0, lap=1, lap_distance=10), session_uid=NEXT_UID))
+        return "race.json"
+    monkeypatch.setattr(manual_save_module, "save_json_to_file", next_session_starts)
+    handler.updateCaptureSettings(settings.Capture.model_copy(update={"just_in_case_autosave": False}))
+    fake_subsystem.block()
+
+    with allure.step("Race in progress"):
+        await _drive(manager, packets, RACE)
+    with allure.step("The race is saved by hand, and the next session starts meanwhile"):
+        await handleManualSave(handler.m_logger, handler.m_session_state_ref, handler)
+        await _wait_until(lambda: bool(fake_subsystem.process_calls))
+        assert handler.getShutdownBlockers() == [ShutdownBlocker("save-in-progress", _detail(RACE))]
+    with allure.step("The write finishes"):
+        fake_subsystem.release()
+        await asyncio.wait_for(saves_finished(handler), timeout=2.0)
 
 
 @allure.story("Manual save reply")

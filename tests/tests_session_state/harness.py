@@ -279,9 +279,9 @@ class SaveRecorder:
             return {"status": "success", "message": save_rsp.m_file_name}
 
         def manual_lap_telemetry(_handler: F1TelemetryHandler, lap_telemetry_write: Optional[Tuple[Path, tuple]],
-                                 session_uid: int) -> None:
+                                 session: Dict[str, Any]) -> None:
             if lap_telemetry_write is not None:
-                recorder.requests.append(SaveRequestRecord("manual", "pngt", session_uid))
+                recorder.requests.append(SaveRequestRecord("manual", "pngt", session["session_uid"]))
                 recorder.pngt_args.append(lap_telemetry_write[1])
 
         real_start_unified_save = F1TelemetryHandler.startUnifiedSave

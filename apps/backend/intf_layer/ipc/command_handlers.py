@@ -69,7 +69,7 @@ async def handleManualSave(
 
     # Captured now, synchronously, before ManualSaveRsp's own await -- a session change
     # landing on the ingress task mid-save must not be able to corrupt this write.
-    session_uid = session_state.m_session_info.m_session_uid or 0
+    session = telemetry_handler.getSessionDetail()
     try:
         save_rsp = ManualSaveRsp(logger, session_state, telemetry_handler.session_dir)
         lap_telemetry_write = telemetry_handler.prepareLapTelemetryWrite()
@@ -84,7 +84,7 @@ async def handleManualSave(
     # launcher to kill the core subsystem. Hence a background task, in the process pool
     # saveToDisk() reports a failed write in rsp rather than raising
     if rsp["status"] == "success":
-        telemetry_handler.fireLapTelemetryWrite(lap_telemetry_write, session_uid)
+        telemetry_handler.fireLapTelemetryWrite(lap_telemetry_write, session)
     return rsp
 
 async def handleForwardingConfigChange(
