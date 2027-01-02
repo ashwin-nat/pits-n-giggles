@@ -209,7 +209,7 @@ class SubsystemHealth:
 
     Attributes:
         state: Current lifecycle state.
-        will_restart: It stopped, and a restart follows without the user doing anything.
+        will_restart: It crashed or hung, and a restart follows. Not set for a restart that applies settings.
         gave_up: It crashed, hung or failed to start, and nothing will restart it.
         exit_reason: Why the process exited by itself. None for any other transition.
     """
@@ -486,6 +486,11 @@ class PngAppMgrBase(QObject):
         Args:
             reason: Why the subsystem is being started
         """
+        # A restart can be between its stop and its start when the launcher closes
+        if self.window.closing.is_set():
+            self.debug_log(f"{self.DISPLAY_NAME} not started, the launcher is closing")
+            return
+
         with self._process_lock:
             if self.is_running:
                 self.debug_log(f"{self.DISPLAY_NAME} is already running")
@@ -571,7 +576,7 @@ class PngAppMgrBase(QObject):
         with self._lifecycle_lock:
             self._do_stop(reason, final_state, gave_up)
 
-    def _do_stop(self, reason: str, final_state: AppState, gave_up: bool = False):
+    def _do_stop(self, reason: str, final_state: AppState, gave_up: bool = False, will_restart: bool = False):
         """Body of stop(). Caller holds _lifecycle_lock, and holds it for the whole shutdown:
         restart() needs the child to actually be gone when this returns, and _monitor_exit
         needs a settled state to mean that no shutdown is in flight.
@@ -583,8 +588,8 @@ class PngAppMgrBase(QObject):
             reason: Why the subsystem is being stopped
             final_state: State to settle in once the child is gone
             gave_up: The launcher is stopping it because it failed
+            will_restart: It failed, and a restart follows
         """
-        will_restart = final_state is AppState.RESTARTING
         with self._process_lock:
             if self._state not in STOPPABLE_STATES:
                 self.debug_log(f"{self.DISPLAY_NAME} is not running")
@@ -638,8 +643,13 @@ class PngAppMgrBase(QObject):
         if self._post_stop_hook:
             self.post_stop_signal.emit()
 
-    def restart(self, reason: str):
-        """Restart the subsystem"""
+    def restart(self, reason: str, after_failure: bool = False):
+        """Restart the subsystem
+
+        Args:
+            reason: Why the subsystem is being restarted
+            after_failure: It stopped responding, as opposed to a restart that applies settings
+        """
         self.debug_log(f"Restarting {self.DISPLAY_NAME}...")
         _reason = f"Restarting: {reason}"
 
@@ -650,9 +660,9 @@ class PngAppMgrBase(QObject):
             # Settling in RESTARTING rather than STOPPED marks the manager as shutting down for
             # the whole stop/start seam, so a straggler thread from the old run stays quiet.
             if self.is_running:
-                self._do_stop(_reason, final_state=AppState.RESTARTING)
+                self._do_stop(_reason, final_state=AppState.RESTARTING, will_restart=after_failure)
             else:
-                self._set_state(AppState.RESTARTING, will_restart=True)
+                self._set_state(AppState.RESTARTING, will_restart=after_failure)
 
         time.sleep(1)  # Brief pause
 
@@ -730,7 +740,7 @@ class PngAppMgrBase(QObject):
             f"{self.DISPLAY_NAME} not responding - auto-restart attempt "
             f"{self._restart_count}/{self.max_restart_attempts}"
         )
-        self.restart("Heartbeat failure")
+        self.restart("Heartbeat failure", after_failure=True)
 
     def _capture_output(self, run: ProcessRun):
         """Capture subprocess output and react to structured launcher tokens.
@@ -1043,7 +1053,7 @@ class PngAppMgrBase(QObject):
         Args:
             state: New state
             label: Display string, if the state's own name is not specific enough
-            will_restart: A restart follows without the user doing anything
+            will_restart: It failed, and a restart follows
         """
         with self._process_lock:
             self._set_state_locked(state, label, will_restart=will_restart)
@@ -1059,7 +1069,7 @@ class PngAppMgrBase(QObject):
         Args:
             state: New state
             label: Display string, if the state's own name is not specific enough
-            will_restart: A restart follows without the user doing anything
+            will_restart: It failed, and a restart follows
             gave_up: It failed, and nothing will restart it
         """
         self._health = SubsystemHealth(state, will_restart=will_restart, gave_up=gave_up)

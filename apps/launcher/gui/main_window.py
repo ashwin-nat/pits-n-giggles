@@ -31,13 +31,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from pydantic import ValidationError
 from PySide6.QtCore import (QEvent, QMetaObject, QObject, QSize, Qt,
                             QThreadPool, QTimer, Signal)
-from PySide6.QtGui import QCloseEvent, QFont, QIcon
+from PySide6.QtGui import QCloseEvent, QColor, QFont, QIcon
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QGridLayout,
                                QHBoxLayout, QLabel, QMainWindow, QMessageBox,
-                               QPushButton, QSplitter, QToolTip, QVBoxLayout,
-                               QWidget)
+                               QPushButton, QSplitter, QToolTip,
+                               QVBoxLayout, QWidget)
 
 from apps.launcher.logger import get_rotating_logger
 from apps.launcher.session_import import get_import_dir
@@ -55,6 +56,8 @@ from ..perf_db import get_db_path, save_session_stats
 from .changelog_window import ChangelogWindow
 from .console import ConsoleWidget, LogSignals
 from .settings import SettingsWindow
+from .settings.toggle_switch import ToggleSwitchWidget
+from .simple_view import SimpleView
 from .subsys_row import SubsystemCard
 from .support_bundle_dialog import SupportBundleDialog
 from .tasks import SettingsChangeTask, StopSubsystemTask, UpdateCheckTask
@@ -72,6 +75,11 @@ _DEBUG_MODE_LEVEL_PROMOTIONS = {
     "SILENT": "INFO",
     "SILENT_WARNING": "WARNING",
 }
+
+_SIMPLE_WIDTH = 820
+_MAX_TITLE_WIDTH = 340
+_ADVANCED_SIZE = QSize(1000, 700)   # The smallest
+_MAX_SIZE = 16777215                # Qt's own limit, which means no limit
 
 # -------------------------------------- CLASSES -----------------------------------------------------------------------
 
@@ -118,6 +126,15 @@ class StableTooltipController(QObject):
             return True
 
         return False
+
+class _ModeToggle(ToggleSwitchWidget):
+    """A smaller, quieter switch for the header."""
+
+    _WIDTH = 36
+    _HEIGHT = 20
+    _RADIUS = 10
+    _KNOB_MARGIN = 4
+    _COLOR_KNOB = QColor("#d4d4d4")
 
 class PngLauncherWindow(QMainWindow):
     """Main launcher window"""
@@ -258,11 +275,15 @@ class PngLauncherWindow(QMainWindow):
             no_heartbeat_stop=no_heartbeat_stop
         )
 
+        self.backend_mgr = BackendAppMgr(common_cfg, replay_server=replay_mode)
+        self.web_mgr = WebAppMgr(common_cfg)
+        self.hud_mgr = HudAppMgr(common_cfg)
+        self.broker_mgr = BrokerAppMgr(common_cfg)
         self.subsystems: List[PngAppMgrBase] = [
-            BackendAppMgr(common_cfg, replay_server=replay_mode),
-            WebAppMgr(common_cfg),
-            HudAppMgr(common_cfg),
-            BrokerAppMgr(common_cfg),
+            self.backend_mgr,
+            self.web_mgr,
+            self.hud_mgr,
+            self.broker_mgr,
             McpAppMgr(common_cfg)
         ]
         for subsystem in self.subsystems:
@@ -320,6 +341,10 @@ class PngLauncherWindow(QMainWindow):
             "updates" : self._load_icon(icons_path_base / "updates.svg"),
             "website" : self._load_icon(icons_path_base / "website.svg"),
             "overlay-preview": self._load_icon(Path("assets") / "overlay-preview-icon.svg"),
+            "check"          : self._load_icon(icons_path_base / "check.svg"),
+            "copy"           : self._load_icon(icons_path_base / "copy.svg"),
+            "open-page"      : self._load_icon(icons_path_base / "open-page.svg"),
+            "qr-code"        : self._load_icon(icons_path_base / "qr-code.svg"),
             "close"          : self._load_icon(icons_path_base / "close-icon.svg"),
             "import"         : self._load_icon(icons_path_base / "import.svg"),
         }
@@ -332,7 +357,6 @@ class PngLauncherWindow(QMainWindow):
         """Setup the main UI"""
         self.setWindowTitle(f"{APP_NAME} {self.ver_str}")
         self.thread_pool = QThreadPool.globalInstance()
-        self.setMinimumSize(1000, 700)
 
         # Clean dark theme
         self.setStyleSheet("""
@@ -352,9 +376,7 @@ class PngLauncherWindow(QMainWindow):
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
 
-        main_layout = QVBoxLayout()
-        main_layout.setContentsMargins(10, 10, 10, 10)
-        main_layout.setSpacing(10)
+        main_layout = QVBoxLayout(central_widget)
 
         # Top bar with app info and global buttons
         top_bar_layout = QHBoxLayout()
@@ -370,16 +392,31 @@ class PngLauncherWindow(QMainWindow):
         app_info_layout.addWidget(app_icon_label)
 
         # App name and version
-        app_title_label = QLabel(f"{APP_NAME} - {self.ver_str}")
+        title = f"{APP_NAME} - {self.ver_str}"
+        app_title_label = QLabel()
         app_title_label.setFont(QFont("Formula1", 11, QFont.Weight.Bold))
         app_title_label.setStyleSheet("color: #d4d4d4; background-color: transparent;")
+        # Only a dev build's version is long enough to be cut, as it holds the branch name
+        app_title_label.setText(app_title_label.fontMetrics().elidedText(
+            title, Qt.TextElideMode.ElideRight, _MAX_TITLE_WIDTH))
+        app_title_label.setToolTip(title)
         app_info_layout.addWidget(app_title_label)
 
         top_bar_layout.addLayout(app_info_layout)
         top_bar_layout.addStretch()
 
+        mode_label = QLabel("Advanced mode")
+        mode_label.setStyleSheet("font-family: 'Formula1'; font-size: 14px; color: #a0a0a0;")
+        top_bar_layout.addWidget(mode_label)
+        self.advanced_toggle = _ModeToggle()
+        self.advanced_toggle.toggled.connect(self._on_advanced_toggled)
+        top_bar_layout.addWidget(self.advanced_toggle)
+        top_bar_layout.addSpacing(6)
+
         # Right side - Global buttons
-        global_buttons_layout = QHBoxLayout()
+        global_buttons_widget = QWidget()
+        global_buttons_layout = QHBoxLayout(global_buttons_widget)
+        global_buttons_layout.setContentsMargins(0, 0, 0, 0)
         global_buttons_layout.setSpacing(6)
 
         # Settings button
@@ -413,7 +450,16 @@ class PngLauncherWindow(QMainWindow):
         self.github_btn = self.build_button(self.get_icon("github"), self.on_github_clicked, "Github Repository")
         global_buttons_layout.addWidget(self.github_btn)
 
-        top_bar_layout.addLayout(global_buttons_layout)
+        self.simple_view = SimpleView(self, self.broker_mgr, self.backend_mgr, self.web_mgr, self.hud_mgr)
+        simple_buttons_widget = QWidget()
+        simple_buttons_layout = QHBoxLayout(simple_buttons_widget)
+        simple_buttons_layout.setContentsMargins(0, 0, 0, 0)
+        simple_buttons_layout.setSpacing(8)
+        simple_buttons_layout.addWidget(self.simple_view.settings_button)
+        simple_buttons_layout.addWidget(self.simple_view.help_button)
+
+        top_bar_layout.addWidget(simple_buttons_widget)
+        top_bar_layout.addWidget(global_buttons_widget)
         main_layout.addLayout(top_bar_layout)
 
         # Create console first
@@ -439,8 +485,17 @@ class PngLauncherWindow(QMainWindow):
         # Set initial sizes (25% subsystems, 75% console)
         splitter.setSizes([200, 600])
 
+        main_layout.addWidget(self.simple_view)
         main_layout.addWidget(splitter)
-        central_widget.setLayout(main_layout)
+
+        # Not stacked widgets: those are as big as their biggest page, and the simple view is the smaller one
+        self._simple_widgets = (simple_buttons_widget, self.simple_view)
+        self._advanced_widgets = (global_buttons_widget, splitter)
+        self._advanced_size = _ADVANCED_SIZE
+        self._advanced_maximized = False
+        central_widget.installEventFilter(self)
+        # Debugging needs the console. The saved choice is left alone
+        self._show_mode(advanced=self.debug_mode or self.settings.Launcher.advanced_mode)
 
         # Initial log
         self.info_log(f"{APP_NAME} {self.ver_str} started")
@@ -448,6 +503,57 @@ class PngLauncherWindow(QMainWindow):
         # Check for updates in parallel (no-op in dev/beta mode)
         if self.ver_str != "dev" and "beta" not in self.ver_str:
             self.thread_pool.start(UpdateCheckTask(self, self.ver_str))
+
+    def _show_mode(self, advanced: bool):
+        """Show the simple view or the advanced one, each at its own size. Both keep updating while hidden"""
+        self.advanced_toggle.setChecked(advanced)
+        # Hide first, so that the window never has to fit both
+        for widget in self._simple_widgets if advanced else self._advanced_widgets:
+            widget.hide()
+        for widget in self._advanced_widgets if advanced else self._simple_widgets:
+            widget.show()
+
+        margin = 10 if advanced else 18
+        layout = self.centralWidget().layout()
+        layout.setContentsMargins(margin, margin, margin, margin)
+        layout.setSpacing(10 if advanced else 14)
+        if advanced:
+            self.setMaximumSize(_MAX_SIZE, _MAX_SIZE)
+            self.setMinimumSize(_ADVANCED_SIZE)
+            self.resize(self._advanced_size)
+            if self._advanced_maximized:
+                self.showMaximized()
+        else:
+            self._fit_simple_view()
+
+    def _fit_simple_view(self):
+        """Make the window exactly as big as the simple view"""
+        self.setFixedSize(_SIMPLE_WIDTH, self.centralWidget().layout().totalHeightForWidth(_SIMPLE_WIDTH))
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        """Keep the window fitted when the simple view's content changes, such as a longer banner"""
+        if event.type() == QEvent.Type.LayoutRequest and not self.advanced_toggle.isChecked():
+            self._fit_simple_view()
+        return super().eventFilter(obj, event)
+
+    def _on_advanced_toggled(self, advanced: bool):
+        """Switch modes and remember the choice"""
+        if not advanced:
+            self._advanced_maximized = self.isMaximized()
+            self._advanced_size = self.normalGeometry().size()
+            if self._advanced_maximized:
+                self.showNormal()
+        self._show_mode(advanced)
+        self._move_onto_screen()
+        self.save_launcher_settings(self.settings.Launcher.model_copy(update={"advanced_mode": advanced}))
+
+    def _move_onto_screen(self):
+        """Advanced mode is bigger, so near a screen edge it would open partly outside"""
+        if self.isMaximized():
+            return
+        frame, screen = self.frameGeometry(), self.screen().availableGeometry()
+        self.move(max(screen.left(), min(frame.left(), screen.right() - frame.width())),
+                  max(screen.top(), min(frame.top(), screen.bottom() - frame.height())))
 
     def create_subsystems_area(self) -> QWidget:
         """Create the subsystems display area with grid layout"""
@@ -889,12 +995,39 @@ class PngLauncherWindow(QMainWindow):
 
     def on_settings_clicked(self):
         """Handle settings button click"""
-        hud_mgr = next(s for s in self.subsystems if isinstance(s, HudAppMgr))
-        if not hud_mgr.lock_before_settings():
+        self.open_settings()
+
+    def open_settings(self, settings_path: Optional[str] = None):
+        """Open the Settings window
+
+        Args:
+            settings_path: A section ("Network") or field ("Network.telemetry_port") to open it at
+        """
+        if not self.hud_mgr.lock_before("opening Settings"):
             return
 
         dialog = SettingsWindow(self, self.settings, self.icons, self.on_settings_changed)
+        if settings_path:
+            dialog.show_setting(settings_path)
         dialog.exec()
+
+    def set_overlays_enabled(self, enabled: bool):
+        """Turn the overlays on or off, as Settings would. Nothing changes if the user cancels or none is selected"""
+        if not self.hud_mgr.lock_before("turning them off"):
+            return
+        new_settings = self.settings.model_dump()
+        new_settings["HUD"]["enabled"] = enabled
+        try:
+            validated_settings = PngSettings.model_validate(new_settings)
+        except ValidationError:
+            self.show_error("In-game overlays", "No overlay is selected. Select at least one in Settings > Overlays.")
+            return
+        self.save_settings_to_disk(validated_settings)
+        # Only the overlays care, so unlike a Settings save this tells nobody else and does not wait
+        needs_restart = self.hud_mgr.on_settings_change(validated_settings)
+        self.update_settings(validated_settings)
+        if needs_restart:
+            self.thread_pool.start(lambda: self.hud_mgr.restart("Overlays switched on or off"))
 
     def on_support_clicked(self):
         """Handle support bundle button click"""
@@ -971,6 +1104,7 @@ class PngLauncherWindow(QMainWindow):
         self.settings = new_settings
         for subsystem in self.subsystems:
             subsystem.curr_settings = self.settings
+        self.simple_view.refresh()
 
     def save_launcher_settings(self, launcher_settings: LauncherSettings):
         """Replace the Launcher section and save. Applies to the launcher only, so no subsystem restarts"""
@@ -1006,8 +1140,10 @@ class PngLauncherWindow(QMainWindow):
     def _show_error_safe(self, title: str, message: str):
         QMessageBox.critical(self, title, message)
 
-    def _on_subsystem_crashed(self, title: str, message: str, _will_restart: bool):
-        """Tell the user a subsystem crashed"""
+    def _on_subsystem_crashed(self, title: str, message: str, will_restart: bool):
+        """Tell the user a subsystem crashed. In the simple view, the banner covers one that restarts by itself"""
+        if will_restart and not self.advanced_toggle.isChecked():
+            return
         QMessageBox.critical(self, title, message)
 
     def _show_success_safe(self, title: str, message: str):
@@ -1022,4 +1158,5 @@ class PngLauncherWindow(QMainWindow):
     def on_update_data(self, newer_versions: List[Dict[str, Any]]):
         """Handle incoming updates event"""
         self.newer_versions = newer_versions
+        self.simple_view.show_update(newer_versions[0]["tag_name"].lstrip("v"))
         self.mark_update_button_available()

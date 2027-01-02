@@ -52,7 +52,7 @@ class WebAppMgr(PngAppMgrBase):
     DISPLAY_NAME = "Web"
     SHORT_NAME = "WEB"
 
-    # Emitted from any thread. Carries nothing: read sessions_summary
+    # Emitted from any thread. Carries nothing: read sessions_summary and importing
     sessions_changed = Signal()
     _import_finished = Signal(object)   # ImportResult, from the import thread
 
@@ -66,8 +66,7 @@ class WebAppMgr(PngAppMgrBase):
         if common_cfg.debug_mode:
             extra_args.append("--debug")
         temp_args = common_cfg.args + extra_args
-        self.port = common_cfg.settings.Network.server_port
-        self.proto = common_cfg.settings.HTTPS.proto
+        self._update_local_url(common_cfg.settings)
 
         config = replace(common_cfg,
                          args=temp_args,
@@ -97,6 +96,11 @@ class WebAppMgr(PngAppMgrBase):
         """The last {"count", "latest": {"session-type", "track", "date"} or None} the web app reported, kept while it
         is down. None until the first one"""
         return self._sessions_summary
+
+    @property
+    def importing(self) -> bool:
+        """True while an import is copying files"""
+        return self._importing
 
     def _handle_sessions_summary(self, line: str) -> bool:
         """Keep the summary of the saved sessions
@@ -135,11 +139,11 @@ class WebAppMgr(PngAppMgrBase):
 
     def open_dashboard(self):
         """Open the dashboard viewer in a web browser."""
-        webbrowser.open(f'{self.proto}://localhost:{self.port}', new=2)
+        webbrowser.open(self.local_url, new=2)
 
     def open_obs_overlay(self):
         """Open the OBS overlay page in a web browser."""
-        webbrowser.open(f'{self.proto}://localhost:{self.port}/player-stream-overlay', new=2)
+        webbrowser.open(f'{self.local_url}/player-stream-overlay', new=2)
 
     def import_callback(self):
         """Let the user pick session files, and copy them into the sessions folder in the background."""
@@ -159,6 +163,7 @@ class WebAppMgr(PngAppMgrBase):
             replace_existing = answer
 
         self._importing = True
+        self.sessions_changed.emit()
         self.set_button_state(self.import_button, False)
         self.info_log(f"Importing {len(files)} session file(s)...")
         # Its own thread: saving settings waits for the shared pool. Not a daemon, so a close finishes the current file
@@ -194,6 +199,7 @@ class WebAppMgr(PngAppMgrBase):
     def _on_import_finished(self, result: ImportResult):
         """Tell the user how the import went"""
         self._importing = False
+        self.sessions_changed.emit()
         if self.window.closing.is_set():
             return
         self.set_button_state(self.import_button, self.is_running)
@@ -230,10 +236,13 @@ class WebAppMgr(PngAppMgrBase):
             "SaveViewer": [],
         })
         self.debug_log(f"{self.DISPLAY_NAME} Settings changed: {diff}")
-        # Update the port number
-        self.port = new_settings.Network.server_port
-        self.proto = new_settings.HTTPS.proto
+        self._update_local_url(new_settings)
         return bool(diff)
+
+    def _update_local_url(self, settings: PngSettings):
+        """Keep the address that this PC opens the web app at"""
+        network = settings.Network
+        self.local_url = f"{settings.HTTPS.proto}://{network.local_host}:{network.server_port}"
 
     def post_start(self):
         """Update buttons after app start"""

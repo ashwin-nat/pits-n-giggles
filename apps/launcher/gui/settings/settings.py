@@ -336,6 +336,13 @@ class SettingsWindow(QDialog):
         if self.category_list.count() > 0:
             self.category_list.setCurrentRow(0)
 
+    def show_setting(self, path: str):
+        """Select a section ("Network"), or a field in it ("Network.telemetry_port")"""
+        self.category_list.setCurrentRow(self.category_field_names.index(path.split(".")[0]))
+        if widget := self.field_widgets.get(path):
+            widget.setFocus()
+            self.stacked_widget.currentWidget().ensureWidgetVisible(widget)
+
     def on_category_changed(self, index: int):
         """Handle category selection change"""
         if index >= 0:

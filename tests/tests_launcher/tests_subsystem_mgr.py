@@ -89,7 +89,7 @@ class Recorder:
 
 
 def _config(**overrides) -> PngAppMgrConfig:
-    return PngAppMgrConfig(window=Mock(), settings=PngSettings(), args=[], **{"restart_delay": 0.0, **overrides})
+    return PngAppMgrConfig(window=Mock(closing=threading.Event()), settings=PngSettings(), args=[], **{"restart_delay": 0.0, **overrides})
 
 
 def _backend(child_code: str, **overrides) -> BackendAppMgr:
@@ -176,6 +176,45 @@ def test_stop_says_whether_it_gave_up(monkeypatch: pytest.MonkeyPatch, stopped_b
     final = recorder.wait_for(lambda health: health.state is AppState.STOPPED)
 
     assert final == SubsystemHealth(AppState.STOPPED, gave_up=stopped_by == "missed heartbeats")
+
+
+@allure.story("Restart")
+@pytest.mark.parametrize("after_failure", [True, False])
+@allure.title("A restart can be told from one that applies settings (after_failure={after_failure})")
+def test_restart_says_why(after_failure: bool):
+    """A running child is restarted, because it stopped responding or to apply new settings.
+
+    Expected: will_restart is set on the way down only after a failure, since the banner calls that a crash."""
+    mgr = _backend(SLEEP)
+    recorder = Recorder(mgr)
+
+    mgr.start("test")
+    mgr.restart("test", after_failure=after_failure)
+    mgr.stop("test")
+
+    assert [(health.state, health.will_restart) for health in recorder.health[:4]] == [
+        (AppState.STARTING, False),
+        (AppState.STOPPING, after_failure),
+        (AppState.RESTARTING, after_failure),
+        (AppState.STARTING, False),
+    ]
+
+
+@allure.story("Restart")
+@allure.title("A restart does not start the child again once the launcher is closing")
+def test_no_start_while_closing():
+    """The launcher starts to close while a running child is being restarted.
+
+    Expected: the child is stopped and no new one is started, since nothing would stop that one."""
+    mgr = _backend(SLEEP)
+    recorder = Recorder(mgr)
+    mgr.start("test")
+
+    mgr.window.closing.set()
+    mgr.restart("test")
+
+    assert not mgr.is_running
+    assert [health.state for health in recorder.health].count(AppState.STARTING) == 1
 
 
 @allure.story("Stop")

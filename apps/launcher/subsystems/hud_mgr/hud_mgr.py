@@ -168,16 +168,17 @@ class HudAppMgr(PngAppMgrBase):
 
             button_list.append(btn)
 
-        # Right-clicking the reset button offers a per-overlay reset menu
-        reset_btn = self.buttons["reset"]
-        reset_btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        reset_btn.customContextMenuRequested.connect(self._show_reset_overlay_menu)
+        self.add_reset_menu(self.buttons["reset"])
 
         return button_list
 
-    def _show_reset_overlay_menu(self, pos: QPoint):
+    def add_reset_menu(self, button: QPushButton):
+        """Make a right-click on a reset button offer to reset a single overlay."""
+        button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        button.customContextMenuRequested.connect(lambda pos: self._show_reset_overlay_menu(button, pos))
+
+    def _show_reset_overlay_menu(self, reset_btn: QPushButton, pos: QPoint):
         """Show a context menu of enabled overlays; selecting one resets only that overlay."""
-        reset_btn = self.buttons["reset"]
         menu = QMenu(reset_btn)
         menu.setStyleSheet("""
             QMenu {
@@ -237,11 +238,14 @@ class HudAppMgr(PngAppMgrBase):
             return
         self._toggle_lock()
 
-    def lock_before_settings(self) -> bool:
-        """Offer to lock unlocked overlays before the Settings window opens.
+    def lock_before(self, action: str) -> bool:
+        """Offer to lock unlocked overlays before something that may restart them.
+
+        Args:
+            action: What is about to happen, e.g. "opening Settings". Shown to the user
 
         Returns:
-            True if the overlays are locked, already or now, so Settings may open
+            True if the overlays are locked, already or now, so it may go ahead
         """
         # Settings is modal, so this keeps it and unlocked overlays apart: a Settings save
         # that restarts an unlocked HUD would lose its unsaved drags and popover edits.
@@ -250,7 +254,7 @@ class HudAppMgr(PngAppMgrBase):
         reply = QMessageBox.question(
             self.window,
             "Lock Overlays",
-            "The overlays are unlocked. Lock them and save their changes before opening Settings?",
+            f"The overlays are unlocked. Lock them and save their changes before {action}?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes,
         )
@@ -298,7 +302,7 @@ class HudAppMgr(PngAppMgrBase):
     def _reset_to_locked(self) -> None:
         """A HUD process starts locked, and a stopped one cannot be edited: match the launcher to that."""
         # No lock round trip here, so a stop or restart while unlocked loses unsaved drags and popover edits.
-        # Accepted: start/stop is a developer action, and Settings can't open while unlocked (lock_before_settings).
+        # Accepted: start/stop is a developer action, and Settings can't open while unlocked (lock_before).
         self.locked = True
         self._show_lock_state()
 
